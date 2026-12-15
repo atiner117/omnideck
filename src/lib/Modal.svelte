@@ -60,6 +60,8 @@
   .prefs :global(.cbtn) { background: var(--surface); border: 1px solid var(--border); color: var(--text-soft); border-radius: 10px; padding: 9px 22px; cursor: pointer; font-size: clamp(13px, 1.4vw, 16px); font-weight: 700; }
   .prefs :global(.cbtn:hover) { border-color: var(--accent); }
   .prefs :global(.cbtn.danger) { background: var(--accent); color: #04121f; border-color: transparent; }
+  /* Controller focus on a button row (info sheet, launcher form): the pad never moves DOM focus. */
+  .prefs :global(.cbtn.padfocus) { outline: 2px solid var(--accent); outline-offset: 2px; }
   .prefs :global(.osk) { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin: 8px 0 4px; transition: opacity .15s; }
   .prefs :global(.osk.dim) { opacity: 0.35; }
   /* This is the one animated surface the page-level reduced-motion rules can't reach

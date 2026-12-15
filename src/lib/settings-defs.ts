@@ -279,4 +279,10 @@ export const SETTING_DEFS: SettingDef[] = [
   },
   { key: "hdr-launchers", label: "Launchers", type: "header" },
   { key: "addcustom", label: "Add custom launcher", type: "action" },
+  // Pad-only reachability (pad audit D1/D5): before these rows, Help needed ?/F1 and the power
+  // menu needed a mouse on the top-bar button, so the couch could neither read the controls
+  // nor suspend/shut down the box.
+  { key: "hdr-system", label: "System", type: "header" },
+  { key: "help", label: "Controls & help", type: "action" },
+  { key: "power", label: "Power", type: "action" },
 ];

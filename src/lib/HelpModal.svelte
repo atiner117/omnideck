@@ -18,7 +18,9 @@
     ["Home", "H", "Start"],
     ["Settings", "P", "—"],
     ["Frame diagnostics", "F3", "—"],
-    ["Help", "? / F1", "—"],
+    ["Help", "? / F1", "Settings → System"],
+    ["Power (sleep, restart, exit)", "—", "Settings → System"],
+    ["Retry after a load error", "F5", "Start"],
   ];
   const sessionRows: Array<[string, string, string]> = [
     ["Home ⇄ last app", "Ctrl+Alt+Home", "Guide tap"],

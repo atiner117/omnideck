@@ -52,7 +52,7 @@
   const settingIcons: Partial<Record<string, IconName>> = {
     theme: "contrast", size: "type", custom: "type", layout: "apps", gridcols: "apps",
     accent: "color", bgcolor: "color", overscan: "bounds", livewp: "waves", power: "power",
-    recents: "home", search: "search", sound: "music", ambient: "music",
+    recents: "home", search: "search", sound: "music", ambient: "music", help: "help",
   };
   // Display value for a settings row — headers/actions have none, everything else reads its def.
   function settingValue(d: SettingDef): string {
@@ -543,6 +543,8 @@
     holdStop(); // a held D-pad press that opens this modal must not keep auto-repeating behind it
     if (key === "addcustom") formOpen = true; // LauncherForm owns its drafts; mounting resets them
     else if (key === "overscan") overscanOpen = true; // OverscanCalibration owns its draft too
+    else if (key === "help") helpOpen = true;
+    else if (key === "power") openPower();
   }
   // numeric settings: also typeable via a real <input> while editing
   function setNum(d: NumDef, raw: number) {
@@ -724,7 +726,17 @@
   let infoOpen = $state(false);
   let helpOpen = $state(false); // controls reference (the old footer hint wall)
   let infoTile = $state<Tile | null>(null);
-  function showInfo() { holdStop(); if (catId === "settings") return; const t = items[focus]; if (t) { infoTile = t; infoOpen = true; } }
+  // Pad focus across the sheet's buttons (pad audit D4: they were mouse-only, and Steam
+  // properties is the main reason to open info on a game). 0 = Launch, 1 = Steam properties.
+  let infoFocus = $state(0);
+  const infoButtons = $derived(infoTile?.kind === "game" ? 2 : 1);
+  function showInfo() { holdStop(); if (catId === "settings") return; const t = items[focus]; if (t) { infoTile = t; infoFocus = 0; infoOpen = true; } }
+  function infoMove(d: number) { infoFocus = clamp(infoFocus + d, 0, infoButtons - 1); }
+  function infoLaunch() { const t = infoTile; infoOpen = false; if (t) launchTile(t); }
+  function infoProperties() {
+    if (infoTile?.kind === "game") api.gameProperties(infoTile.game.appid).catch((e) => reportError("Couldn't open Steam properties", e));
+  }
+  function infoActivate() { holdStop(); if (infoFocus === 1) infoProperties(); else infoLaunch(); }
   function appSource(a: App): string {
     const e = a.exec;
     if (e[0] === "flatpak") return "Flatpak · " + (e[2] ?? "");
@@ -985,10 +997,22 @@
       },
     },
     {
-      // Tile info sheet — any accept/back input closes it
+      // Tile info sheet — arrows pick Launch / Steam properties, A/Enter runs it, B/Esc/I close
       open: () => infoOpen,
-      key: (e) => { if (e.key === "Escape" || e.key === "Enter" || e.key === "i" || e.key === "I") infoOpen = false; },
-      pad: (c) => { if (c === "East" || c === "South") infoOpen = false; },
+      key: (e) => {
+        if ((e.key === "ArrowLeft" || e.key === "ArrowUp") && navGate()) infoMove(-1);
+        else if ((e.key === "ArrowRight" || e.key === "ArrowDown") && navGate()) infoMove(1);
+        else if (e.key === "Enter") infoActivate();
+        else if (e.key === "Escape" || e.key === "i" || e.key === "I") infoOpen = false;
+      },
+      pad: (c) => {
+        if (c === "DPadLeft" || c === "DPadUp") infoMove(-1);
+        else if (c === "DPadRight" || c === "DPadDown") infoMove(1);
+        else if (c === "South") infoActivate();
+        else if (c === "East" || c === "RightTrigger") infoOpen = false;
+      },
+      stickX: infoMove,
+      stickY: infoMove,
     },
     {
       // Help sheet
@@ -1276,7 +1300,9 @@
         if (ov) { ov.pad(p.code); return; }
         if (p.code === "North") { toggleCatalog(); return; }
         if (p.code === "Select") { openSearch(); return; }
-        if (p.code === "Start") { goHome(); return; }
+        // Start = Home, and also the pad twin of F5 while the boot-error panel is up (pad audit
+        // D6: Retry was F5/mouse only, so a failed boot stranded the couch).
+        if (p.code === "Start") { if (Object.keys(bootErrors).length) retryBoot(); goHome(); return; }
         if (p.code === "West") { favCurrent(); return; }
         if (p.code === "RightTrigger") { showInfo(); return; }
         if (p.code === "LeftTrigger" && nowCards.length) { openNowPlaying(); return; } // L1 → Now Playing transport
@@ -1551,10 +1577,10 @@
           <dt>Status</dt><dd>{infoTile.game.installed ? "Installed" : "Not installed"}</dd>
         </dl>
         <div class="confirm-btns">
-          <button class="cbtn danger" onclick={() => { const t = infoTile; infoOpen = false; if (t) launchTile(t); }}>▶ Launch</button>
-          <button class="cbtn" onclick={() => { if (infoTile?.kind === "game") api.gameProperties(infoTile.game.appid).catch((e) => reportError("Couldn't open Steam properties", e)); }}>Steam properties</button>
+          <button class="cbtn danger" class:padfocus={infoFocus === 0} onmouseenter={() => (infoFocus = 0)} onclick={infoLaunch}>▶ Launch</button>
+          <button class="cbtn" class:padfocus={infoFocus === 1} onmouseenter={() => (infoFocus = 1)} onclick={infoProperties}>Steam properties</button>
         </div>
-        <p class="phint">Steam properties opens Steam (for launch options / verify). Esc/◯ close.</p>
+        <p class="phint">Steam properties opens Steam (for launch options / verify). ←→ select · ✕ choose · ◯ close</p>
       {:else}
         <h2 id="dlg-info">{infoTile.app.name}</h2>
         <dl class="infogrid">
@@ -1562,9 +1588,9 @@
           <dt>Source</dt><dd>{appSource(infoTile.app)}</dd>
         </dl>
         <div class="confirm-btns">
-          <button class="cbtn danger" onclick={() => { const t = infoTile; infoOpen = false; if (t) launchTile(t); }}>▶ Launch</button>
+          <button class="cbtn danger padfocus" onclick={infoLaunch}>▶ Launch</button>
         </div>
-        <p class="phint">Esc/◯ close · □/F favorite</p>
+        <p class="phint">✕ launch · ◯ close</p>
       {/if}
     </Modal>
   {/if}
@@ -1625,7 +1651,7 @@
       <ul>
         {#each Object.entries(bootErrors) as [key, msg] (key)}<li>{msg}</li>{/each}
       </ul>
-      <button class="boot-retry" onclick={retryBoot}>Retry (F5)</button>
+      <button class="boot-retry" onclick={retryBoot}>Retry (Start / F5)</button>
     </div>
   {/if}
 
