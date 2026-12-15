@@ -15,6 +15,14 @@ edition = "2021"
 name = "omnideck_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+# Production assets must be the default even for direct `cargo build --release` invocations.
+# Tauri's CLI also enables this feature explicitly, but without a default a direct Cargo build
+# silently points the webview at build.devUrl (localhost:1420), yielding a grey connection-error
+# screen when deployed to the couch session.
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -59,6 +67,10 @@ argon2 = { version = "0.5", features = ["std"] } # std → rand_core/getrandom f
 # launched PWAs/browsers console-style; also examples/virtual-pad.rs (uinput gamepad
 # injector for the nested-session harness — gilrs sees it as a real evdev pad)
 evdev = "0.12"
+# watchdog/switcher: direct kill(2) group signalling — no fork+exec of kill(1) on the
+# Guide-button path, and errno-accurate results (ESRCH vs EPERM). Already in the tree
+# transitively; this only makes it a direct dependency.
+libc = "0.2"
 
 [dev-dependencies]
 ts-rs = "12.0.1"
