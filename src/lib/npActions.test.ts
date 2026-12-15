@@ -55,7 +55,7 @@ describe("cardActions — which controls appear", () => {
   it("drops ⇄ outside a gamescope session — a desktop WM manages its own windows", () => {
     const a = cardActions(card(), opts({ inSession: false }));
     expect(labels(a)).toEqual(["Close & return", "Dismiss card"]);
-    expect(a.some((x) => x.icon === "⇄")).toBe(false);
+    expect(a.some((x) => x.icon === "swap")).toBe(false);
   });
 
   it("puts the transport group first when the card carries MPRIS metadata", () => {
@@ -78,10 +78,10 @@ describe("cardActions — which controls appear", () => {
   it("flips the play/pause icon on status, and only that icon", () => {
     const playing = pick(cardActions(card({ media: info({ status: "Playing" }) }), opts()), "Play / Pause");
     const paused = pick(cardActions(card({ media: info({ status: "Paused" }) }), opts()), "Play / Pause");
-    expect(playing.icon).toBe("⏸");
-    expect(paused.icon).toBe("▶");
+    expect(playing.icon).toBe("pause");
+    expect(paused.icon).toBe("play");
     // an unknown/stopped status must read as "not playing", not blank out the control
-    expect(pick(cardActions(card({ media: info({ status: "Stopped" }) }), opts()), "Play / Pause").icon).toBe("▶");
+    expect(pick(cardActions(card({ media: info({ status: "Stopped" }) }), opts()), "Play / Pause").icon).toBe("play");
     expect(paused.label).toBe(playing.label);
   });
 
@@ -104,7 +104,7 @@ describe("cardActions — what run() actually calls", () => {
   });
 
   it("passes THIS card's launch id to switchApp — the drift this module exists to prevent", () => {
-    cardActions(card({ id: "app-42" }), opts()).find((x) => x.icon === "⇄")!.run();
+    pick(cardActions(card({ id: "app-42" }), opts()), "Switch to app").run();
     expect(switchApp).toHaveBeenCalledWith("app-42");
   });
 

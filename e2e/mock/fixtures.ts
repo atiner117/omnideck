@@ -48,6 +48,7 @@ export type Backend = {
   /** `app_icon` responses (data URLs), keyed by site URL. Empty = built-in fallback. */
   appIcons: Record<string, string>;
   inSession: boolean;
+  cef?: boolean;
 };
 
 const app = (

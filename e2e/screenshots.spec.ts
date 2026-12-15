@@ -170,6 +170,36 @@ for (const hz of [30, 144]) {
   });
 }
 
+for (const height of [1080, 2160]) {
+  test(`TV sheets and artwork fit the safe area at ${height}p`, async ({ page }) => {
+    const width = height * 16 / 9;
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const { config, library } = defaultBackend();
+    Object.assign(config.settings, { ui_scale: "large", overscan_pct: 3 });
+    library.games = [{ ...library.games[0], art_box: "/covers/Box #1.png" }];
+    await page.route("http://omnideck.localhost/covers/Box%20%231.png", route =>
+      route.fulfill({ path: "src-tauri/icons/128x128@2x.png", contentType: "image/png" }));
+    await boot(page, { config, library, inSession: true, cef: true, nowPlaying: PLAYING });
+    const cover = page.locator(".focused .xthumb img");
+    await expect(cover).toBeVisible();
+    await cover.evaluate((image: HTMLImageElement) => image.decode());
+    expect(await cover.evaluate((image: HTMLImageElement) => image.naturalWidth >= image.getBoundingClientRect().width)).toBe(true);
+    await expect(page.locator(".np-eq i").first()).toHaveCSS("animation-name", "none");
+    await expect(page.locator(".np-c svg")).toHaveCount(3);
+    for (const [key, text] of [["?", ".hkey"], ["i", ".infogrid dd"], ["n", ".np-t-hint"]]) {
+      await page.keyboard.press(key);
+      const label = page.locator(text).first();
+      await expect(label).toBeVisible();
+      expect(await label.evaluate(node => parseFloat(getComputedStyle(node).fontSize))).toBeGreaterThanOrEqual(height * .02);
+      const panel = page.locator(".prefs, .np-transport");
+      expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect(panel).toHaveCount(0);
+    }
+  });
+}
+
 test.describe("modals", () => {
   test("07 search", async ({ page }) => {
     await boot(page);
