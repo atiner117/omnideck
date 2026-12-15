@@ -130,6 +130,20 @@ profiles when the hardware can handle it.
   GAMESCOPE_FLAGS="-W 2560 -H 1440 -r 165 -O DP-3"   # connector names: ls /sys/class/drm
   ```
 
+  For a TV advertising 3840×2160 at 144 Hz on HDMI-A-1, use
+  `GAMESCOPE_FLAGS="-W 3840 -H 2160 -r 144 -O HDMI-A-1"` instead. If `session.conf`
+  hands off to a custom wrapper, set the mode there. Check `session display mode:` in the
+  startup log for the actual session rate. `F3` or clicking the clock shows webview frame
+  timing, not panel Hz. Waves follow compositor timing and stop under reduced motion.
+  On NVIDIA, software compositing can limit UI cadence. If WebKitGTK supports shared-memory
+  rendering, test these three variables together in a temporary launch before persisting them.
+  Do not enable the DMA-BUF path alone: some drivers show a blank window. Keep a second login
+  available to remove the overrides if rendering fails.
+
+  ```bash
+  OMNIDECK_GPU_COMPOSITING=1 OMNIDECK_WEBKIT_DMABUF=1 WEBKIT_DMABUF_RENDERER_FORCE_SHM=1 omnideck
+  ```
+
 ## Three ways to run it
 
 1. **Desktop window** — just run `omnideck`. A normal app window; everything works
@@ -163,7 +177,9 @@ bun run tauri build --no-bundle    # release binary -> src-tauri/target/release/
 | Favorite (pin to Dashboard) | `F` | □ / X (West) |
 | Search | `/` | Select |
 | Add apps | `A` | △ / Y (North) |
-| Settings | `P` | Start / Options |
+| Home | `H` | Start / Options |
+| Settings | `P` | Navigate to Settings |
+| Toggle frame diagnostics | `F3` | — |
 | Back / close panel / cancel | Esc | ◯ / B (East) |
 | Home ⇄ last OmniDeck-launched app (session) | `Ctrl+Alt+Home` | Guide (tap) |
 | Open recent-app task overview (session) | `Ctrl+Alt+Insert` | Guide (hold ≥ 0.8 s) |

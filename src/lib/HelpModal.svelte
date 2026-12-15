@@ -17,6 +17,7 @@
     ["Now Playing controls", "N", "L1"],
     ["Home", "H", "Start"],
     ["Settings", "P", "—"],
+    ["Frame diagnostics", "F3", "—"],
     ["Help", "? / F1", "—"],
   ];
   const sessionRows: Array<[string, string, string]> = [

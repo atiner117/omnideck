@@ -11,6 +11,7 @@
   import Wizard from "$lib/Wizard.svelte";
   import HelpModal from "$lib/HelpModal.svelte";
   import Icon from "$lib/Icon.svelte";
+  import type { IconName } from "$lib/icons";
   import Waves from "$lib/Waves.svelte";
   import MediaModal from "$lib/MediaModal.svelte";
   import { MediaNav } from "$lib/medianav.svelte";
@@ -29,6 +30,7 @@
   import GridView from "$lib/components/GridView.svelte";
   import ListView from "$lib/components/ListView.svelte";
   import LayoutPicker from "$lib/components/LayoutPicker.svelte";
+  import TileMark from "$lib/components/TileMark.svelte";
   import { LAYOUT_MODES, normalizeLayout, isGridLayout, gridColumns, gridMoveRow, gridMoveCol, type LayoutId } from "$lib/components/layouts";
 
   const CATEGORIES = [
@@ -47,6 +49,11 @@
     { key: "poweroff", label: "Shut down", icon: "power" },
   ] as const;
   const CATORDER: Record<string, number> = { games: 0, video: 1, music: 2, apps: 3 };
+  const settingIcons: Partial<Record<string, IconName>> = {
+    theme: "contrast", size: "type", custom: "type", layout: "apps", gridcols: "apps",
+    accent: "color", bgcolor: "color", overscan: "bounds", livewp: "waves", power: "power",
+    recents: "home", search: "search", sound: "music", ambient: "music",
+  };
   // Display value for a settings row — headers/actions have none, everything else reads its def.
   function settingValue(d: SettingDef): string {
     const s = cfg?.settings;
@@ -113,7 +120,8 @@
   let catSel = $state(1);
   let focusRaw = $state(0); // raw cursor — read via the clamped `focus` $derived below
   let status = $state("Loading…");
-  let fps = $state(0); // current (500ms window) frame rate
+  let diagnostics = $state(false);
+  let fps = $state(0);
   let fpsAvg = $state(0); // smoothed average
   let fpsLo = $state(9999); // worst frame since reset (the dips)
   let fpsHi = $state(0); // best frame since reset
@@ -412,20 +420,43 @@
   initSfx(() => ({ on: !!cfg?.settings?.sound, volume: cfg?.settings?.sound_volume ?? 0.6 }));
 
   function tileName(t: Tile) { return t.kind === "app" ? t.app.name : t.game.name; }
-  let lastNav = 0;
-  function navGate() { const n = performance.now(); if (n - lastNav < 100) return false; lastNav = n; return true; }
+  function tileSource(tile: Tile) {
+    if (tile.kind === "game") return "Steam";
+    if (tile.id === "media-library") return "Browse library";
+    if (tile.id.startsWith("lutris:") || tile.app.exec[0] === "lutris") return "Lutris";
+    if (tile.app.exec[0] === "BROWSER") return "Web app";
+    if (tile.app.exec[0] === "flatpak") return "Flatpak";
+    return "Application";
+  }
+  function slide(node: HTMLElement, index: number) {
+    return {
+      update(next: number) {
+        node.classList.toggle("jump", Math.abs(next - index) > 2);
+        index = next;
+      },
+    };
+  }
+  let lastNav = -Infinity;
+  function navGate(repeat = true) {
+    const now = performance.now();
+    if (repeat && now - lastNav < 100) return false;
+    lastNav = now;
+    return true;
+  }
 
   // Gamepad hold-to-repeat: gilrs emits one button_pressed per press (no auto-repeat like
   // the keyboard). Run the action once, then repeat while the direction is held.
   let heldCode = "";
   let heldDelay: ReturnType<typeof setTimeout> | undefined;
-  let heldRepeat: ReturnType<typeof setInterval> | undefined;
-  function holdStop() { clearTimeout(heldDelay); clearInterval(heldRepeat); heldCode = ""; }
+  function holdStop() { clearTimeout(heldDelay); heldCode = ""; }
   function holdStart(code: string, fn: () => void) {
     holdStop();
     heldCode = code;
-    fn();
-    heldDelay = setTimeout(() => { heldRepeat = setInterval(() => { if (heldCode === code) fn(); else holdStop(); }, 110); }, 360);
+    const step = (delay: number) => {
+      fn();
+      if (heldCode === code) heldDelay = setTimeout(() => step(110), delay);
+    };
+    step(350);
   }
   // One-shot timers tracked so onMount cleanup can cancel any still pending — avoids reactive
   // state writes after the component is gone (matters under HMR / any future routing).
@@ -457,8 +488,19 @@
 
   // ---- navigation (XMB: left/right = category, up/down = item) ----
   // Entry focus for the current category: settings starts past its leading section header.
-  function resetFocus() { focusRaw = catId === "settings" && visibleSettings[0]?.type === "header" ? 1 : 0; }
-  function moveCat(d: number) { const n = CATEGORIES.length; catSel = (catSel + d + n) % n; resetFocus(); sfxMove(); }
+  const positions = new Map<string, string>();
+  function selectCategory(index: number, reset = false) {
+    if (items[focus]) positions.set(catId, items[focus].id);
+    settingsEditing = false;
+    catSel = index;
+    const previous = reset ? undefined : positions.get(catId);
+    focusRaw = catId === "settings" && visibleSettings[0]?.type === "header" ? 1
+      : previous ? Math.max(0, items.findIndex(tile => tile.id === previous)) : 0;
+  }
+  function moveCat(d: number) {
+    selectCategory((catSel + d + CATEGORIES.length) % CATEGORIES.length);
+    sfxMove();
+  }
   function moveItem(d: number) {
     settingsEditing = false;
     if (!itemCount) return;
@@ -675,8 +717,8 @@
     recentApps = [id, ...recentApps.filter((x) => x !== id)].slice(0, 20);
     api.saveRecentApps(recentApps).catch((e) => reportError("Couldn't save recents", e));
   }
-  function gotoSettings() { catSel = CATEGORIES.findIndex((c) => c.id === "settings"); resetFocus(); }
-  function goHome() { catSel = CATEGORIES.findIndex((c) => c.id === "dashboard"); resetFocus(); }
+  function gotoSettings() { selectCategory(CATEGORIES.findIndex((c) => c.id === "settings"), true); }
+  function goHome() { selectCategory(CATEGORIES.findIndex((c) => c.id === "dashboard"), true); }
 
   // ---- in-app info panel (games + apps) ----
   let infoOpen = $state(false);
@@ -1094,6 +1136,7 @@
     // consume it) — but not over the deck/wizard/info/help, which own all their input.
     if ((e.key === "?" || e.key === "F1") && (!ov || ov.allowHelp)) { e.preventDefault(); holdStop(); helpOpen = true; return; }
     if (ov) { ov.key(e); return; }
+    if (e.key === "F3") { e.preventDefault(); diagnostics = !diagnostics; return; }
     if (e.key === "/") { e.preventDefault(); openSearch(); return; }
     if (e.key === "a" || e.key === "A") { toggleCatalog(); return; }
     if (e.key === "p" || e.key === "P") { gotoSettings(); return; }
@@ -1102,10 +1145,11 @@
     if (e.key === "i" || e.key === "I") { showInfo(); return; }
     if ((e.key === "n" || e.key === "N") && nowCards.length) { openNowPlaying(); return; }
     if (e.key === "Escape") { settingsEditing = false; return; }
-    if (e.key === "ArrowLeft" && navGate()) horiz(-1);
-    else if (e.key === "ArrowRight" && navGate()) horiz(1);
-    else if (e.key === "ArrowUp" && navGate()) moveItem(-1);
-    else if (e.key === "ArrowDown" && navGate()) moveItem(1);
+    if (arrow && !navGate(e.repeat)) return;
+    if (e.key === "ArrowLeft") horiz(-1);
+    else if (e.key === "ArrowRight") horiz(1);
+    else if (e.key === "ArrowUp") moveItem(-1);
+    else if (e.key === "ArrowDown") moveItem(1);
     else if (e.key === "Enter") activate();
   }
 
@@ -1152,39 +1196,53 @@
     if (bootErrors.config || bootErrors.library) loadConfigAndLibrary();
   }
 
+  $effect(() => {
+    if (!diagnostics) return;
+    resetFpsStats();
+    fps = 0;
+    let frame = 0, frames = 0, start = 0, previous = 0, slowest = 0, fastest = Infinity;
+    const sample = (time: number) => {
+      if (!previous) start = time;
+      else if (time > previous) {
+        frames++;
+        slowest = Math.max(slowest, time - previous);
+        fastest = Math.min(fastest, time - previous);
+        if (time - start >= 500) {
+          fps = Math.round(frames * 1000 / (time - start));
+          fpsAvg = fpsAvg ? Math.round(fpsAvg * .7 + fps * .3) : fps;
+          fpsLo = Math.min(fpsLo, Math.round(1000 / slowest));
+          fpsHi = Math.max(fpsHi, Math.round(1000 / fastest));
+          start = time; frames = slowest = 0; fastest = Infinity;
+        }
+      }
+      previous = time;
+      frame = requestAnimationFrame(sample);
+    };
+    const sync = () => {
+      cancelAnimationFrame(frame);
+      previous = frames = slowest = 0; fastest = Infinity;
+      if (!document.hidden) frame = requestAnimationFrame(sample);
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      document.removeEventListener("visibilitychange", sync);
+      cancelAnimationFrame(frame);
+    };
+  });
+
   onMount(() => {
     window.addEventListener("keydown", onKey);
+    window.addEventListener("blur", holdStop);
+    const formatter = new Intl.DateTimeFormat([], { hour: "2-digit", minute: "2-digit" });
+    const tick = () => { clock = formatter.format(new Date()); };
+    tick();
+    const clockTimer = setInterval(tick, 1000);
     loadCapability();
     api.mediaAvailable().then((v) => (mediaAvail = v)).catch(() => {}); // optional; missing = no tile
     api.inGamescopeSession().then((v) => (inSession = v)).catch((e) => console.debug("[omnideck] inGamescopeSession probe failed", e));
     loadCatalog();
     loadConfigAndLibrary();
-
-    // Per-frame sampling catches brief dips a 500ms average smooths away; we only commit the
-    // numbers to reactive state once per 500ms window so the tracker adds no per-frame cost.
-    let raf = 0, frames = 0, winStart = performance.now(), lastFrame = winStart;
-    const warmupEnd = winStart + 600; // skip the first frames (long initial frame) for lo/hi
-    let loAcc = 9999, hiAcc = 0, avgAcc = 0, avgN = 0;
-    const loop = (t: number) => {
-      const dt = t - lastFrame; lastFrame = t;
-      if (dt > 0 && t > warmupEnd) {
-        const inst = Math.min(1000 / dt, 240);
-        if (inst < loAcc) loAcc = inst;
-        if (inst > hiAcc) hiAcc = inst;
-        avgAcc += inst; avgN++;
-      }
-      frames++;
-      if (t - winStart >= 500) {
-        fps = Math.round((frames * 1000) / (t - winStart));
-        if (avgN) fpsAvg = fpsAvg ? Math.round(fpsAvg * 0.7 + (avgAcc / avgN) * 0.3) : Math.round(avgAcc / avgN);
-        if (loAcc < fpsLo) fpsLo = Math.round(loAcc); // session watermarks (persist until reset)
-        if (hiAcc > fpsHi) fpsHi = Math.round(hiAcc);
-        loAcc = 9999; hiAcc = 0; avgAcc = 0; avgN = 0; frames = 0; winStart = t;
-        clock = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      }
-      raf = requestAnimationFrame(loop);
-    };
-    raf = requestAnimationFrame(loop);
 
     const off: Array<() => void> = [];
     // We add to nowList when we launch (we know game vs app there); the backend tells us when
@@ -1253,7 +1311,8 @@
 
     return () => {
       window.removeEventListener("keydown", onKey);
-      cancelAnimationFrame(raf);
+      window.removeEventListener("blur", holdStop);
+      clearInterval(clockTimer);
       clearTimeout(toastErrTimer);
       clearTimeout(bgTimer);
       pendingTimers.forEach(clearTimeout);
@@ -1307,37 +1366,38 @@
   <div class="xbg-fade" class:dim={!hasImagery}></div>
 
   <header>
-    <div class="brand">OMNIDECK</div>
+    <div class="brand"><Icon name="mark" size="1.55em" />OMNIDECK</div>
     <div class="meta">
-      <span class="clock">{clock}</span>
       <button class="badge gear" onclick={openSearch} title="Search (/)" aria-label="Search"><Icon name="search" /></button>
       <button class="badge gear" onclick={toggleCatalog} title="Add apps (A / Triangle)" aria-label="Add apps"><Icon name="plus" /></button>
       <button class="badge gear" onclick={gotoSettings} title="Settings (P)" aria-label="Settings"><Icon name="settings" /></button>
       <button class="badge gear" onclick={openPower} title="Power" aria-label="Power menu"><Icon name="power" /></button>
+      <button class="clock" title="Toggle frame diagnostics (F3)" aria-pressed={diagnostics} onclick={() => diagnostics = !diagnostics}>{clock}</button>
     </div>
   </header>
 
   <!-- XMB cross -->
   <div class="xmb">
-    <div class="xcats" style="transform: translateX(calc(30vw - {catSel} * var(--cw)))">
+    <div class="xcats" use:slide={catSel} style="transform: translate3d(calc(var(--axis) - {catSel + .5} * var(--cw)), 0, 0)">
       {#each CATEGORIES as c, i}
-        <button class="xcat" class:sel={i === catSel} onclick={() => { catSel = i; resetFocus(); }}>
+        <button class="xcat" class:sel={i === catSel} aria-current={i === catSel ? "true" : undefined} onclick={() => selectCategory(i)}>
           <span class="xcicon"><Icon name={c.icon} /></span>
-          {#if i === catSel}<span class="xclabel">{c.label}</span>{/if}
+          <span class="xclabel">{c.label}</span>
         </button>
       {/each}
     </div>
 
-    <div class="xitems-wrap" onwheel={onWheel}>
+    {#key catId}
+    <div class="xitems-wrap" class:cascade={layout === "rail" || catId === "settings"} onwheel={onWheel}>
       {#if catId === "settings"}
-        <div class="xitems" style="transform: translateY(calc({-focus} * var(--ih)))">
+        <div class="xitems" use:slide={focus} style="transform: translate3d(0, calc({-focus} * var(--ih)), 0)">
           {#each visibleSettings as s, i}
             {#if s.type === "header"}
               <div class="xitem xshead" aria-hidden="true"><span class="xthumb settings hollow"></span><span class="xsheadlbl">{s.label}</span></div>
             {:else}
-            <button class="xitem" class:focused={i === focus} class:editing={settingsEditing && i === focus && (s.type === "num" || s.type === "text")}
+            <button class="xitem near" class:focused={i === focus} class:editing={settingsEditing && i === focus && (s.type === "num" || s.type === "text")}
               onclick={() => settingRowClick(s, i)}>
-              <span class="xthumb settings"><span class="xemoji">{s.type === "action" ? "+" : "›"}</span></span>
+              <span class="xthumb settings"><Icon name={settingIcons[s.key] ?? (s.type === "action" ? "chevron" : "sliders")} /></span>
               <span class="xname">{s.label}
                 {#if s.type === "num" && settingsEditing && i === focus}
                   <input class="numedit" type="number" use:focusSelect value={s.get(cfg?.settings)} step={s.step} min={s.lo} max={s.hi}
@@ -1371,28 +1431,33 @@
         <GridView {items} {focus} cols={gcols} compact={layout === "grid-compact"} {art} {appIcons} {iconBg} {favorites}
           onactivate={(i) => { focusRaw = i; launchTile(items[i]); }} onarterror={artError} />
       {:else}
-        <div class="xitems" style="transform: translateY(calc({-focus} * var(--ih)))">
+        <div class="xitems" use:slide={focus} style="transform: translate3d(0, calc({-focus} * var(--ih)), 0)">
           {#if winLo > 0}<div class="xpad" style="height: calc({winLo} * var(--ih))" aria-hidden="true"></div>{/if}
           {#each winItems as t, wi (t.id)}
             {@const i = wi + winLo}
             {@const coverId = t.kind === "game" ? t.game.appid : `app:${t.app.id}`}
             <button class="xitem" class:focused={i === focus} class:near={Math.abs(i - focus) <= 4}
+              aria-current={i === focus ? "true" : undefined}
               onclick={() => { focusRaw = i; launchTile(t); }}>
-              <span class="xthumb" style={t.kind === "app" ? `background:${appIcons[t.app.id] ? (iconBg[t.app.id] ?? "#f4f5f8") : t.app.accent}` : ""}>
+              <span class="xthumb" style={t.kind === "app" && appIcons[t.app.id] ? `background:${iconBg[t.app.id] ?? "#f4f5f8"}` : ""}>
                 {#if art[coverId]}
                   <img src={art[coverId]} alt="" decoding="async" onerror={() => artError(coverId)} />
                 {:else if t.kind === "app" && appIcons[t.app.id]}
                   <img class="appicon" src={appIcons[t.app.id]} alt="" decoding="async" />
                 {:else}
-                  <span class="xemoji">{t.kind === "app" ? t.app.icon : "🎮"}</span>
+                  <TileMark tile={t} />
                 {/if}
               </span>
-              <span class="xname">{tileName(t)}{#if isFav(t.id)}<span class="xfav">⭐</span>{/if}</span>
+              <span class="xtitle">
+                <span class="xname"><span class="title-text">{tileName(t)}</span>{#if isFav(t.id)}<span class="xfav" role="img" aria-label="Favorite"><Icon name="star" /></span>{/if}</span>
+                {#if i === focus}<span class="source">{tileSource(t)}</span>{/if}
+              </span>
             </button>
           {/each}
         </div>
       {/if}
     </div>
+    {/key}
   </div>
 
   {#if searchOpen}
@@ -1565,8 +1630,21 @@
   {/if}
 
   <footer>
-    <span class="fdiag"><button class="fpsbtn" title="frame rate (current · avg · low · high) — click to reset lo/hi" onclick={resetFpsStats}>fps {fps} · avg {fpsAvg} · lo {fpsLo > 999 ? "—" : fpsLo} · hi {fpsHi}</button> · {cap?.tier ?? "?"}</span>
-    <span class="fhints"><b>Enter/✕</b> select · <b>Esc/◯</b> back · <button class="fhelp" onclick={() => { holdStop(); helpOpen = true; }}><b>?</b> help</button></span>
+    {#if diagnostics}
+      <button class="fpsbtn" title="Webview frames · click to reset" onclick={resetFpsStats}>{fps} fps · avg {fpsAvg} · lo {fpsLo > 999 ? "—" : fpsLo} · hi {fpsHi} · {cap?.tier ?? "?"}</button>
+    {:else if catId !== "settings" && itemCount}
+      <span class="position"><b>{String(focus + 1).padStart(2, "0")}</b><span class="track"><span style:width={`${100 * (focus + 1) / itemCount}%`}></span></span>{String(itemCount).padStart(2, "0")}</span>
+    {/if}
+    <div class="fhints">
+      {#if itemCount}
+        <button title="Enter" onclick={activate}><b><Icon name="cross" /></b>{catId === "settings" ? "Select" : "Open"}</button>
+        {#if catId !== "settings" && !diagnostics}
+          <button title="F" onclick={favCurrent}><b><Icon name="square" /></b>{isFav(items[focus].id) ? "Unfavorite" : "Favorite"}</button>
+          <button title="I" onclick={showInfo}><b class="shoulder">R1</b>Info</button>
+        {/if}
+      {/if}
+      <button title="F1" onclick={() => { holdStop(); helpOpen = true; }}><b>?</b>Controls</button>
+    </div>
   </footer>
 </main>
 
@@ -1593,10 +1671,12 @@
     position: relative; height: 100vh; box-sizing: border-box; display: flex; flex-direction: column;
     color: #eef2f8; font-family: "Inter", system-ui, sans-serif; overflow: hidden;
     --scale: 1.08;
-    /* base sizes are viewport-aware (clamp) so a small window degrades gracefully;
-       at full-screen they hit the rem cap, so the primary use is unchanged. */
-    --cw: calc(clamp(4.2rem, 8.5vw, 7rem) * var(--scale));
-    --ih: calc(clamp(2.8rem, 5.2vh, 4.4rem) * var(--scale));
+    --axis: calc(2.55 * var(--cw));
+    --cw: clamp(8vw, 10.8vh * var(--scale), (100vw - 2vw * var(--overscan)) / 9.25);
+    --ih: clamp(54px, 5.45vh * var(--scale), 14vh);
+    --thumb: calc(var(--ih) * .72);
+    --ease: cubic-bezier(.22,.75,.25,1);
+    --shine: color-mix(in srgb, var(--accent) 35%, white);
   }
   /* TV safe-area inset (--overscan = % per edge, from settings.overscan_pct or the live
      calibration preview): shrink the whole UI into the safe rect. The transform makes
@@ -1618,49 +1698,70 @@
   /* sharp art; dark only under the item list (left), clear on the right so the art reads */
   .xbg-fade { position: absolute; inset: 0; z-index: 0; background: linear-gradient(90deg, #05070bfa 0%, #05070bf0 26%, #05070b9e 55%, #05070b33 100%), linear-gradient(180deg, #05070b59 0%, transparent 32%, #05070b99 100%); }
   /* solid-color mode: only a light left-edge darken for item legibility, color shows elsewhere */
-  .xbg-fade.dim { background: linear-gradient(90deg, #00000066 0%, transparent 55%); }
+  .xbg-fade.dim { background: radial-gradient(ellipse 41% 62% at 37% 60%, #0008, transparent), linear-gradient(transparent 68%, #0006); }
   header, .xmb, .toast, footer { position: relative; z-index: 2; }
 
-  header { display: flex; align-items: center; justify-content: space-between; padding: 1.8vh 2.4vw 1vh; }
-  .brand { font-size: clamp(20px, 2.4vw, 36px); font-weight: 800; letter-spacing: 3px; color: var(--accent); }
-  .meta { display: flex; gap: 10px; align-items: center; }
-  .clock { color: var(--text-soft); font-weight: 700; font-variant-numeric: tabular-nums; font-size: calc(clamp(13px, 1.5vw, 19px) * var(--scale)); margin-right: 4px; }
-  .badge { background: #121a2b99; border: 1px solid #25324d; border-radius: 999px; padding: 5px 14px; color: var(--text-muted); font-size: clamp(11px, 1.2vw, 14px); }
-  .gear { cursor: pointer; font-size: 1.05em; line-height: 1; }
-
-  .xmb { flex: 1; position: relative; min-height: 0; }
-  /* horizontal category axis */
-  .xcats { position: absolute; top: 16%; left: 0; display: flex; gap: 0; will-change: transform; transition: transform .16s cubic-bezier(.2,.7,.2,1); }
-  .xcat { width: var(--cw); flex: 0 0 var(--cw); background: none; border: 0; color: #8392ab; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 8px; position: relative; }
-  .xcat .xcicon { font-size: calc(clamp(28px, 3.2vw, 46px) * var(--scale)); opacity: .55; transition: opacity .2s, transform .2s; }
-  .xcat.sel .xcicon { opacity: 1; transform: scale(1.45); filter: drop-shadow(0 0 18px color-mix(in srgb, var(--accent) 70%, transparent)); }
-  .xclabel { position: absolute; top: calc(4.2rem * var(--scale)); white-space: nowrap; color: #fff; font-weight: 700; font-size: calc(clamp(14px, 1.5vw, 20px) * var(--scale)); }
-
-  /* vertical item cascade, focused item parked at the cross line */
-  /* Anchor the list below the category label using the SAME rem*scale unit the label
-     uses (.xclabel sits at 4.2rem*scale), so they never collide on short viewports
-     (720p, or a 1280x800 handheld). A bare 34% clipped the top icon at small heights. */
-  .xitems-wrap { position: absolute; top: calc(16% + 7rem * var(--scale)); left: 30vw; right: 4vw; bottom: 0; overflow: hidden; }
-  .xitems { display: flex; flex-direction: column; gap: 0; will-change: transform; transition: transform .12s cubic-bezier(.2,.7,.2,1); }
-  .xpad { flex: 0 0 auto; } /* offset spacer for rows above the rendered window */
-  .xitem { height: var(--ih); display: flex; align-items: center; gap: 1rem; background: none; border: 0; color: #c2cbdb; cursor: pointer; text-align: left; opacity: .42; transition: opacity .12s, transform .12s; padding: 0 10px; border-radius: 12px; }
-  .xitem.near { opacity: .72; }
-  .xitem.focused { opacity: 1; transform: translateX(14px) scale(1.2); transform-origin: left center; }
+  header, footer { display: flex; align-items: center; justify-content: space-between; padding: 0 4vw; }
+  header { height: 10vh; min-height: 48px; }
+  .brand { display: flex; align-items: center; gap: .6em; font-size: max(16px, 2.55vh); font-weight: 750; letter-spacing: .18em; }
+  .brand :global(svg) { color: var(--accent); }
+  .meta { display: flex; align-items: center; gap: .7vw; font-size: max(19px, 2.85vh); }
+  .clock, .gear { color: inherit; border: none; background: none; cursor: pointer; font: inherit; }
+  .clock { font-weight: 550; font-variant-numeric: tabular-nums; margin-left: .5em; padding: 0 0 0 1em; border-left: 1px solid #93a4c477; }
+  .gear { display: grid; place-items: center; width: 1.65em; height: 1.65em; padding: 0; border-radius: 50%; color: var(--text-soft); }
+  .gear:hover, .gear:focus-visible { background: color-mix(in srgb, var(--accent) 25%, transparent); color: inherit; }
+  .xmb { flex: 1; min-height: 0; --rail-top: 10%; --icon-size: min(var(--cw) * .43, 7.8vh); }
+  .xcats { position: absolute; top: var(--rail-top); left: 0; display: flex; transition: transform 165ms var(--ease); }
+  .xcat {
+    flex: 0 0 var(--cw); width: var(--cw); padding: 0; background: none; border: 0;
+    cursor: pointer; display: grid; justify-items: center; gap: 2vh; color: var(--text-soft);
+    opacity: .62; transition: opacity 130ms;
+  }
+  .xcicon { display: grid; place-items: center; font-size: var(--icon-size); transition: transform 165ms var(--ease); }
+  .xcicon :global(svg) { stroke-width: 1.65; }
+  .xcat.sel, .xcat:hover { opacity: 1; color: inherit; }
+  .xcat.sel .xcicon { transform: scale(1.32); filter: drop-shadow(0 0 1.2vh color-mix(in srgb, var(--accent) 60%, transparent)); }
+  .xclabel { white-space: nowrap; font-weight: 550; font-size: min(1.18vw, 2.15vh); }
+  .sel .xclabel { font-weight: 700; }
+  .xitems-wrap {
+    position: absolute; top: calc(var(--rail-top) + var(--icon-size) + 8vh); bottom: 0; overflow: hidden;
+    left: calc(var(--axis) - var(--thumb) / 2 - 1.6vh); right: 4vw;
+  }
+  .cascade { mask-image: linear-gradient(black 79%, transparent); }
+  main:has(:global(.waves.limited)) .xbg-fade.dim { background: none; }
+  main:has(:global(.waves.limited)) .cascade { mask-image: none; }
+  main:has(:global(.waves.limited)) .xcat.sel .xcicon { filter: none; }
+  .xitems { display: flex; flex-direction: column; transition: transform 110ms var(--ease); }
+  .xitems:global(.jump), .xcats:global(.jump) { transition-duration: 0s; }
+  .xpad { flex: none; }
+  .xitem {
+    box-sizing: border-box; height: var(--ih); flex: none; display: flex; align-items: center;
+    gap: calc(var(--ih) * .32); padding: 0 1.6vh; border: 0; text-align: left; background: none;
+    color: var(--text-soft); opacity: .55; cursor: pointer; transition: opacity 110ms; border-radius: .7vh;
+  }
+  .xitem.near { opacity: .82; }
+  .xitem.focused, .xitem:hover { opacity: 1; color: inherit; }
   .xitem.editing { background: color-mix(in srgb, var(--accent) 16%, transparent); }
-  .xthumb { width: calc(3.1rem * var(--scale)); height: calc(3.1rem * var(--scale)); border-radius: 10px; flex: 0 0 auto; overflow: hidden; display: grid; place-items: center; background: #1a2233; box-shadow: 0 4px 14px #0007; }
-  /* Settings section headers: one row slot (the column transform positions by focus × --ih),
-     label aligned with row names via an invisible thumb-width spacer. */
+  .xthumb {
+    width: var(--thumb); height: var(--thumb); border-radius: 20%; flex: none; overflow: hidden;
+    display: grid; place-items: center; background: var(--surface-card); font-size: calc(var(--thumb) * .39);
+    box-shadow: 0 .3vh 1vh #0004; transition: transform 110ms var(--ease);
+  }
+  .xthumb.settings { color: var(--text-soft); font-size: calc(var(--thumb) * .5); background: color-mix(in srgb, var(--text-soft) 9%, transparent); }
   .xthumb.hollow { background: none; box-shadow: none; }
-  .xitem.xshead { opacity: 1; cursor: default; align-items: flex-end; padding-bottom: 6px; }
-  .xsheadlbl { color: var(--text-label); font-size: clamp(11px, 1.1vw, 13px); text-transform: uppercase; letter-spacing: 2px; font-weight: 700; }
+  .xitem.xshead { opacity: 1; cursor: default; align-items: flex-end; padding-bottom: .5vh; }
+  .xsheadlbl { color: var(--text-muted); font-size: max(12px, 1.9vh); text-transform: uppercase; letter-spacing: .14em; font-weight: 700; }
   .xthumb img { width: 100%; height: 100%; object-fit: cover; }
-  .xthumb img.appicon { object-fit: contain; padding: 18%; box-sizing: border-box; }
-  .xthumb .xemoji { font-size: calc(1.5rem * var(--scale)); }
-  .xitem.focused .xthumb { box-shadow: 0 0 0 2px var(--accent), 0 8px 24px #000a; }
-  .xname { font-size: calc(clamp(16px, 1.7vw, 24px) * var(--scale)); font-weight: 600; display: flex; align-items: center; gap: 10px; }
-  .xitem.focused .xname { font-weight: 800; }
-  .xname .xsub { color: var(--accent); font-weight: 700; font-size: .8em; }
-  .xfav { font-size: .8em; }
+  .xthumb img.appicon { object-fit: contain; padding: 14%; box-sizing: border-box; }
+  .focused .xthumb { transform: scale(1.14); box-shadow: 0 0 0 .22vh var(--shine), 0 0 1.2vh color-mix(in srgb, var(--accent) 55%, transparent); }
+  .xtitle { position: relative; min-width: 0; width: 78%; transform-origin: left; transition: transform 110ms var(--ease); }
+  .focused .xtitle { transform: translateY(calc(var(--ih) * -.14)) scale(1.22); }
+  .xname { min-width: 0; display: flex; align-items: center; gap: .45em; font-size: clamp(17px, var(--ih) * .36, 4vh); font-weight: 500; letter-spacing: -.025em; }
+  .title-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .focused .xname { font-weight: 700; }
+  .source { position: absolute; left: 0; top: 100%; font-size: max(12px, var(--ih) * .18); color: var(--text-soft); font-weight: 500; margin-top: .12em; }
+  .xname .xsub { color: var(--shine); font-weight: 600; font-size: .8em; }
+  .xfav { display: inline-flex; color: #ffd27d; font-size: .76em; }
   .swatch { width: 30px; height: 18px; border-radius: 5px; display: inline-block; border: 1px solid #ffffff44; }
   .numedit { width: 5em; background: var(--surface-card); border: 1px solid var(--accent); color: #fff; border-radius: 7px; padding: 2px 8px; font-size: .8em; font-weight: 700; }
   .textedit { width: 18em; max-width: 40vw; background: var(--surface-card); border: 1px solid var(--accent); color: #fff; border-radius: 7px; padding: 2px 8px; font-size: .8em; }
@@ -1674,7 +1775,7 @@
   .numedit:focus-visible, .textedit:focus-visible,
   .badge:focus-visible, .fpsbtn:focus-visible,
   .xcat:focus-visible, .xitem:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .xempty { position: absolute; top: calc(16% + 7rem * var(--scale)); left: 30vw; right: 4vw; color: #8a96ab; font-size: clamp(15px, 1.8vw, 22px); }
+  .xempty { padding: 1.6vh; color: var(--text-soft); font-size: max(16px, 2.8vh); }
   .xempty b { color: var(--accent); }
 
   /* z-index 70: toasts are transient alerts and must clear every overlay — the deck (40/41),
@@ -1711,14 +1812,21 @@
   /* wizard styles live in $lib/Wizard.svelte; .wlead stays — the confirm modal uses it too */
   .wlead { margin: 0; color: #aab6c9; font-size: clamp(15px, 1.7vw, 21px); max-width: 34em; line-height: 1.5; }
 
-  footer { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 7px 2.4vw; color: #8a96ab; font-size: clamp(10px, 0.95vw, 13px); border-top: 1px solid #141d2e44; background: #05070b66; }
-  footer b { color: #93a0b6; font-weight: 600; }
-  .fdiag { opacity: 0.75; }
-  .fhints { white-space: nowrap; }
-  .fhelp { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; }
-  .fhelp:hover b, .fhelp:hover { color: var(--accent); }
-  .fhelp:focus { outline: none; }
-  .fhelp:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  footer { height: 9vh; min-height: 42px; font-size: max(13px, 2.15vh); color: var(--text-soft); gap: 1em; }
+  .position, .fhints, .fhints button { display: flex; align-items: center; }
+  .position { gap: .8em; font-variant-numeric: tabular-nums; }
+  .track { width: 6vw; background: #8392ab55; }
+  .track span { display: block; min-width: 2px; height: max(2px, .25vh); background: var(--accent); }
+  .fhints { margin-left: auto; gap: 2vw; }
+  .fhints button { padding: .25em 0; gap: .58em; border: 0; background: none; cursor: pointer; color: inherit; font: inherit; font-weight: 550; }
+  .fhints b { display: grid; place-items: center; border: .085em solid; border-radius: 50%; width: 1.32em; height: 1.32em; }
+  .fhints .shoulder { font-size: .85em; width: 1.9em; border-radius: .45em; }
+  .fhints button:hover, .clock:hover { color: var(--accent); }
+  @media (max-aspect-ratio: 5/4) {
+    .fhints button[title="F"], .fhints button[title="I"] { display: none; }
+    .xmb { --axis: 18vw; --cw: 14vw; }
+    .xclabel { font-size: 1.8vw; }
+  }
   .fpsbtn { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 0; font-variant-numeric: tabular-nums; }
   .fpsbtn:hover { color: var(--accent); }
 
@@ -1744,6 +1852,6 @@
      transitions for vestibular-sensitive users (the UI stays fully functional, just static).
      (The deck switcher's own reduced-motion rule lives in DeckSwitcher.svelte.) */
   @media (prefers-reduced-motion: reduce) {
-    .xcats, .xitems, .xbg, .xitem, .xcat .xcicon { transition: none !important; }
+    .xcats, .xitems, .xbg, .xitem, .xcat, .xcicon, .xthumb, .xtitle { transition: none !important; }
   }
 </style>

@@ -123,10 +123,7 @@
 /* +page.svelte */
 :root[data-theme="light"] main {
   color: #16202e;
-}
-:root[data-theme="light"] .badge {
-  background: color-mix(in srgb, var(--surface) 70%, transparent);
-  border-color: var(--border);
+  --shine: color-mix(in srgb, var(--accent) 45%, #16202e);
 }
 :root[data-theme="light"] .xcat {
   color: var(--text-muted);

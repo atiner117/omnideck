@@ -10,7 +10,7 @@
 //   • `omnideck://` art (Steam box art, media posters, cached wallpapers) is a Tauri custom
 //     protocol — the browser can't resolve it, so the UI shows its name-tile fallback.
 //   • `app_icon` favicons are fetched by the backend over the network; the mock returns none
-//     by default, so app tiles render emoji-on-accent.
+//     by default, so app tiles render their built-in fallbacks.
 // Everything else — layout, nav, modals, settings, media browse — is the real code path.
 import type { Page } from "@playwright/test";
 import { type Backend, defaultBackend } from "./fixtures";
