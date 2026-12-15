@@ -145,7 +145,10 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       unregisterCallback(id: number) {
         callbacks.delete(id);
       },
-      convertFileSrc: (path: string, protocol = "asset") => `${protocol}://localhost/${encodeURIComponent(path)}`,
+      convertFileSrc(path: string, protocol = "asset") {
+        const base = be.cef ? `http://${protocol}.localhost` : `${protocol}://localhost`;
+        return `${base}/${encodeURIComponent(path)}`;
+      },
       invoke(cmd: string, args?: Record<string, unknown>) {
         calls.push(cmd);
         const handler = table[cmd];

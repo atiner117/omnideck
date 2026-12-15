@@ -1532,7 +1532,7 @@
       <div class="np-t-row">
         {#each npActions as a, i (a.label)}
           <button class="np-t-btn" class:sel={i === npFocus} title={a.label} aria-label={a.label}
-            onclick={() => { npFocus = i; a.run(); }} onmouseenter={() => (npFocus = i)}>{a.icon}</button>
+            onclick={() => { npFocus = i; a.run(); }} onmouseenter={() => (npFocus = i)}><Icon name={a.icon} /></button>
         {/each}
       </div>
       <p class="np-t-hint">{npActions[npFocus]?.label ?? ""} · A activate · B close</p>
@@ -1802,9 +1802,9 @@
   .cwheel::-webkit-color-swatch-wrapper { padding: 0; }
   .cwheel::-webkit-color-swatch { border: none; border-radius: 4px; }
 
-  .infogrid { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 6px 0 8px; }
-  .infogrid dt { color: var(--text-dim); font-size: clamp(12px, 1.2vw, 14px); font-weight: 700; }
-  .infogrid dd { margin: 0; color: #dde5f0; font-size: clamp(12px, 1.3vw, 15px); word-break: break-word; }
+  .infogrid { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .65em 1.5em; margin: .25em 0; align-items: baseline; }
+  .infogrid dt { color: var(--text-muted); font-size: .94em; font-weight: 600; }
+  .infogrid dd { margin: 0; overflow-wrap: anywhere; }
   /* .confirm-btns / .cbtn moved to the shared modal vocabulary in $lib/Modal.svelte
      (the info + confirm dialogs here and LauncherForm all draw from it); .frow lives
      in $lib/LauncherForm.svelte. */
@@ -1831,21 +1831,22 @@
   .fpsbtn:hover { color: var(--accent); }
 
   /* --- Now Playing transport overlay (controller-reachable media/app controls) --- */
-  .np-scrim { position: fixed; inset: 0; z-index: 44; background: rgba(3,5,11,0.72); border: 0; }
+  .np-scrim { position: fixed; inset: 0; z-index: 44; background: radial-gradient(ellipse 58% 44%, #080d19 36%, #03050bbd); border: 0; }
   .np-transport { position: fixed; inset: 0; z-index: 45; display: flex; flex-direction: column;
-    align-items: center; justify-content: center; gap: 22px; pointer-events: none; }
+    align-items: center; justify-content: center; gap: 1.25em; pointer-events: none;
+    font-size: clamp(2.5vh, min(2vh, 1.1vw) * var(--scale), 4vh); }
   .np-t-title { pointer-events: none; color: #fff; font-weight: 700; max-width: 80vw; text-align: center;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(22px * var(--scale)); }
-  .np-t-sub { color: var(--text-muted); font-weight: 500; }
-  .np-t-row { display: flex; gap: 18px; pointer-events: auto; }
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .np-t-sub { color: #beccdf; font-weight: 500; }
+  .np-t-row { display: flex; gap: .6em; pointer-events: auto; }
   .np-t-btn { display: flex; align-items: center; justify-content: center;
-    width: calc(72px * var(--scale)); height: calc(72px * var(--scale)); border-radius: 18px;
+    width: min(2.8em, 11vw); aspect-ratio: 1; padding: 0; border-radius: .42em;
     border: 2px solid rgba(255,255,255,0.10); background: linear-gradient(160deg, #141a26, #0c1119);
-    color: #e7ecf6; cursor: pointer; font-size: calc(28px * var(--scale));
+    color: #e7ecf6; cursor: pointer; font-size: 1.2em;
     transition: transform .16s cubic-bezier(.2,.7,.2,1), border-color .16s, box-shadow .16s; }
-  .np-t-btn.sel { transform: translateY(-8px) scale(1.08); border-color: var(--accent);
-    box-shadow: 0 16px 44px color-mix(in srgb, var(--accent) 45%, transparent); }
-  .np-t-hint { pointer-events: none; color: #8a94a6; font-size: calc(14px * var(--scale)); letter-spacing: .02em; }
+  .np-t-btn.sel { transform: translateY(-.15em) scale(1.08); border-color: var(--shine);
+    box-shadow: 0 0 0 .06em var(--accent), 0 .3em .9em color-mix(in srgb, var(--accent) 45%, transparent); }
+  .np-t-hint { pointer-events: none; color: #cdd7e6; font-size: max(2.1vh, .68em); letter-spacing: .02em; margin: 0; }
   @media (prefers-reduced-motion: reduce) { .np-t-btn { transition: none !important; } }
 
   /* Respect reduced-motion: stop the looping Now-Playing spinner/EQ and the XMB slide/scale
