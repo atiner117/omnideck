@@ -45,9 +45,10 @@ export type Backend = {
   update: Wire<UpdateInfo>;
   /** `get_art` responses (data URLs), keyed by the on-disk path the UI asks for. */
   art: Record<string, string>;
-  /** `app_icon` responses (data URLs), keyed by the site URL. Empty = the emoji/accent tile. */
+  /** `app_icon` responses (data URLs), keyed by site URL. Empty = built-in fallback. */
   appIcons: Record<string, string>;
   inSession: boolean;
+  cef?: boolean;
 };
 
 const app = (
@@ -236,7 +237,8 @@ export function defaultBackend(): Backend {
         ambient_volume: 0.35,
         pin_hash: "",
         locked_categories: [],
-        check_updates: true,
+        check_updates: false,
+        fetch_remote_icons: false,
         overscan_pct: 0,
       },
       appearance: { layout: "rail" },
@@ -280,7 +282,7 @@ export function defaultBackend(): Backend {
     update: { current: "0.2.0", latest: "0.2.0", update_available: false, url: "", notes: "" },
     art: {},
     // No favicons: `app_icon` returns data URLs the backend fetched from the network, which
-    // this harness deliberately never does. Tiles fall back to emoji-on-accent — a real code
+    // this harness deliberately never does. Tiles fall back to their built-in marks — a real code
     // path, just not the network-warmed one. Drop entries here to pin specific icons.
     appIcons: {},
     inSession: false,

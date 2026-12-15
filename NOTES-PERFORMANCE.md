@@ -27,10 +27,33 @@
 - **Per-icon `<canvas>` luminance/dominant-color** (`computeIconBg` `:192-211`) — 24×24 canvas +
   `getImageData` per fetched favicon; objects GC'd under pressure, not released. Low impact
   (one-shot per icon, cached).
-- **rAF runs forever** (`:795`) — now cheap (commits every 500 ms), but still spins for the clock
-  + FPS counter. Gate behind a debug flag if battery matters on a couch device.
+- ~~**rAF runs forever**~~ — fixed in the PSP polish pass: the clock is a 1 s interval and the
+  FPS sampler only runs while `F3` diagnostics are on.
 - **Grid won't scale past ~200-300 games** without virtualization — `{#each items as t, i (t.id)}`
   with `Math.abs(i-focus) <= 4/8` (`:964,967`) is O(n) per focus change.
+
+## The 60 fps ceiling is the webview stack, not the hardware (measured 2026-12-15, r2d2)
+RTX 3090 / nvidia 620.85.02, WebKitGTK 2.54.4, GTK 3.24.52, gamescope 3.17.1, TCL at 4K144.
+Same rAF test page in nested gamescope `-r 144`: **Brave (Chromium) 143.9 fps at 1080p and 4K;
+WebKitGTK 60.0 in every renderer mode.** Two independent 60 Hz clocks cause it:
+
+1. **WebKit's DisplayLink.** 2.54 drives rAF from a DRM vblank monitor, found by matching the
+   GDK monitor plug name to a DRM connector. Under gamescope the plug name is `gamescope`, so the
+   match fails; and even when forced (LD_PRELOAD of `gdk_screen_get_monitor_plug_name`),
+   nvidia-drm answers `DRM_IOCTL_WAIT_VBLANK` with `EOPNOTSUPP` (WebKit logs it as "Operation not
+   permitted": it prints `strerror(-ret)` with `ret == -1`). The fallback timer is hard-coded to
+   `FullSpeedFramesPerSecond` (60) in 2.54; WebKit main / 2.55.x uses the monitor refresh rate.
+2. **GTK3's X11 frame clock.** Without `_NET_WM_FRAME_TIMINGS` from the WM (gamescope sends
+   none) `gdkframeclockidle.c` paces at `FRAME_INTERVAL` = 16667 µs. A bare GTK3 window ticks
+   exactly 60.0 under gamescope X11 — no WebKit involved — so fixing (1) alone changes nothing
+   on X11, which the session needs (switcher, watchdog, hotkeys all work through X).
+
+Also in the way: `PreferPageRenderingUpdatesNear60FPS` (feature id, no `Enabled` suffix) defaults
+on and halves a >60 Hz DisplayLink to ~72. On gamescope **Wayland** with (1) emulated at 143.88 Hz
+and that feature off: 640×360 reached 143.9 fps, 1080p ~73-76, 4K SHM 27, DMA-BUF locked at 60.
+So no env var or in-app change gets the current X11/GTK3 stack past 60. Real options: a Chromium
+engine (Tauri 3 `tauri-runtime-cef`, alpha since 2026-09), or a 120 Hz launcher mode where 60 fps
+divides evenly (144/60 = 2.4 judders unless VRR is actually engaged).
 
 ## Highest leverage: `omnideck://` asset protocol migration
 **Why:** bytes stay on disk (webview holds a URL string, decodes to GPU on paint) instead of

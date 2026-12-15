@@ -130,6 +130,20 @@ profiles when the hardware can handle it.
   GAMESCOPE_FLAGS="-W 2560 -H 1440 -r 165 -O DP-3"   # connector names: ls /sys/class/drm
   ```
 
+  For a TV advertising 3840×2160 at 144 Hz on HDMI-A-1, use
+  `GAMESCOPE_FLAGS="-W 3840 -H 2160 -r 144 -O HDMI-A-1"` instead. If `session.conf`
+  hands off to a custom wrapper, set the mode there. Check `session display mode:` in the
+  startup log for the actual session rate. `F3` or clicking the clock shows webview frame
+  timing, not panel Hz. Waves follow compositor timing and stop under reduced motion.
+  On NVIDIA, software compositing can limit UI cadence. If WebKitGTK supports shared-memory
+  rendering, test these three variables together in a temporary launch before persisting them.
+  Do not enable the DMA-BUF path alone: some drivers show a blank window. Keep a second login
+  available to remove the overrides if rendering fails.
+
+  ```bash
+  OMNIDECK_GPU_COMPOSITING=1 OMNIDECK_WEBKIT_DMABUF=1 WEBKIT_DMABUF_RENDERER_FORCE_SHM=1 omnideck
+  ```
+
 ## Three ways to run it
 
 1. **Desktop window** — just run `omnideck`. A normal app window; everything works
@@ -163,7 +177,9 @@ bun run tauri build --no-bundle    # release binary -> src-tauri/target/release/
 | Favorite (pin to Dashboard) | `F` | □ / X (West) |
 | Search | `/` | Select |
 | Add apps | `A` | △ / Y (North) |
-| Settings | `P` | Start / Options |
+| Home | `H` | Start / Options |
+| Settings | `P` | Navigate to Settings |
+| Toggle frame diagnostics | `F3` | — |
 | Back / close panel / cancel | Esc | ◯ / B (East) |
 | Home ⇄ last OmniDeck-launched app (session) | `Ctrl+Alt+Home` | Guide (tap) |
 | Open recent-app task overview (session) | `Ctrl+Alt+Insert` | Guide (hold ≥ 0.8 s) |
@@ -196,6 +212,8 @@ sound = true                            # subtle navigation sounds
 dashboard_recents = 8                   # recently-played games on Dashboard (0 = off)
 search_provider = "https://duckduckgo.com/?q="   # web-search prefix (e.g. a SearXNG URL)
 steamgriddb_key = ""                    # optional: free key from steamgriddb.com fills in box art
+fetch_remote_icons = false              # optional: fetch web-tile icons (DuckDuckGo + the site); see Privacy
+check_updates = false                   # optional: opt in to update checks (none run automatically yet); see Privacy
 
 [[apps]]                                # reorder / remove / add your own tiles
 name = "Big Picture"
@@ -218,6 +236,37 @@ wallpapers follow **App backgrounds**. No network lookup is needed for local art
 Debug helpers (headless, no window): `omnideck probe`, `scan`, `config`,
 `catalog`, `gridart <appid>`, `media`, `mediasrv`, `watched <id> [--un]`, `mpvprofiles`,
 `bgprep <image>`, `logs`, `doctor` (and `omnideck --help` / `--version`).
+
+## Privacy
+
+OmniDeck has **no telemetry, no analytics, no crash reporting, no advertising ID, and no
+account**. It ships no third-party tracking or analytics SDKs, and its license (GPL-3.0) has no arbitration clause
+or terms of service. Logs stay on your machine.
+
+Every network connection OmniDeck can make, with the setting that controls it:
+
+| Connection | When | Who sees what | Control |
+|---|---|---|---|
+| **Your media server** (Jellyfin) | Only once you configure `[media_server]` (or have paired `jellyfin-mpv-shim`, whose pairing is reused) | Your own server sees browse/play/artwork requests | Off until configured |
+| **Sites and apps you launch** | When you open a tile (Netflix, YouTube, a SearXNG search, …) | That site, in the browser/app you launched | You choose what to open |
+| **Web-tile icons** | When a web tile without a cached icon is shown | `icons.duckduckgo.com` and the site itself learn the tile's domain | `fetch_remote_icons`, **off by default** (Settings → Privacy → *Fetch site icons*) |
+| **Update check** | Never, in this build: the check exists but nothing in the app runs it yet | `api.github.com` would see your IP and that you run OmniDeck | `check_updates`, **off by default** (Settings → Privacy → *Update checks*), is the opt-in an automatic check must honour |
+| **Box art** (SteamGridDB) | When a Steam game has no box art | `steamgriddb.com` sees the Steam app id and your API key | Off until you set `steamgriddb_key` |
+
+Notes:
+
+- With *Fetch site icons* off, tiles show their emoji (or an icon fetched earlier, from the
+  local cache) and no request is made — not even a DNS lookup. There is no Google fallback.
+  Turning it off also stops lookups already in progress: the open request is dropped, no
+  further one is made, and nothing they fetched is kept.
+- The **phone remote** (`[remote]`) is a LAN-only server *on* your machine, off by default;
+  it makes no outbound connections. To show its URL, OmniDeck asks the kernel which local
+  address routes outward (a UDP `connect()` that sends no packet).
+- Apps you launch — browsers, Steam, Heroic, mpv, `jellyfin-mpv-shim` — have their own
+  network behavior and privacy policies; OmniDeck does not add to or proxy their traffic.
+- Before this release `check_updates` defaulted to on. An existing `config.toml` that already
+  contains `check_updates = true` keeps that choice — set it to `false` (or use Settings) to
+  opt out.
 
 ## A note on streaming quality
 

@@ -50,8 +50,9 @@ zbus = { version = "5", default-features = false, features = ["tokio"] }
 futures-util = { version = "0.3", default-features = false }
 # backoff sleep in the MPRIS reconnect supervisor and sleep_timer.rs's 1 s expiry poll
 # (already in-tree via reqwest/zbus; the runtime itself is tauri's tokio). `time` for
-# sleeps/timeouts, `macros` for the join! that runs the media-section fetches concurrently.
-tokio = { version = "1", default-features = false, features = ["time", "macros"] }
+# sleeps/timeouts, `macros` for the join! that runs the media-section fetches concurrently,
+# `sync` for the Notify that cancels in-flight icon lookups when fetching is turned off.
+tokio = { version = "1", default-features = false, features = ["time", "macros", "sync"] }
 # global Ctrl+Alt+Home grab inside the gamescope session (keyboard path back to OmniDeck
 # while a launched app holds focus — the keyboard twin of the gamepad Guide button)
 x11rb = { version = "0.13", features = ["randr"] }
