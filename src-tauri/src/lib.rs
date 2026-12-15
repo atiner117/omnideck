@@ -15,6 +15,7 @@ mod asset;
 mod audio;
 mod background;
 mod capability;
+mod cef_pumpfix;
 mod cli;
 mod commands;
 mod config;
@@ -64,6 +65,45 @@ fn warm_steam_if_session() {
     );
 }
 
+/// The Chromium (CEF) webview runtime. Spike: `OMNIDECK_CEF_DEVTOOLS_PORT=<port>` opens the
+/// DevTools protocol on localhost so the frame-rate harness can drive and sample the real UI.
+/// Unauthenticated and machine-wide, so it is never on unless that variable names a port.
+///
+/// Spike-only diagnostics, both off by default: `OMNIDECK_CEF_SWITCHES="k=v,flag"` passes
+/// Chromium switches through the builder (our own clap parser rejects them on argv), and
+/// `OMNIDECK_CEF_NO_SANDBOX=1` drops Chromium's sandbox to isolate sandbox failures.
+fn cef_runtime() -> tauri_runtime_cef::Cef {
+    // Chromium's cookie-encryption key (os_crypt) otherwise comes from the desktop keyring. On
+    // Plasma that is Secret Service -> ksecretd, which answers `Unlock` with a KWallet password
+    // prompt; Chromium waits on it, so the first navigation never completes (seen 2026-12-15 on
+    // r2d2: page stuck on the initial-load placeholder, DevTools eval timing out, fine on a fresh
+    // private bus). Nobody can answer that prompt from the couch, and the only web origin here is
+    // our own tauri.localhost — secrets live on the Rust side — so use Chromium's basic store.
+    let mut cef = tauri_runtime_cef::Cef::default()
+        .command_line_arg("password-store".to_string(), Some("basic".to_string()));
+    if let Ok(switches) = std::env::var("OMNIDECK_CEF_SWITCHES") {
+        for switch in switches.split(',').filter(|s| !s.is_empty()) {
+            let (key, value) = match switch.split_once('=') {
+                Some((k, v)) => (k.to_string(), Some(v.to_string())),
+                None => (switch.to_string(), None),
+            };
+            tracing::warn!(%key, ?value, "CEF switch from OMNIDECK_CEF_SWITCHES (spike)");
+            cef = cef.command_line_arg(key, value);
+        }
+    }
+    if std::env::var_os("OMNIDECK_CEF_NO_SANDBOX").is_some() {
+        tracing::warn!("Chromium sandbox DISABLED via OMNIDECK_CEF_NO_SANDBOX (spike)");
+        cef = cef.sandbox(tauri_runtime_cef::SandboxPolicy::Disabled);
+    }
+    match std::env::var("OMNIDECK_CEF_DEVTOOLS_PORT").ok().and_then(|p| p.parse::<u16>().ok()) {
+        Some(port) => {
+            tracing::warn!(port, "CEF DevTools protocol listening on localhost (spike harness)");
+            cef.remote_debugging(tauri_runtime_cef::RemoteDebugging::Port { port, allowed_origins: vec![] })
+        }
+        None => cef,
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Logging before anything that can warn (config parse errors surface in CLI runs too):
@@ -87,6 +127,7 @@ pub fn run() {
     });
 
     tauri::Builder::default()
+        .runtime(cef_runtime())
         // omnideck:// serves on-disk art files (Steam librarycache + our art cache) as URLs
         // instead of base64 data URLs pinned in reactive state — see asset.rs / NOTES-PERFORMANCE.
         .register_asynchronous_uri_scheme_protocol("omnideck", |_ctx, request, responder| {
@@ -148,6 +189,7 @@ pub fn run() {
             remote::set_remote_enabled
         ])
         .setup(|app| {
+            cef_pumpfix::install();
             warm_steam_if_session();
             let handle = app.handle().clone();
             std::thread::spawn(move || gamepad::gamepad_loop(handle));
