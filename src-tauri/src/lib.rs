@@ -33,6 +33,7 @@ mod pin;
 mod proc;
 mod remote;
 mod session;
+mod signals;
 mod sleep_timer;
 mod steamgriddb;
 mod switcher;
@@ -40,6 +41,28 @@ mod sync;
 mod testhook;
 mod update;
 mod watchdog;
+
+/// Start Steam early in the console session so Steam Input has created its virtual controller
+/// before the first game process enumerates XInput slot 0. A cold `steam://rungameid` launch can
+/// start the game before that device exists, leaving single-player games keyboard-only until
+/// they are restarted. `-silent` initializes the client without replacing OmniDeck's UI.
+fn warm_steam_if_session() {
+    if !crate::session::in_session() {
+        return;
+    }
+    std::thread::spawn(
+        || match std::process::Command::new("steam").arg("-silent").spawn() {
+            Ok(mut child) => {
+                tracing::info!(
+                    pid = child.id(),
+                    "started Steam silently for session input readiness"
+                );
+                let _ = child.wait();
+            }
+            Err(error) => tracing::warn!(%error, "could not start Steam silently"),
+        },
+    );
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -55,6 +78,13 @@ pub fn run() {
 
     // Re-exec once with GPU-appropriate webview env (NVIDIA needs workarounds; Mesa doesn't).
     gpu::ensure_gpu_env();
+
+    // Session teardown (gamescope SIGTERMs its client) must not strand switcher-frozen apps:
+    // the RunEvent::Exit hook below never runs for a signal death. See signals.rs.
+    signals::install(|sig| {
+        tracing::info!(sig, "termination signal — thawing frozen app groups before exit");
+        switcher::resume_stopped_groups();
+    });
 
     tauri::Builder::default()
         // omnideck:// serves on-disk art files (Steam librarycache + our art cache) as URLs
@@ -103,6 +133,7 @@ pub fn run() {
             commands::deck_show,
             commands::deck_close,
             commands::deck_cancel,
+            commands::deck_home,
             audio::audio_outputs,
             audio::audio_set_output,
             gamepad::notify_activity,
@@ -117,6 +148,7 @@ pub fn run() {
             remote::set_remote_enabled
         ])
         .setup(|app| {
+            warm_steam_if_session();
             let handle = app.handle().clone();
             std::thread::spawn(move || gamepad::gamepad_loop(handle));
             // Event-driven Now Playing: one session-bus watcher pushes `media-changed` events.

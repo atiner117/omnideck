@@ -4,6 +4,7 @@
   import type { App, Game, Config, Capability, MediaInfo, Settings, LiveApp } from "$lib/backend";
   import { clamp, railWindow } from "$lib/nav";
   import { mintLaunchId, baseId } from "$lib/launchId";
+  import { artUrl } from "$lib/art";
   import { cardActions, type NpAction } from "$lib/npActions";
   import Modal from "$lib/Modal.svelte";
   import NowPlaying from "$lib/NowPlaying.svelte";
@@ -177,7 +178,28 @@
     return null;
   }
   async function loadAppIcon(a: App) {
+    const coverId = `app:${a.id}`;
+    if (a.art_box && !art[coverId] && !artFailed.has(coverId)) {
+      const url = artUrl(a.art_box);
+      if (url) art = { ...art, [coverId]: url };
+    }
     if (appIcons[a.id] || iconTried.has(a.id) || iconInflight.has(a.id)) return;
+    const local = a.art_icon || a.art_box;
+    if (local) {
+      // A missing local icon leaves the existing emoji fallback intact. Decode only the
+      // windowed tiles, like favicons; covers and wallpapers stay as file URLs.
+      iconInflight.add(a.id);
+      const img = new Image();
+      img.onload = () => {
+        appIcons = { ...appIcons, [a.id]: img.src };
+        iconBg = { ...iconBg, [a.id]: a.accent };
+        iconTried.add(a.id);
+        iconInflight.delete(a.id);
+      };
+      img.onerror = () => { iconTried.add(a.id); iconInflight.delete(a.id); };
+      img.src = artUrl(local);
+      return;
+    }
     const url = iconSource(a); if (!url) return;
     iconInflight.add(a.id);
     try {
@@ -373,7 +395,13 @@
     if (t?.kind === "game" && (cfg?.settings?.game_backgrounds ?? true)) {
       const u = heroes[t.game.appid]; return u ? { kind: "art", url: u } : null;
     }
-    if (t?.kind === "app" && (cfg?.settings?.app_backgrounds ?? true)) {
+    if (t?.kind === "app") {
+      const enabled = t.cat === "games"
+        ? (cfg?.settings?.game_backgrounds ?? true)
+        : (cfg?.settings?.app_backgrounds ?? true);
+      if (!enabled) return null;
+      const hero = t.app.art_hero && artUrl(t.app.art_hero);
+      if (hero) return { kind: "art", url: hero };
       const c = iconColor[t.app.id]; return c ? { kind: "wash", color: c } : null;
     }
     return null;
@@ -408,14 +436,6 @@
     pendingTimers.add(t);
     return t;
   }
-  // Build an omnideck:// URL for an on-disk art file (Steam librarycache / our art cache). The
-  // webview holds the URL and decodes the file to GPU on paint — vs a base64 data URL pinned and
-  // re-diffed in reactive state. Each path segment is percent-encoded; the backend (asset.rs)
-  // canonicalizes + allowlists before reading. Favicons + the bg image stay on data: for now.
-  function artUrl(path: string): string {
-    return "omnideck://localhost" + path.split("/").map(encodeURIComponent).join("/");
-  }
-
   // The manifest's art path can go stale (Steam moved/GC'd its librarycache): drop the 404'd
   // URL so the styled name-tile fallback shows, and tombstone the id so loadArt doesn't loop.
   function artError(appid: string) {
@@ -552,11 +572,12 @@
     },
   });
 
-  // Deck switcher (iOS-style app cards): Guide tap opens it (backend hides the apps so this
-  // overlay is what shows); pick a card to bring that app forward, Select to close it.
+  // Guide hold opens the overview; tap toggles Home / last owned foreground app.
+  // Home is position 0, followed by live cards in the backend's most-recent-first order.
   let deckOpen = $state(false);
   let deckApps = $state<LiveApp[]>([]);
   let deckFocus = $state(0);
+  let deckBusy = false;
   // An app's launcher icon/emoji for its card, matched by launch id then name (games show 🎮).
   function deckIcon(a: LiveApp): string {
     // Launch ids are `tileId#seq` ($lib/launchId) — match the tile id, then fall back to name.
@@ -565,37 +586,56 @@
     return app?.icon ?? "🎮";
   }
   async function openDeck() {
-    try { deckApps = await api.deckOpen(); } catch (e) { deckApps = []; console.debug("[omnideck] deck open failed", e); }
-    if (deckApps.length === 0) return; // nothing running — don't show an empty deck
-    deckFocus = 0;
-    deckOpen = true;
+    if (deckOpen || deckBusy) return;
+    deckBusy = true;
+    try {
+      deckApps = await api.deckOpen(); // backend owns MRU ordering; do not sort by card index
+      deckFocus = deckApps.length ? 1 : 0;
+      // Show Home even with no live cards. B/Guide dismisses via deck_cancel, which also
+      // recovers stopped leaderless survivors that no longer have a card.
+      deckOpen = true;
+    } catch (e) { reportError("Couldn't open overview", e); }
+    finally { deckBusy = false; }
   }
-  // Dismiss = put back what opening the deck took away: deck_open hid (and possibly froze)
-  // the foreground app, so a tap-tap round trip must land back in it, not strand it hidden.
-  function closeDeck() {
-    deckOpen = false;
-    api.deckCancel().catch((e) => console.debug("[omnideck] deck cancel failed", e));
+  // Dismiss restores the pre-open foreground app; selecting Home must NOT use this path.
+  async function closeDeck() {
+    if (!deckOpen || deckBusy) return;
+    deckBusy = true;
+    try {
+      const restored = await api.deckCancel();
+      if (!restored && deckApps.length) {
+        reportError("Couldn't restore the previous app", "Choose a card or Home instead.");
+        return;
+      }
+      deckOpen = false;
+    } catch (e) { reportError("Couldn't dismiss overview", e); }
+    finally { deckBusy = false; }
   }
-  function deckMove(d: number) { if (deckApps.length) deckFocus = clamp(deckFocus + d, 0, deckApps.length - 1); }
-  async function deckSelect() {
-    const a = deckApps[deckFocus];
-    deckOpen = false;
-    if (a) await api.deckShow(a.group).catch((e) => reportError("Couldn't open app", e));
+  function deckMove(d: number) { deckFocus = clamp(deckFocus + d, 0, deckApps.length); }
+  async function deckSelect(index = deckFocus) {
+    if (!deckOpen || deckBusy) return;
+    const a = index === 0 ? null : deckApps[index - 1];
+    if (index > 0 && !a) return;
+    deckBusy = true;
+    try {
+      if (a) await api.deckShow(a.group);
+      else { await api.deckHome(); goHome(); }
+      deckOpen = false;
+    } catch (e) { reportError(a ? "Couldn't open app" : "Couldn't go Home", e); }
+    finally { deckBusy = false; }
   }
-  async function deckKill() {
-    const a = deckApps[deckFocus];
-    if (!a) return;
+  async function deckKill(index = deckFocus) {
+    const a = index === 0 ? null : deckApps[index - 1];
+    if (!deckOpen || deckBusy || !a) return; // Home cannot be closed
+    deckBusy = true;
     try {
       await api.deckClose(a.group);
+      deckApps = deckApps.filter((x) => x.group !== a.group);
+      deckFocus = clamp(index, 0, deckApps.length);
     } catch (e) {
-      // Keep the card: the app is still running, and silently dropping it claimed a close
-      // that didn't happen (reopening the deck resurrected the "closed" card).
+      // Keep the card on failure: silently dropping it would claim a close that never happened.
       reportError("Couldn't close app", e);
-      return;
-    }
-    deckApps = deckApps.filter((x) => x.group !== a.group);
-    if (deckApps.length === 0) { deckOpen = false; return; }
-    deckFocus = clamp(deckFocus, 0, deckApps.length - 1);
+    } finally { deckBusy = false; }
   }
   // Posters for the rows around the focus (windowed like the game rail's art loading).
   // Stays in the page: $effect needs a component root and artUrl is page-local.
@@ -611,8 +651,15 @@
     }
   });
 
+  // One launch at a time: a held/bounced button (or two input paths reacting to the same
+  // press) fired launchTile several times per press on the couch box, and every repeat was
+  // a fresh steam:// / spawn. The backend dedupes Steam games too; this keeps commands honest.
+  let launchBusy = false;
   async function launchTile(t: Tile) {
     if (t.kind === "app" && t.app.id === "media-library") { mediaNav.openLibrary(); return; }
+    if (launchBusy) return;
+    launchBusy = true;
+    later(() => (launchBusy = false), 1500);
     const name = t.kind === "game" ? t.game.name : t.app.name;
     // A UNIQUE per-launch id (not the tile id) — see $lib/launchId for the format contract.
     // The backend passes this straight back as the exit key; the tile id stays the
@@ -704,7 +751,11 @@
   function addLauncher(app: App, collided: boolean) {
     if (!cfg) { formOpen = false; return; }
     const next = [...apps, app];
-    cfg = { ...cfg, apps: next };
+    // Mutate in place like every other cfg writer (patchSettings, setLayout): replacing the
+    // whole object makes a FRESH $state proxy, so any in-flight closure holding the old
+    // cfg.settings (a pending patchSettings .catch) would write to a detached object and
+    // silently lose the setting — and the wholesale swap re-runs every cfg-derived.
+    cfg.apps = next;
     api.saveApps(next).catch((e) => reportError("Couldn't save apps", e));
     if (collided) { status = `Added "${app.name}" (a similar name already existed)`; later(() => (status = ""), 3000); }
     formOpen = false;
@@ -725,7 +776,7 @@
   // ---- global search (games + apps, with a web-search fallback) ----
   let searchOpen = $state(false);
   let searchQuery = $state("");
-  let searchFocus = $state(0);
+  let searchFocusRaw = $state(0); // raw cursor — read via the clamped `searchFocus` $derived below
   let searchResults = $derived.by(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return [] as Tile[];
@@ -733,9 +784,13 @@
       .filter((t) => (t.kind === "game" ? t.game.name : t.app.name).toLowerCase().includes(q))
       .slice(0, 40);
   });
-  function openSearch() { holdStop(); searchOpen = true; searchQuery = ""; searchFocus = 0; oskFocus = 0; oskDim = false; }
+  // Clamped like `focus` and `catFocus`: typing narrows searchResults under the cursor, and an
+  // unclamped stale index made A fall through to the web-search row (launching a browser)
+  // instead of the game visibly highlighted. length (not length-1) is valid: the web-search row.
+  let searchFocus = $derived(Math.min(searchFocusRaw, searchResults.length));
+  function openSearch() { holdStop(); searchOpen = true; searchQuery = ""; searchFocusRaw = 0; oskFocus = 0; oskDim = false; }
   function searchMove(d: number) {
-    searchFocus = clamp(searchFocus + d, 0, searchResults.length); // last index = web-search row
+    searchFocusRaw = clamp(searchFocus + d, 0, searchResults.length); // last index = web-search row
     queueMicrotask(() => document.querySelector(`[data-sr="${searchFocus}"]`)?.scrollIntoView({ block: "nearest" }));
   }
   function webSearch() {
@@ -774,7 +829,7 @@
   async function catToggle(i: number) {
     const e = displayedCatalog[i]; if (!e || !cfg) return;
     const next = isAdded(e.id) ? apps.filter((a) => a.id !== e.id) : [...apps, e];
-    cfg = { ...cfg, apps: next };
+    cfg.apps = next; // in place — see addLauncher for why cfg is never wholesale-replaced
     try { await api.saveApps(next); } catch (e) { reportError("Couldn't save apps", e); }
   }
 
@@ -792,6 +847,7 @@
   let overscanOpen = $state(false);
   let overscanPreview = $state<number | null>(null);
   let overscanCal = $state<ReturnType<typeof OverscanCalibration> | null>(null); // bind:this — roster forwards input into it
+  let launcherForm = $state<ReturnType<typeof LauncherForm> | null>(null); // bind:this — roster forwards pad input into the form
   let overscanPct = $derived(overscanPreview ?? cfg?.settings?.overscan_pct ?? 0);
   function overscanDone(pct: number | null) { // null = cancel
     overscanOpen = false;
@@ -830,14 +886,22 @@
       stickX: (d) => overscanCal?.nudge(d),
     },
     {
-      // Deck switcher: arrows/L-R pick a card, Enter/A/X opens, Del/Select closes it,
-      // Esc/B/Guide dismisses.
+      // Overview: Home (0) + MRU app cards. Arrows select; Enter/A opens;
+      // Delete/Select closes an app only; Esc/B/Guide dismisses to prior foreground.
       open: () => deckOpen,
       key: (e) => {
+        if (["ArrowLeft", "ArrowRight", "Enter", "Delete", "Backspace", "Escape"].includes(e.key)) e.preventDefault();
         if (e.key === "ArrowLeft" && navGate()) deckMove(-1);
         else if (e.key === "ArrowRight" && navGate()) deckMove(1);
-        else if (e.key === "Enter") deckSelect();
-        else if (e.key === "Delete" || e.key === "Backspace") deckKill();
+        else if (e.key === "Enter") {
+          // Enter on a keyboard-focused Close button must not also open its card.
+          const close = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-deck-close]");
+          if (close) deckKill(Number(close.dataset.deckClose)); else deckSelect();
+        }
+        else if (e.key === "Delete" || e.key === "Backspace") {
+          const close = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-deck-close]");
+          deckKill(close ? Number(close.dataset.deckClose) : deckFocus);
+        }
         else if (e.key === "Escape") closeDeck();
       },
       pad: (c) => {
@@ -896,10 +960,18 @@
       pad: (c) => { if (c === "East" || c === "South") helpOpen = false; },
     },
     {
-      // Custom-launcher form: native inputs handle typing; only back-out is routed
+      // Custom-launcher form: native inputs handle typing (keyboard); the pad moves
+      // between fields, activates the buttons / cycles the category, and backs out with
+      // East — the form is reachable FROM the pad, so it must be drivable BY one.
       open: () => formOpen,
       key: (e) => { if (e.key === "Escape") formOpen = false; },
-      pad: (c) => { if (c === "East") formOpen = false; },
+      pad: (c) => {
+        if (c === "East") formOpen = false;
+        else if (c === "DPadUp") launcherForm?.padMove(-1);
+        else if (c === "DPadDown") launcherForm?.padMove(1);
+        else if (c === "South") launcherForm?.padActivate();
+      },
+      stickY: (d) => launcherForm?.padMove(d),
       allowHelp: true,
     },
     {
@@ -1125,11 +1197,19 @@
     api.onAppExited((e) => {
       const id = String(e.payload ?? "");
       nowList = nowList.filter((x) => x.id !== id);
-      // Keep the deck honest if an app dies while it's open (e.g. we just closed one).
-      if (deckOpen) api.deckList().then((a) => { deckApps = a; if (a.length === 0) deckOpen = false; else deckFocus = clamp(deckFocus, 0, a.length - 1); }).catch(() => {});
+      // Keep the overview honest if an app dies. Even with no cards left, keep Home visible;
+      // dismissal remains explicit and can restore a leaderless stopped survivor if needed.
+      if (deckOpen) api.deckList().then((a) => { deckApps = a; deckFocus = clamp(deckFocus, 0, a.length); }).catch(() => {});
     }).then((u) => off.push(u));
-    // Guide tap (gamepad) or Ctrl+Alt+Home → toggle the deck switcher.
-    api.onGuideTap(() => { if (deckOpen) closeDeck(); else openDeck(); }).then((u) => off.push(u));
+    // A tap dismisses an open overview, otherwise toggles Home / last owned app.
+    api.onGuideTap(() => {
+      if (deckOpen) closeDeck();
+      else if (!deckBusy) api.switchApp().then((target) => {
+        if (target === "home") goHome();
+        else if (target === "unchanged") reportError("Couldn't switch app", "No supported app could be brought to the foreground.");
+      }).catch((e) => reportError("Couldn't switch app", e));
+    }).then((u) => off.push(u));
+    api.onGuideHold(() => { if (!deckOpen) openDeck(); }).then((u) => off.push(u));
     // MPRIS Now Playing is event-driven (backend zbus watcher). One initial fetch covers the
     // window between mount and the listener attaching; after that, `media-changed` pushes
     // every track/status change in ms (works for native players + browser PWAs).
@@ -1301,11 +1381,12 @@
           {#if winLo > 0}<div class="xpad" style="height: calc({winLo} * var(--ih))" aria-hidden="true"></div>{/if}
           {#each winItems as t, wi (t.id)}
             {@const i = wi + winLo}
+            {@const coverId = t.kind === "game" ? t.game.appid : `app:${t.app.id}`}
             <button class="xitem" class:focused={i === focus} class:near={Math.abs(i - focus) <= 4}
               onclick={() => { focusRaw = i; launchTile(t); }}>
               <span class="xthumb" style={t.kind === "app" ? `background:${appIcons[t.app.id] ? (iconBg[t.app.id] ?? "#f4f5f8") : t.app.accent}` : ""}>
-                {#if t.kind === "game" && art[t.game.appid]}
-                  <img src={art[t.game.appid]} alt="" decoding="async" onerror={() => artError(t.game.appid)} />
+                {#if art[coverId]}
+                  <img src={art[coverId]} alt="" decoding="async" onerror={() => artError(coverId)} />
                 {:else if t.kind === "app" && appIcons[t.app.id]}
                   <img class="appicon" src={appIcons[t.app.id]} alt="" decoding="async" />
                 {:else}
@@ -1330,7 +1411,7 @@
       {appIcons}
       {iconBg}
       engineIcon={searchEngineIcon}
-      onfocus={(i) => (searchFocus = i)}
+      onfocus={(i) => (searchFocusRaw = i)}
       onactivate={searchActivate}
       onwebsearch={webSearch}
       onoskfocus={(i) => (oskFocus = i)}
@@ -1457,7 +1538,7 @@
   {/if}
 
   {#if formOpen}
-    <LauncherForm {apps} onadd={addLauncher} onerror={reportError} onclose={() => (formOpen = false)} />
+    <LauncherForm bind:this={launcherForm} {apps} onadd={addLauncher} onerror={reportError} onclose={() => (formOpen = false)} />
   {/if}
 
   {#if wizardActive && cfg}

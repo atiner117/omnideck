@@ -73,9 +73,22 @@ fn local_lookup(dir: &Path, url: &str) -> Local {
 /// Remote sources to try for a host, in order: DuckDuckGo, then the site's own
 /// /favicon.ico (recovers real logos DDG lacks, e.g. VLC's cone); host first, then root.
 /// Only the site itself and DuckDuckGo ever see the domain — no Google s2 fallback.
-fn candidate_urls(host: &str) -> Vec<String> {
+///
+/// `root_blocked` vets the root-domain fallback. `host` cleared the entry gate in
+/// `favicon_in`; the root domain did NOT — it is a *different* host (the last two labels), so
+/// it needs its own check. Two ways it lands somewhere internal: a crafted tile
+/// `https://foo.127.1` is opaque to the literal check (the "foo" label makes it non-numeric)
+/// and doesn't resolve, so it passes the gate — but its root is `127.1`, which the resolver
+/// reads as 127.0.0.1; and a genuinely public `sub.example.com` can have a bare `example.com`
+/// that resolves internally under split-horizon DNS. Only the `https://{d}/favicon.ico`
+/// candidate fetches `d` directly, but a blocked root is never a legitimate icon source, so
+/// the whole domain is dropped rather than also handed to DDG as a query parameter.
+fn candidate_urls(host: &str, root_blocked: impl Fn(&str) -> bool) -> Vec<String> {
     let mut candidates = Vec::new();
     for d in [Some(host.to_string()), root_domain(host)].into_iter().flatten() {
+        if d != host && root_blocked(&d) {
+            continue;
+        }
         candidates.push(ddg_url(&d));
         candidates.push(format!("https://{d}/favicon.ico"));
     }
@@ -106,7 +119,7 @@ async fn favicon_in(dir: &Path, url: &str, allow_network: bool) -> Option<String
     }
     let _ = std::fs::create_dir_all(dir);
     let mut bytes = None;
-    for url in candidate_urls(&host) {
+    for url in candidate_urls(&host, is_blocked_host_resolved) {
         if let Some(b) = fetch_image(&url).await {
             bytes = Some(b);
             break;
@@ -202,7 +215,7 @@ fn to_data_url(p: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{candidate_urls, domain_of, favicon_in, local_lookup, Local};
+    use super::{candidate_urls, domain_of, favicon_in, local_lookup, root_domain, Local};
     use crate::http::is_blocked_host;
 
     fn temp_cache(tag: &str) -> std::path::PathBuf {
@@ -223,7 +236,7 @@ mod tests {
 
     #[test]
     fn candidates_never_include_google() {
-        let c = candidate_urls("open.spotify.com");
+        let c = candidate_urls("open.spotify.com", |_| false);
         assert_eq!(
             c,
             vec![
@@ -269,6 +282,17 @@ mod tests {
         assert!(hit.is_some_and(|d| d.starts_with("data:image/png;base64,")));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn candidates_skip_a_blocked_root_domain() {
+        // main's root-domain SSRF check, carried into candidate_urls: `foo.127.1` passes the
+        // entry gate but its root `127.1` is loopback, so only the host's own candidates stay.
+        assert_eq!(
+            candidate_urls("foo.127.1", is_blocked_host),
+            vec!["https://icons.duckduckgo.com/ip3/foo.127.1.ico", "https://foo.127.1/favicon.ico"]
+        );
+        assert_eq!(candidate_urls("open.spotify.com", is_blocked_host).len(), 4);
+    }
     #[test]
     fn extracts_domain() {
         assert_eq!(domain_of("--app=https://www.netflix.com").as_deref(), Some("www.netflix.com"));
@@ -290,5 +314,25 @@ mod tests {
         assert!(!is_blocked_host("spotify.com"));
         assert!(!is_blocked_host("icons.duckduckgo.com"));
         assert!(!is_blocked_host("8.8.8.8")); // public IP is fine
+    }
+
+    /// The root-domain fallback derives a *second* host that the entry gate never saw, so it
+    /// carries its own SSRF check. No IO here: this pins the composition `favicon` relies on —
+    /// a host that passes the gate whose derived root does not.
+    #[test]
+    fn derived_root_domain_can_escape_the_entry_gate() {
+        // Passes the literal check (the "foo" label makes the whole host non-numeric) and
+        // does not resolve, so `favicon` proceeds past its own gate...
+        assert!(!is_blocked_host("foo.127.1"));
+        // ...but the derived root is an inet_aton short form for 127.0.0.1, which is blocked.
+        assert_eq!(root_domain("foo.127.1").as_deref(), Some("127.1"));
+        assert!(is_blocked_host("127.1"));
+        assert_eq!(root_domain("bar.10.0").as_deref(), Some("10.0")); // -> 10.0.0.0, private
+        assert!(is_blocked_host("10.0"));
+
+        // A normal multi-label host still derives a public root we keep fetching.
+        assert_eq!(root_domain("open.spotify.com").as_deref(), Some("spotify.com"));
+        assert!(!is_blocked_host("spotify.com"));
+        assert_eq!(root_domain("spotify.com"), None); // already two labels: no second candidate
     }
 }
