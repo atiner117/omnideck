@@ -9,7 +9,10 @@
 
   const rear = "M0 60 C300 50 400 380 810 150 S1120 50 1200 70";
   const front = "M0 195 C310 12 475 345 810 172 S1100 150 1200 145";
-  let { accent }: { accent: string } = $props();
+  // `concealed`: fade the wave out (and stop its drift) while a game's hero art is the
+  // background, so the ribbons never paint over the artwork. Kept mounted so the startup
+  // frame probe and the canvas fallback are not redone on every focus change.
+  let { accent, concealed = false }: { accent: string; concealed?: boolean } = $props();
   let paused = $state(false);
   let limited = $state(false);
   let cache: HTMLCanvasElement | undefined = $state();
@@ -64,7 +67,7 @@
   });
 </script>
 
-<div class="waves" class:paused class:limited aria-hidden="true">
+<div class="waves" class:paused class:limited class:concealed aria-hidden="true">
   {#if limited}
     <canvas bind:this={cache} width="1600" height="900"></canvas>
   {:else}
@@ -110,8 +113,11 @@
     to { transform: translate3d(7%, 4%, 0) scaleY(1.08); }
   }
   .paused svg { animation-play-state: paused; }
+  .waves { transition: opacity .35s ease; }
+  .concealed { opacity: 0; }
+  .concealed svg { animation-play-state: paused; }
   .limited { background: none; }
   canvas { width: 100%; height: 100%; }
-  @media (prefers-reduced-motion: reduce) { .waves svg { animation: none; } }
-  :global([data-theme="high-contrast"]) .waves { opacity: .25; }
+  @media (prefers-reduced-motion: reduce) { .waves svg { animation: none; } .waves { transition: none; } }
+  :global([data-theme="high-contrast"]) .waves:not(.concealed) { opacity: .25; }
 </style>
