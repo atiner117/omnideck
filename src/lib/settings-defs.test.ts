@@ -81,10 +81,10 @@ describe("table integrity", () => {
   });
 
   it("action rows are exactly the ones the page can dispatch", () => {
-    // `doAction` (+page.svelte:481) is a string switch over these two keys — a new action row
+    // `doAction` (+page.svelte) is a string switch over these keys — a new action row
     // added without wiring it there would be a dead button.
     const actions = SETTING_DEFS.filter((d) => d.type === "action").map((d) => d.key);
-    expect(actions.sort()).toEqual(["addcustom", "overscan"]);
+    expect(actions.sort()).toEqual(["addcustom", "help", "overscan", "power"]);
   });
 
   it("every valued row renders a string from a plain config", () => {
