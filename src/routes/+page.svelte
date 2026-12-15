@@ -940,8 +940,8 @@
       open: () => deckOpen,
       key: (e) => {
         if (["ArrowLeft", "ArrowRight", "Enter", "Delete", "Backspace", "Escape"].includes(e.key)) e.preventDefault();
-        if (e.key === "ArrowLeft" && navGate()) deckMove(-1);
-        else if (e.key === "ArrowRight" && navGate()) deckMove(1);
+        if (e.key === "ArrowLeft") deckMove(-1);
+        else if (e.key === "ArrowRight") deckMove(1);
         else if (e.key === "Enter") {
           // Enter on a keyboard-focused Close button must not also open its card.
           const close = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-deck-close]");
@@ -967,8 +967,8 @@
       // closes. Sits right after the deck, matching the pre-roster handler's precedence.
       open: () => npOpen,
       key: (e) => {
-        if (e.key === "ArrowLeft" && navGate()) npMove(-1);
-        else if (e.key === "ArrowRight" && navGate()) npMove(1);
+        if (e.key === "ArrowLeft") npMove(-1);
+        else if (e.key === "ArrowRight") npMove(1);
         else if (e.key === "Enter") npActivate();
         else if (e.key === "Escape") npOpen = false;
       },
@@ -986,8 +986,8 @@
       key: (e) => {
         if (e.key === "Enter") wizardNext();
         else if (e.key === "Escape") wizardPrev();
-        else if (e.key === "ArrowLeft" && wizardStep === 1 && navGate()) wizardAccent(-1);
-        else if (e.key === "ArrowRight" && wizardStep === 1 && navGate()) wizardAccent(1);
+        else if (e.key === "ArrowLeft" && wizardStep === 1) wizardAccent(-1);
+        else if (e.key === "ArrowRight" && wizardStep === 1) wizardAccent(1);
       },
       pad: (c) => {
         if (c === "South") wizardNext();
@@ -1000,8 +1000,8 @@
       // Tile info sheet — arrows pick Launch / Steam properties, A/Enter runs it, B/Esc/I close
       open: () => infoOpen,
       key: (e) => {
-        if ((e.key === "ArrowLeft" || e.key === "ArrowUp") && navGate()) infoMove(-1);
-        else if ((e.key === "ArrowRight" || e.key === "ArrowDown") && navGate()) infoMove(1);
+        if (e.key === "ArrowLeft" || e.key === "ArrowUp") infoMove(-1);
+        else if (e.key === "ArrowRight" || e.key === "ArrowDown") infoMove(1);
         else if (e.key === "Enter") infoActivate();
         else if (e.key === "Escape" || e.key === "i" || e.key === "I") infoOpen = false;
       },
@@ -1046,8 +1046,8 @@
       // Power menu
       open: () => powerOpen,
       key: (e) => {
-        if (e.key === "ArrowUp" && navGate()) powerMove(-1);
-        else if (e.key === "ArrowDown" && navGate()) powerMove(1);
+        if (e.key === "ArrowUp") powerMove(-1);
+        else if (e.key === "ArrowDown") powerMove(1);
         else if (e.key === "Enter") powerActivate();
         else if (e.key === "Escape") powerOpen = false;
       },
@@ -1064,8 +1064,8 @@
       // Media library
       open: () => mediaNav.open,
       key: (e) => {
-        if (e.key === "ArrowUp" && navGate()) mediaNav.move(-1);
-        else if (e.key === "ArrowDown" && navGate()) mediaNav.move(1);
+        if (e.key === "ArrowUp") mediaNav.move(-1);
+        else if (e.key === "ArrowDown") mediaNav.move(1);
         else if (e.key === "Enter") mediaNav.activate();
         else if (e.key === "w" || e.key === "W") mediaNav.toggleWatched();
         else if (e.key === "Escape" || e.key === "Backspace") mediaNav.back();
@@ -1111,8 +1111,8 @@
       // App catalog
       open: () => catalogOpen,
       key: (e) => {
-        if (e.key === "ArrowUp" && navGate()) catMove(-1);
-        else if (e.key === "ArrowDown" && navGate()) catMove(1);
+        if (e.key === "ArrowUp") catMove(-1);
+        else if (e.key === "ArrowDown") catMove(1);
         else if (e.key === "Enter") catToggle(catFocus);
         else if (e.key === "Tab") { e.preventDefault(); catSort = catSort === "group" ? "alpha" : "group"; }
         else if (e.key === "Escape") { if (catQuery) catQuery = ""; else catalogOpen = false; }
@@ -1155,6 +1155,7 @@
     // Allow hold-to-repeat for arrows (throttled by navGate); ignore auto-repeat for
     // action keys so holding Enter can't launch a dozen times.
     if (e.repeat && !arrow) return;
+    if (arrow && !navGate(e.repeat)) return;
     const ov = topOverlay();
     // "?" opens Help even on top of the list modals (which type their own charsets and never
     // consume it) — but not over the deck/wizard/info/help, which own all their input.
@@ -1169,7 +1170,6 @@
     if (e.key === "i" || e.key === "I") { showInfo(); return; }
     if ((e.key === "n" || e.key === "N") && nowCards.length) { openNowPlaying(); return; }
     if (e.key === "Escape") { settingsEditing = false; return; }
-    if (arrow && !navGate(e.repeat)) return;
     if (e.key === "ArrowLeft") horiz(-1);
     else if (e.key === "ArrowRight") horiz(1);
     else if (e.key === "ArrowUp") moveItem(-1);
