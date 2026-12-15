@@ -25,16 +25,18 @@
 #   ours (same uid), in our session (same SID) and — when ROOT_PID is given — descended from
 #   ROOT_PID (gamescopereaper is a subreaper, so OmniDeck's orphans reparent to it and the
 #   walk still finds them). Whole process groups are signalled, so a frozen browser's
-#   helpers wake with it; our own group is never group-signalled, only the stopped pid.
+#   helpers wake with it. Our own group is never group-signalled: each stopped pid in it is
+#   signalled on its own (all of them — one frozen straggler keeps the reaper waiting).
 #   Prints one line per signalled target on stderr. Always returns 0.
 omnideck_thaw_stopped_groups() {
   local root="${1:-}" self_sid self_pgid line pid pgid
   self_sid="$(ps -o sid= -p $$ | tr -d ' ')"
   self_pgid="$(ps -o pgid= -p $$ | tr -d ' ')"
   [ -n "$self_sid" ] || return 0
-  # "pid pgid" per target, deduplicated by group.
+  # "pid pgid" per target: one line per foreign group (it is signalled as a whole), but
+  # every stopped pid of our own group (those are signalled one by one).
   ps -e -o pid=,ppid=,pgid=,sid=,uid=,stat= | awk \
-    -v root="$root" -v sid="$self_sid" -v uid="$(id -u)" -v self="$$" '
+    -v root="$root" -v sid="$self_sid" -v uid="$(id -u)" -v self="$$" -v selfpg="$self_pgid" '
       { pp[$1] = $2; pg[$1] = $3; ss[$1] = $4; uu[$1] = $5; st[$1] = $6 }
       END {
         for (p in st) {
@@ -44,7 +46,8 @@ omnideck_thaw_stopped_groups() {
             while (q != root && q > 1 && n < 64) { q = pp[q]; n++ }
             if (q != root) continue
           }
-          if (!(pg[p] in seen)) { seen[pg[p]] = 1; print p, pg[p] }
+          if (pg[p] == selfpg) print p, pg[p]
+          else if (!(pg[p] in seen)) { seen[pg[p]] = 1; print p, pg[p] }
         }
       }' | while read -r pid pgid; do
     if [ "$pgid" = "$self_pgid" ]; then

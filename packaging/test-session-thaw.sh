@@ -4,7 +4,9 @@
 #   ./packaging/test-session-thaw.sh
 #
 # 1. omnideck_thaw_stopped_groups: CONT+TERMs a stopped group under ROOT, leaves a RUNNING
-#    group under ROOT alone, and never touches a stopped group outside ROOT's tree.
+#    group under ROOT alone, and never touches a stopped group outside ROOT's tree. In the
+#    caller's OWN process group (never group-signalled) it signals EVERY stopped pid, not
+#    just the first one found.
 # 2. End to end against a gamescopereaper stand-in (python subreaper: spawn the primary
 #    client, wait for it, SIGTERM every remaining child, wait for ALL of them — the
 #    loop that hung on the couch box):
@@ -68,6 +70,33 @@ case "$(state "$running")" in S*|R*) ok "running group under root left alone" ;;
 case "$(state "$outside")" in T*) ok "stopped group outside root's tree left alone" ;; *) bad "outside group touched (state '$(state "$outside")')" ;; esac
 grep -q "group $frozen" "$T/thaw.log" && ok "logged the thawed group" || bad "no log line for group $frozen"
 kill -KILL -- "-$running" "-$outside" 2>/dev/null; kill -CONT -- "-$outside" 2>/dev/null
+kill -KILL "$root" 2>/dev/null; wait "$root" 2>/dev/null; root=""
+
+# Own-group fallback: two pids stopped individually inside the caller's own process group
+# (no job control, so ROOT and its children share our pgid). Both must be thawed and
+# terminated; deduplicating by group would signal only one and leave the other frozen.
+bash -c "sleep 300 & echo \$! > '$T/own1.pid'; sleep 300 & echo \$! > '$T/own2.pid'; wait" 2>/dev/null &
+root=$!
+for _ in $(seq 50); do [ -s "$T/own1.pid" ] && [ -s "$T/own2.pid" ] && break; sleep 0.1; done
+own1="$(cat "$T/own1.pid")"; own2="$(cat "$T/own2.pid")"
+kill -STOP "$own1" "$own2"
+sleep 0.2
+if [ "$(ps -o pgid= -p "$own1" | tr -d ' ')" = "$(ps -o pgid= -p $$ | tr -d ' ')" ] \
+   && [ "$(ps -o pgid= -p "$own2" | tr -d ' ')" = "$(ps -o pgid= -p $$ | tr -d ' ')" ]; then
+  case "$(state "$own1")$(state "$own2")" in T*T*) ok "setup: pids $own1 + $own2 stopped in our own group" ;;
+    *) bad "setup: own-group pids not both stopped ($(state "$own1")/$(state "$own2"))" ;; esac
+else
+  bad "setup: own-group pids are not in the caller's process group"
+fi
+omnideck_thaw_stopped_groups "$root" 2>"$T/own.log"
+if gone_within 3 "$own1" && gone_within 3 "$own2"; then
+  ok "every stopped pid in our own group was thawed and terminated"
+else
+  bad "own-group pid left behind (states $own1='$(state "$own1")' $own2='$(state "$own2")')"
+fi
+grep -q "pid $own1\$" "$T/own.log" && grep -q "pid $own2\$" "$T/own.log" \
+  && ok "logged both own-group pids" || bad "own-group log incomplete: $(tr '\n' ' ' < "$T/own.log")"
+kill -CONT "$own1" "$own2" 2>/dev/null; kill -KILL "$own1" "$own2" 2>/dev/null
 kill -KILL "$root" 2>/dev/null; wait "$root" 2>/dev/null; root=""
 
 echo "── end to end under a gamescopereaper stand-in ──"

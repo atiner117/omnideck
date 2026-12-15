@@ -3,7 +3,7 @@ title: "Session wrapper thaws switcher-frozen apps after OmniDeck exits"
 kind: walkthrough
 status: draft
 created: 2026-10-14
-updated: 2026-10-14
+updated: 2026-12-15
 thread: claude-code:implementation-lane (fix/thaw-frozen-groups-on-exit)
 ---
 
@@ -34,7 +34,7 @@ Brave/Jellyfin PWA (r2d2).
 
 ## Review order
 1. `omnideck_thaw_stopped_groups` scoping (uid + SID + ancestry to the reaper; own pgid is
-   never group-signalled).
+   never group-signalled, so every stopped pid in it is signalled individually).
 2. The wait loop and trap in the wrapper (status propagation, signal forwarding).
 3. Installer/launcher wiring.
 
@@ -43,6 +43,15 @@ Brave/Jellyfin PWA (r2d2).
   to it, which is the wrapper's `$PPID`.
 - Host wrappers that run their own gamescope (r2d2's `~/.local/bin/omnideck-session-r2d2`)
   only benefit once their client line becomes `-- /usr/local/bin/omnideck-session-child "$BIN"`.
+
+## Fixups 2026-12-15
+- `omnideck-session-child.sh` and `test-session-thaw.sh` are now mode 100755 (CI's
+  session-thaw step failed with `PermissionError` when the reaper stand-in exec'd the wrapper).
+- Review P2: the awk filter deduplicated candidates by PGID before the own-group special
+  case, so with two stopped pids in the wrapper's own group only one was CONT+TERMed and the
+  other kept the reaper waiting. Own-group pids are now all emitted; foreign groups are still
+  signalled once. New fixture in `test-session-thaw.sh` (two individually stopped pids in the
+  caller's group) fails against the old script and passes now.
 
 ## Verify
 `bash packaging/test-session-thaw.sh` — function scoping, a negative control that
