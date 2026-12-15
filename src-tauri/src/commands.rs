@@ -262,19 +262,23 @@ pub async fn backup_config(dest: String, include_credentials: bool) -> Result<St
 pub async fn restore_config(src: String) -> Result<config::Config, String> {
     valid_backup_path(std::path::Path::new(&src))?;
     // blocking: fsync via write_atomic, and SAVE_LOCK can wait behind another saver.
-    blocking(move || {
+    let cfg: config::Config = blocking(move || {
         let mut cfg = config::restore_from(std::path::Path::new(&src))?;
         cfg.media_server.token.clear(); // never hand the real token to the webview
         cfg.remote.token.clear();
-        Ok(cfg)
+        Ok::<_, String>(cfg)
     })
-    .await?
+    .await??;
+    if !cfg.settings.fetch_remote_icons {
+        icons::revoke_network(); // the restored config has site-icon fetching off
+    }
+    Ok(cfg)
 }
 
 /// Check GitHub for a newer release (roadmap #4, check-only — acting on it is per-distro
 /// follow-up). Result is cached for the process lifetime (unauthed GitHub API = 60 req/hr);
-/// `force` bypasses the cache for a manual "Check now". The frontend gates the automatic
-/// boot-time call on `settings.check_updates` (default false); a manual check always works.
+/// `force` bypasses the cache for a manual "Check now". Nothing in the frontend calls this
+/// yet; an automatic call must be gated on `settings.check_updates` (default false).
 #[tauri::command]
 pub async fn check_update(force: bool) -> Result<crate::update::UpdateInfo, String> {
     crate::update::check(force).await
@@ -481,7 +485,14 @@ fn media_play_blocking(
 /// like every other I/O command. save_recent_apps fires on every app launch.
 #[tauri::command]
 pub async fn save_settings(settings: config::Settings) -> Result<(), String> {
-    blocking(move || config::save_settings(settings)).await?
+    let fetch_icons = settings.fetch_remote_icons;
+    let saved = blocking(move || config::save_settings(settings)).await?;
+    // After the write (see icons::network_ticket for why the order matters), and even if it
+    // failed: the user asked for off, so stop any icon lookup still running.
+    if !fetch_icons {
+        icons::revoke_network();
+    }
+    saved
 }
 
 #[tauri::command]
@@ -786,8 +797,11 @@ pub async fn grid_art(appid: String) -> Option<String> {
 /// on-disk cache answers.
 #[tauri::command]
 pub async fn app_icon(url: String) -> Option<String> {
+    // Ticket first, then the setting: a save that turns fetching off between the two still
+    // stops this lookup (icons::network_ticket). Turning it off later cancels it mid-flight.
+    let ticket = icons::network_ticket();
     let allow_network = config::load_or_create().settings.fetch_remote_icons;
-    icons::favicon(&url, allow_network).await
+    icons::favicon(&url, allow_network.then_some(ticket)).await
 }
 
 // --- Sleep timer (sleep_timer.rs) ---

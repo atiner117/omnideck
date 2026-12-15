@@ -285,7 +285,7 @@ export const SETTING_DEFS: SettingDef[] = [
     cycle: (s) => ({ fetch_remote_icons: !s.fetch_remote_icons }),
   },
   {
-    key: "updatecheck", label: "Check for updates at startup", type: "cycle",
+    key: "updatecheck", label: "Update checks", type: "cycle",
     value: (s) => (s.check_updates ? "on" : "off"),
     cycle: (s) => ({ check_updates: !s.check_updates }),
   },

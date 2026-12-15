@@ -416,4 +416,10 @@ describe("Privacy settings rows", () => {
     expect(d.cycle(settings({ check_updates: true }))).toEqual({ check_updates: false });
     expect(d.cycle(settings({ check_updates: false }))).toEqual({ check_updates: true });
   });
+
+  it("never claim the update check runs at startup", () => {
+    // Nothing calls checkUpdate automatically yet (review P3 on #103) — the label must not
+    // promise a boot-time check.
+    expect(cyc("updatecheck").label.toLowerCase()).not.toContain("startup");
+  });
 });

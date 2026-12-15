@@ -236,7 +236,7 @@ export function defaultBackend(): Backend {
         ambient_volume: 0.35,
         pin_hash: "",
         locked_categories: [],
-        check_updates: true,
+        check_updates: false,
         fetch_remote_icons: false,
         overscan_pct: 0,
       },

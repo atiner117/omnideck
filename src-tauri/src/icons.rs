@@ -8,9 +8,13 @@
 // Privacy: fetching tells DuckDuckGo (and the site) which web tiles the user has, so it is
 // OPT-IN — `settings.fetch_remote_icons`, default false. With it off, only icons already in
 // the on-disk cache are shown and no request (not even the DNS lookup behind the SSRF check)
-// is made. There is deliberately no Google s2 fallback any more.
+// is made — and turning it off also stops lookups already under way (see `revoke_network`).
+// There is deliberately no Google s2 fallback any more.
 use crate::http::is_blocked_host_resolved;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use tokio::sync::Notify;
 
 fn cache_dir() -> Option<PathBuf> {
     // XDG: prefer $XDG_CACHE_HOME (when absolute), else ~/.cache (unchanged for existing installs).
@@ -95,37 +99,118 @@ fn candidate_urls(host: &str, root_blocked: impl Fn(&str) -> bool) -> Vec<String
     candidates
 }
 
-/// Fetch a site icon (cached) as a data URL, or None on no-domain / network error / no
-/// real image. `allow_network` is `settings.fetch_remote_icons`: when false only the
-/// on-disk cache is consulted. DuckDuckGo sometimes returns junk for a subdomain, so we
-/// also try the root.
-pub async fn favicon(url: &str, allow_network: bool) -> Option<String> {
-    favicon_in(&cache_dir()?, url, allow_network).await
+// --- Live off-switch ---------------------------------------------------------------------
+// `fetch_remote_icons` is read when a lookup starts, but a lookup is up to four sequential
+// requests (plus DNS), each allowed the HTTP client's 15 s budget. Turning the setting off
+// must stop the lookups already running, not only new ones, or a slow DuckDuckGo answer
+// would still be followed by requests to the site while Settings says "off". So every
+// network lookup holds a `Ticket`, and `revoke_network()` — called once a settings save
+// with fetching off has reached disk — invalidates all outstanding tickets and wakes their
+// lookups: the request in flight is dropped, no further DNS or HTTP request is made, and
+// nothing fetched is cached or returned.
+
+/// One generation of permission to use the network. A process-wide instance backs
+/// `network_ticket`/`revoke_network`; tests build their own so they can't interfere.
+struct NetGate {
+    epoch: AtomicU64,
+    revoked: Notify,
 }
 
-async fn favicon_in(dir: &Path, url: &str, allow_network: bool) -> Option<String> {
+impl NetGate {
+    const fn new() -> Self {
+        Self { epoch: AtomicU64::new(0), revoked: Notify::const_new() }
+    }
+    fn ticket(&self) -> Ticket<'_> {
+        Ticket { gate: self, epoch: self.epoch.load(Ordering::SeqCst) }
+    }
+    fn revoke(&self) {
+        self.epoch.fetch_add(1, Ordering::SeqCst);
+        self.revoked.notify_waiters();
+    }
+}
+
+static GATE: NetGate = NetGate::new();
+
+/// Permission for one lookup to touch the network, good until the next revoke.
+#[derive(Clone, Copy)]
+pub struct Ticket<'a> {
+    gate: &'a NetGate,
+    epoch: u64,
+}
+
+impl Ticket<'_> {
+    fn valid(&self) -> bool {
+        self.gate.epoch.load(Ordering::SeqCst) == self.epoch
+    }
+}
+
+/// Take a ticket BEFORE reading `fetch_remote_icons`. A save turns fetching off by writing
+/// the file and *then* revoking, so whichever way the two race the lookup stops: a revoke
+/// before the ticket means the read already sees "off", and one after voids the ticket.
+pub fn network_ticket() -> Ticket<'static> {
+    GATE.ticket()
+}
+
+/// Stop every network lookup started before now (see the module note above).
+pub fn revoke_network() {
+    GATE.revoke();
+}
+
+/// Fetch a site icon (cached) as a data URL, or None on no-domain / network error / no
+/// real image / revoked. `net` is a ticket when `settings.fetch_remote_icons` is on and
+/// None when it's off, in which case only the on-disk cache is consulted. DuckDuckGo
+/// sometimes returns junk for a subdomain, so we also try the root.
+pub async fn favicon(url: &str, net: Option<Ticket<'_>>) -> Option<String> {
+    let dir = cache_dir()?;
+    favicon_in(&dir, url, net, is_blocked_host_resolved, |u| async move { fetch_image(&u).await }).await
+}
+
+/// `favicon` with its IO seams exposed for tests: the cache dir, the SSRF resolver check
+/// and the fetcher.
+async fn favicon_in<F, Fut>(
+    dir: &Path,
+    url: &str,
+    net: Option<Ticket<'_>>,
+    blocked: impl Fn(&str) -> bool,
+    fetch: F,
+) -> Option<String>
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Option<Vec<u8>>>,
+{
     let (host, path) = match local_lookup(dir, url) {
         Local::Hit(d) => return Some(d),
         Local::NoDomain => return None,
         Local::Miss { host, path } => (host, path),
     };
-    if !allow_network {
-        return None; // opt-in only: no request, no DNS lookup
-    }
-    if is_blocked_host_resolved(&host) {
+    let ticket = net?; // opt-in only: with fetching off, no request and no DNS lookup
+    // Registered before the first validity check, so a revoke can't fall between the two
+    // (Notified receives notify_waiters() from the moment it's created, polled or not).
+    let revoked = ticket.gate.revoked.notified();
+    if !ticket.valid() || blocked(&host) {
         // Don't probe internal/loopback services from a crafted tile URL (SSRF) — including
         // a public-looking domain that RESOLVES to an internal address (DNS rebinding).
         return None;
     }
-    let _ = std::fs::create_dir_all(dir);
-    let mut bytes = None;
-    for url in candidate_urls(&host, is_blocked_host_resolved) {
-        if let Some(b) = fetch_image(&url).await {
-            bytes = Some(b);
-            break;
+    let lookup = async {
+        for url in candidate_urls(&host, |d| !ticket.valid() || blocked(d)) {
+            if !ticket.valid() {
+                return None; // turned off between candidates: make no further request
+            }
+            if let Some(b) = fetch(url).await {
+                return Some(b);
+            }
         }
+        None
+    };
+    let bytes = tokio::select! {
+        b = lookup => b?,
+        () = revoked => return None, // drops the request in flight
+    };
+    if !ticket.valid() {
+        return None; // turned off as the last response arrived: don't keep it
     }
-    let bytes = bytes?;
+    let _ = std::fs::create_dir_all(dir);
     std::fs::write(&path, &bytes).ok()?;
     to_data_url(&path)
 }
@@ -215,8 +300,10 @@ fn to_data_url(p: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{candidate_urls, domain_of, favicon_in, local_lookup, root_domain, Local};
+    use super::{candidate_urls, domain_of, favicon_in, local_lookup, root_domain, Local, NetGate};
     use crate::http::is_blocked_host;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
 
     fn temp_cache(tag: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("omnideck-icontest-{tag}-{}", std::process::id()));
@@ -273,13 +360,131 @@ mod tests {
         let dir = temp_cache("gate");
         // Uncached + network off: None without any request (a domain that cannot resolve,
         // so a broken gate fails here rather than silently succeeding).
-        let miss = tauri::async_runtime::block_on(favicon_in(&dir, "https://omnideck-test.invalid", false));
+        let resolved = Arc::new(Mutex::new(Vec::<String>::new()));
+        let fetched = Arc::new(Mutex::new(Vec::<String>::new()));
+        let (r, f) = (resolved.clone(), fetched.clone());
+        let miss = block_on(favicon_in(
+            &dir,
+            "https://omnideck-test.invalid",
+            None,
+            move |h: &str| { r.lock().unwrap().push(h.into()); false },
+            move |u: String| { f.lock().unwrap().push(u); async { Some(png_32()) } },
+        ));
         assert_eq!(miss, None);
+        assert!(resolved.lock().unwrap().is_empty(), "no DNS lookup with fetching off");
+        assert!(fetched.lock().unwrap().is_empty(), "no request with fetching off");
         assert!(std::fs::read_dir(&dir).unwrap().next().is_none(), "nothing may be written");
         // Cached + network off: the cached icon is still shown.
         std::fs::write(dir.join("www.netflix.com.img"), png_32()).unwrap();
-        let hit = tauri::async_runtime::block_on(favicon_in(&dir, "https://www.netflix.com/", false));
+        let hit = block_on(favicon_in(&dir, "https://www.netflix.com/", None, |_: &str| false, never_fetch));
         assert!(hit.is_some_and(|d| d.starts_with("data:image/png;base64,")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn block_on<F: std::future::Future>(f: F) -> F::Output {
+        tauri::async_runtime::block_on(f)
+    }
+
+    /// A fetcher for paths that must not reach the network.
+    async fn never_fetch(u: String) -> Option<Vec<u8>> {
+        panic!("unexpected request to {u}")
+    }
+
+    #[test]
+    fn network_enabled_walks_candidates_and_caches_the_first_image() {
+        let dir = temp_cache("walk");
+        let gate = NetGate::new();
+        let fetched = Arc::new(Mutex::new(Vec::<String>::new()));
+        let f = fetched.clone();
+        let got = block_on(favicon_in(&dir, "https://open.spotify.com/", Some(gate.ticket()), |_: &str| false, move |u: String| {
+            f.lock().unwrap().push(u.clone());
+            // DDG has nothing for the subdomain; the site's own favicon does.
+            async move { u.ends_with("open.spotify.com/favicon.ico").then(png_32) }
+        }));
+        assert!(got.is_some_and(|d| d.starts_with("data:image/png;base64,")));
+        assert_eq!(
+            *fetched.lock().unwrap(),
+            vec!["https://icons.duckduckgo.com/ip3/open.spotify.com.ico", "https://open.spotify.com/favicon.ico"]
+        );
+        assert!(dir.join("open.spotify.com.img").exists(), "the answer is cached");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Review P2 (PR #103): fetching turned off while a lookup is between candidates. The
+    /// first answer (a failed DuckDuckGo request) arrives after the revoke, so the lookup
+    /// must stop there — before this fix it went on to ask the site itself and the root
+    /// domain, and cached what they returned.
+    #[test]
+    fn revoke_between_candidates_stops_further_requests() {
+        let dir = temp_cache("revoke-between");
+        let gate = NetGate::new();
+        let fetched = Arc::new(Mutex::new(Vec::<String>::new()));
+        let f = fetched.clone();
+        let got = block_on(favicon_in(&dir, "https://open.spotify.com/", Some(gate.ticket()), |_: &str| false, |u: String| {
+            let first = { let mut v = f.lock().unwrap(); v.push(u); v.len() == 1 };
+            if first {
+                gate.revoke(); // the user toggles Fetch site icons off mid-lookup
+            }
+            async move { (!first).then(png_32) }
+        }));
+        assert_eq!(got, None);
+        assert_eq!(fetched.lock().unwrap().len(), 1, "no request after the revoke: {:?}", fetched.lock().unwrap());
+        assert!(std::fs::read_dir(&dir).unwrap().next().is_none(), "nothing may be cached");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A revoke while a request hangs drops that request at once instead of waiting out the
+    /// HTTP timeout (here: forever) and then carrying on.
+    #[test]
+    fn revoke_cancels_the_request_in_flight() {
+        let dir = temp_cache("revoke-inflight");
+        let gate = NetGate::new();
+        let lookup = favicon_in(&dir, "https://www.netflix.com/", Some(gate.ticket()), |_: &str| false, |_u: String| {
+            std::future::pending::<Option<Vec<u8>>>()
+        });
+        let got = block_on(async {
+            let toggle = async {
+                tokio::task::yield_now().await; // let the lookup start its request first
+                gate.revoke();
+            };
+            let (got, ()) = futures_util::future::join(
+                tokio::time::timeout(Duration::from_secs(5), lookup),
+                toggle,
+            )
+            .await;
+            got
+        });
+        assert_eq!(got.expect("the revoke must end the lookup, not the 5 s timeout"), None);
+        assert!(std::fs::read_dir(&dir).unwrap().next().is_none(), "nothing may be cached");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A revoke that lands while the last response is arriving: the image is discarded.
+    #[test]
+    fn revoke_as_the_answer_arrives_keeps_nothing() {
+        let dir = temp_cache("revoke-last");
+        let gate = NetGate::new();
+        let got = block_on(favicon_in(&dir, "https://www.netflix.com/", Some(gate.ticket()), |_: &str| false, |_u: String| {
+            gate.revoke();
+            async { Some(png_32()) }
+        }));
+        assert_eq!(got, None);
+        assert!(std::fs::read_dir(&dir).unwrap().next().is_none(), "nothing may be cached");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A ticket taken before a revoke is void before any DNS lookup; one taken after is good
+    /// — the ordering contract `app_icon` relies on (ticket first, then read the setting).
+    #[test]
+    fn tickets_are_voided_by_a_later_revoke_only() {
+        let gate = NetGate::new();
+        let stale = gate.ticket();
+        gate.revoke();
+        let fresh = gate.ticket();
+        assert!(!stale.valid() && fresh.valid());
+        let dir = temp_cache("stale");
+        let got = block_on(favicon_in(&dir, "https://www.netflix.com/", Some(stale), |h: &str| panic!("DNS for {h}"), never_fetch));
+        assert_eq!(got, None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

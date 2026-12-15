@@ -201,16 +201,22 @@
       return;
     }
     const url = iconSource(a); if (!url) return;
+    const epoch = iconEpoch; // which site-icon setting this request was asked under
+    let stale = false;
     iconInflight.add(a.id);
     try {
       const d = await api.appIcon(url);
       if (d) { appIcons = { ...appIcons, [a.id]: d }; computeIconBg(a.id, d, a.accent); }
-      iconTried.add(a.id); // got a definitive answer (icon or "none") — don't refetch
+      // got a definitive answer (icon or "none") — don't refetch. Except a "none" from before
+      // fetching was turned on: iconTried was cleared since, and the re-run effect skipped
+      // this id while it was in flight, so ask again below instead of sticking on "none".
+      if (d || epoch === iconEpoch) iconTried.add(a.id); else stale = true;
     } catch {
       // transient (IPC/network) failure: leave un-tried so a later pass can retry the icon
     } finally {
       iconInflight.delete(a.id);
     }
+    if (stale) loadAppIcon(a);
   }
   function hexLum(hex: string): number {
     const m = /^#?([0-9a-f]{6})$/i.exec((hex ?? "").trim());

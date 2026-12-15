@@ -45,7 +45,7 @@ pub struct Settings {
     pub locked_categories: Vec<String>, // category ids the UI gates behind the PIN. Only set_locked_categories writes it (PIN-verified).
     // Privacy: both outbound lookups below are OFF unless the user turns them on (see the
     // README "Privacy" section). A config file that predates a field gets the default here.
-    pub check_updates: bool, // boot-time GitHub release check (update.rs); manual check always works
+    pub check_updates: bool, // opt-in for an automatic GitHub release check (update.rs). Nothing calls the check yet — this records the choice
     pub fetch_remote_icons: bool, // fetch web-tile favicons (icons.rs: DuckDuckGo, then the site's own /favicon.ico)
     pub overscan_pct: f64, // TV safe-area inset per edge, percent of the screen (0–10; 0 = off)
 }
@@ -1114,7 +1114,7 @@ grid_columns = 0
     fn outbound_lookups_default_off_and_existing_choices_survive() {
         // Fresh defaults (Default and the first-run defaults()) make no optional network call.
         for s in [Settings::default(), defaults().settings] {
-            assert!(!s.check_updates, "boot-time update check must be opt-in");
+            assert!(!s.check_updates, "the update check must be opt-in");
             assert!(!s.fetch_remote_icons, "favicon fetching must be opt-in");
         }
         // A config written before these fields existed (or with them absent) reads as off.
