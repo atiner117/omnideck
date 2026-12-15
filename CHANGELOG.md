@@ -269,6 +269,15 @@ All notable changes to OmniDeck are documented here. Format follows
   real Steam launch/return, suspend, SDDM login (see `M2-SESSION-TEST.md` §0.5).
 
 ### Changed
+- **Privacy: no network call you didn't ask for.** Web-tile icon fetching is now opt-in
+  (`settings.fetch_remote_icons`, default off; Settings → Privacy → *Fetch site icons*) and
+  the Google s2 favicon fallback is gone — with it on, only DuckDuckGo's icon service and the
+  site itself are asked. With fetching off, previously cached icons still show and no request
+  (not even DNS) is made; turning it off also cancels lookups already in progress, so no
+  further request goes out and nothing they fetched is kept. The update-check opt-in
+  (`check_updates`) now defaults to off; a config that already says `check_updates = true`
+  keeps it (nothing in the app runs the check automatically yet). The README's new
+  **Privacy** section lists every outbound connection OmniDeck can make.
 - **One input router instead of three, and `+page.svelte` is being decomposed**: the three
   parallel input paths (keyboard `if`-chain, gamepad `if`-chain, stick handling) collapse
   into a single ordered `OVERLAYS` roster where each entry declares `open()` plus its
