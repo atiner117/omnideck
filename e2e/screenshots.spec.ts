@@ -10,9 +10,6 @@ import { expect, test, type Page } from "@playwright/test";
 import { emit, installTauriMock, unmockedCommands } from "./mock/tauri";
 import { LIVE_APPS, PLAYING, defaultBackend, type Backend } from "./mock/fixtures";
 
-/** `navGate()` in +page.svelte drops arrow input within 100ms of the last move. */
-const NAV_GATE_MS = 120;
-
 /** Install the mock, load the app, and wait for the boot commands to land. */
 async function boot(page: Page, overrides: Partial<Backend> = {}): Promise<void> {
   await installTauriMock(page, overrides);
@@ -24,11 +21,10 @@ async function boot(page: Page, overrides: Partial<Backend> = {}): Promise<void>
   await page.evaluate(() => document.fonts.ready);
 }
 
-/** Press an arrow key n times, spaced past the nav gate. */
+/** Separate presses must not be throttled like a held key. */
 async function nav(page: Page, key: string, times = 1): Promise<void> {
   for (let i = 0; i < times; i++) {
     await page.keyboard.press(key);
-    await page.waitForTimeout(NAV_GATE_MS);
   }
 }
 
@@ -59,6 +55,7 @@ test.describe("library views", () => {
   test("03 games rail, scrolled", async ({ page }) => {
     await boot(page);
     await nav(page, "ArrowDown", 4); // the rail translates so the focused row sits on top
+    await expect(page.locator(".xitem.focused")).toContainText("ELDEN RING");
     await shot(page, "03-games-rail-scrolled");
   });
 
@@ -84,7 +81,124 @@ test.describe("library views", () => {
     await expect(page.locator(".xcat.sel .xclabel")).toHaveText("Settings");
     await shot(page, "06-settings");
   });
+
+  test("OLED rail at 4K with large text", async ({ page }) => {
+    await page.setViewportSize({ width: 3840, height: 2160 });
+    await page.clock.setFixedTime(new Date(2026, 11, 15, 20, 14));
+    const { config } = defaultBackend();
+    Object.assign(config.settings, { theme: "oled", ui_scale: "large", accent: "#b14cff" });
+    await boot(page, { config });
+    await expect(page.locator(".clock")).not.toBeEmpty();
+    const thumb = await page.locator(".focused .xthumb").boundingBox();
+    const wrap = await page.locator(".xitems-wrap").boundingBox();
+    const category = await page.locator(".sel .xcicon").boundingBox();
+    if (!thumb || !wrap || !category) throw new Error("Missing XMB geometry");
+    expect(thumb.y - wrap.y).toBeGreaterThan(4);
+    expect(Math.abs(thumb.x + thumb.width / 2 - category.x - category.width / 2)).toBeLessThan(2);
+    await shot(page, "oled-4k-games");
+    await nav(page, "ArrowRight");
+    await expect(page.locator(".xcat.sel .xclabel")).toHaveText("Movies & TV");
+    await shot(page, "oled-4k-video");
+  });
 });
+
+test("quick taps, category return, and wrap keep the selected game on screen", async ({ page }) => {
+  await boot(page);
+  const selected = page.locator(".xitem.focused");
+  await nav(page, "ArrowDown", 2);
+  await expect(selected).toContainText("Dead Cells");
+  await nav(page, "ArrowRight");
+  await nav(page, "ArrowLeft");
+  await expect(selected).toContainText("Dead Cells");
+  await nav(page, "ArrowUp", 3);
+  await expect(page.locator(".xitems")).toHaveCSS("transition-duration", "0s");
+  await expect(selected).toBeInViewport({ ratio: .99 });
+  await nav(page, "ArrowDown");
+  await expect(selected).toContainText("Baldur's Gate 3");
+  await expect(selected).toBeInViewport({ ratio: .99 });
+});
+
+test("pad release and loss of focus stop repeat", async ({ page }) => {
+  await page.clock.install();
+  await boot(page);
+  const pad = (kind: string) => emit(page, "gamepad-event", { kind, code: "DPadDown" });
+  await pad("button_pressed");
+  await page.clock.runFor(380);
+  await pad("button_released");
+  await page.clock.runFor(500);
+  await expect(page.locator(".xitem.focused")).toContainText("Dead Cells");
+  await pad("button_pressed");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await page.clock.runFor(500);
+  await expect(page.locator(".xitem.focused")).toContainText("Deep Rock Galactic");
+});
+
+test("reduced motion disables waves and slides, diagnostics are opt-in", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await boot(page);
+  await expect(page.locator(".waves svg").first()).toHaveCSS("animation-name", "none");
+  await expect(page.locator(".xitems")).toHaveCSS("transition-duration", "0s");
+  await expect(page.locator(".fpsbtn")).toHaveCount(0);
+  await page.keyboard.press("F3");
+  await expect(page.locator(".fpsbtn")).toHaveText(/^[1-9]\d* fps/);
+  await page.locator(".clock").click();
+  await expect(page.locator(".fpsbtn")).toHaveCount(0);
+});
+
+for (const hz of [30, 144]) {
+  test(`wallpaper and diagnostics respond to a simulated ${hz} Hz frame clock`, async ({ page }) => {
+    await page.addInitScript((rate) => {
+      const request = window.requestAnimationFrame.bind(window);
+      let last = -1, tick = 0;
+      window.requestAnimationFrame = callback => request(time => {
+        if (last !== time) tick++;
+        last = time;
+        callback(tick * 1000 / rate);
+      });
+    }, hz);
+    await boot(page);
+    await page.keyboard.press("F3");
+    await expect(page.locator(".fpsbtn")).toHaveText(new RegExp(`^${hz} fps`));
+    if (hz === 30) {
+      const canvas = page.locator(".waves canvas");
+      await expect(canvas).toBeVisible();
+      expect(await canvas.evaluate((node: HTMLCanvasElement) => node.width)).toEqual(1920);
+    } else {
+      await expect(page.locator(".waves svg")).toHaveCount(2);
+    }
+  });
+}
+
+for (const height of [1080, 2160]) {
+  test(`TV sheets and artwork fit the safe area at ${height}p`, async ({ page }) => {
+    const width = height * 16 / 9;
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const { config, library } = defaultBackend();
+    Object.assign(config.settings, { ui_scale: "large", overscan_pct: 3 });
+    library.games = [{ ...library.games[0], art_box: "/covers/Box #1.png" }];
+    await page.route("http://omnideck.localhost/covers/Box%20%231.png", route =>
+      route.fulfill({ path: "src-tauri/icons/128x128@2x.png", contentType: "image/png" }));
+    await boot(page, { config, library, inSession: true, cef: true, nowPlaying: PLAYING });
+    const cover = page.locator(".focused .xthumb img");
+    await expect(cover).toBeVisible();
+    await cover.evaluate((image: HTMLImageElement) => image.decode());
+    expect(await cover.evaluate((image: HTMLImageElement) => image.naturalWidth >= image.getBoundingClientRect().width)).toBe(true);
+    await expect(page.locator(".np-eq i").first()).toHaveCSS("animation-name", "none");
+    await expect(page.locator(".np-c svg")).toHaveCount(3);
+    for (const [key, text] of [["?", ".hkey"], ["i", ".infogrid dd"], ["n", ".np-t-hint"]]) {
+      await page.keyboard.press(key);
+      const label = page.locator(text).first();
+      await expect(label).toBeVisible();
+      expect(await label.evaluate(node => parseFloat(getComputedStyle(node).fontSize))).toBeGreaterThanOrEqual(height * .02);
+      const panel = page.locator(".prefs, .np-transport");
+      expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect(panel).toHaveCount(0);
+    }
+  });
+}
 
 test.describe("modals", () => {
   test("07 search", async ({ page }) => {

@@ -8,6 +8,8 @@
 -->
 <script lang="ts">
   import type { Tile } from "$lib/tiles";
+  import Icon from "$lib/Icon.svelte";
+  import TileMark from "./TileMark.svelte";
   import type { App } from "$lib/backend";
 
   let {
@@ -71,11 +73,11 @@
         {:else if t.kind === "app" && appIcons[t.app.id]}
           <img class="appicon" src={appIcons[t.app.id]} alt="" decoding="async" loading="lazy" />
         {:else}
-          <span class="lemoji">{t.kind === "app" ? t.app.icon : "🎮"}</span>
+          <TileMark tile={t} />
         {/if}
       </span>
       <span class="lmain">
-        <span class="lname">{tileName(t)}{#if favSet.has(t.id)}<span class="lfav">⭐</span>{/if}</span>
+        <span class="lname">{tileName(t)}{#if favSet.has(t.id)}<span class="lfav" aria-label="Favorite" role="img"><Icon name="star" /></span>{/if}</span>
         <span class="ldetail">{detail(t)}</span>
       </span>
       {#if t.kind === "game"}
@@ -137,14 +139,14 @@
   }
   .lthumb img { width: 100%; height: 100%; object-fit: cover; }
   .lthumb img.appicon { object-fit: contain; padding: 16%; box-sizing: border-box; }
-  .lemoji { font-size: calc(1.2rem * var(--scale, 1)); }
+  .lthumb { font-size: calc(.95rem * var(--scale, 1)); }
   .lmain { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
   .lname {
     font-size: calc(clamp(14px, 1.4vw, 20px) * var(--scale, 1)); font-weight: 600;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .lrow.focused .lname { font-weight: 800; }
-  .lfav { font-size: 0.8em; margin-left: 8px; }
+  .lfav { font-size: 0.8em; margin-left: 8px; color: #ffd27d; }
   .ldetail {
     color: var(--text-muted, #8a96ab); font-size: calc(clamp(11px, 1vw, 14px) * var(--scale, 1));
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;

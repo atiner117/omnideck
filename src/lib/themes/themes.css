@@ -74,7 +74,7 @@
    to object to — NOTES-A11Y), subtle enough to read through.
    z 5: over the page chrome (header/.xmb/footer are z 2, and <main> is position:relative
    with no z-index — no stacking context, so everything shares the root context) but UNDER
-   every overlay and alert: Modal 10/11, NowPlaying 12, Wizard 20, deck 40/41, NP transport
+   every overlay and alert: NowPlaying 9, Modal 10/11, Wizard 20, deck 40/41, NP transport
    44/45, boot-errors 60, toast 70, screensaver 200/201. Modals and error UI must stay
    scanline-free and fully legible. */
 :root[data-theme="crt"] body::after {
@@ -123,10 +123,7 @@
 /* +page.svelte */
 :root[data-theme="light"] main {
   color: #16202e;
-}
-:root[data-theme="light"] .badge {
-  background: color-mix(in srgb, var(--surface) 70%, transparent);
-  border-color: var(--border);
+  --shine: color-mix(in srgb, var(--accent) 45%, #16202e);
 }
 :root[data-theme="light"] .xcat {
   color: var(--text-muted);
