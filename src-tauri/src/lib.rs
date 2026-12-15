@@ -15,6 +15,7 @@ mod asset;
 mod audio;
 mod background;
 mod capability;
+mod cef_pumpfix;
 mod cli;
 mod commands;
 mod config;
@@ -72,7 +73,14 @@ fn warm_steam_if_session() {
 /// Chromium switches through the builder (our own clap parser rejects them on argv), and
 /// `OMNIDECK_CEF_NO_SANDBOX=1` drops Chromium's sandbox to isolate sandbox failures.
 fn cef_runtime() -> tauri_runtime_cef::Cef {
-    let mut cef = tauri_runtime_cef::Cef::default();
+    // Chromium's cookie-encryption key (os_crypt) otherwise comes from the desktop keyring. On
+    // Plasma that is Secret Service -> ksecretd, which answers `Unlock` with a KWallet password
+    // prompt; Chromium waits on it, so the first navigation never completes (seen 2026-12-15 on
+    // r2d2: page stuck on the initial-load placeholder, DevTools eval timing out, fine on a fresh
+    // private bus). Nobody can answer that prompt from the couch, and the only web origin here is
+    // our own tauri.localhost — secrets live on the Rust side — so use Chromium's basic store.
+    let mut cef = tauri_runtime_cef::Cef::default()
+        .command_line_arg("password-store".to_string(), Some("basic".to_string()));
     if let Ok(switches) = std::env::var("OMNIDECK_CEF_SWITCHES") {
         for switch in switches.split(',').filter(|s| !s.is_empty()) {
             let (key, value) = match switch.split_once('=') {
@@ -181,6 +189,7 @@ pub fn run() {
             remote::set_remote_enabled
         ])
         .setup(|app| {
+            cef_pumpfix::install();
             warm_steam_if_session();
             let handle = app.handle().clone();
             std::thread::spawn(move || gamepad::gamepad_loop(handle));
