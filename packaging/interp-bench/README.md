@@ -202,3 +202,23 @@ Pass `OMNIDECK_DISPLAY_FPS` when the profiles were rendered on a machine without
 
 The repo's own toggles script has a mock-`mp` harness instead (`src-tauri/tests/lua/`, run by
 `cargo test`).
+
+## Offline pre-render (`prerender.sh` + `prerender.vpy`)
+
+Interpolates a whole file ahead of time, so there is no real-time budget: RIFE v4.26 heavy at ×6
+(23.976 → 143.86, an exact 2× repeat at 1080p288 and native at 4k144) with no drops.
+
+```bash
+# on r2d2, detached, GPU guard held for the whole run (KillMode=mixed so a stop still releases it)
+systemd-run --user --collect -p KillMode=mixed \
+  ~/build/prerender/prerender.sh <in.mkv> <out.mkv> [k=6] [model=4262]
+# 4K: SCALE=1.0 is required for v4.7+ models (vsmlrt only rewrites scale 0.5 for older ones)
+```
+
+- mpv decodes and feeds frames to the script (`--o` encode mode), so no VapourSynth source plugin is
+  needed. hevc_nvenc p7, CQ 16, 10 bit; audio and subtitles are stream-copied from the source.
+- The source's colour tags are re-applied with `hevc_metadata` (mpv's encoder drops transfer and
+  primaries). HDR10 mastering/CLL SEI and Dolby Vision are not carried.
+- Scene cuts use a luma-difference metric, not MVTools: `mv.Analyse` pulls frames while mpv is
+  still initialising and mpv returns black dummies, which ended up as 12 black frames at the start.
+- Engines are built on first use (trtexec, under a minute) into `~/.cache/omnideck-trt/`.

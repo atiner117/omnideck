@@ -314,19 +314,17 @@ def rife_chain(src, engine, k, trt):
     # offset 0 of each k-cycle is the source frame; keep the synthesized ones
     synth = core.std.SelectEvery(out, cycle=k, offsets=list(range(1, k)))
     src_al = src_m if k == 2 else core.std.Interleave([src_m] * (k - 1))
-    convs = {}
-
-    def to_yuv(key):
-        node = convs.get(key)
-        if node is None:
-            node = convs.setdefault(key, core.resize.Bicubic(
-                synth, format=src.format.id, matrix=key[0], range=key[1], chromaloc=key[2]))
-        return node
+    # Every converter is created up front, never inside the FrameEval callback: creating a filter
+    # there deadlocked VapourSynth R81 on a 3840x2160 HDR10 source (matrix 9, not the default node;
+    # found by packaging/interp-bench/prerender.vpy on 2026-12-16).
+    convs = {(m, r, c): core.resize.Bicubic(synth, format=src.format.id, matrix=m, range=r,
+                                            chromaloc=c)
+             for m in MATRICES for r in (0, 1) for c in range(6)}
 
     def pick(n, f):
-        return to_yuv((frame_matrix(f.props, f.width), frame_range(f.props), frame_chroma(f.props)))
+        return convs[(frame_matrix(f.props, f.width), frame_range(f.props), frame_chroma(f.props))]
 
-    synth_yuv = core.std.FrameEval(to_yuv((1, 0, 0)), pick, prop_src=src_al)
+    synth_yuv = core.std.FrameEval(convs[(1, 0, 0)], pick, prop_src=src_al)
     synth_yuv = core.std.CopyFrameProps(synth_yuv, src_al)
     parts = [src] + ([synth_yuv] if k == 2 else
                      [core.std.SelectEvery(synth_yuv, cycle=k - 1, offsets=j) for j in range(k - 1)])

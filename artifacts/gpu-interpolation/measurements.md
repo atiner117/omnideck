@@ -798,3 +798,36 @@ Data: [`data/ticket-04b/round2/`](data/ticket-04b/round2/).
 - `cargo clippy --release --all-targets -- -D warnings`: rc 0.
 - `OMNIDECK_REQUIRE_SCRIPT_TESTS=1 cargo test --release`: 172 passed, 0 failed, 1 ignored;
   `toggles_behaviour_harness` and `rife_target_policy` ran (not skipped).
+
+## Offline pre-render — 2026-12-16 11:40–14:20 EST
+
+`packaging/interp-bench/prerender.sh`, RIFE v4.26 heavy (`vsmlrt` 4262), TensorRT fp16, 2 streams,
+k=6 → 143.856, hevc_nvenc p7 CQ 16 10 bit, 120 s test clips, llm-guard held (420 W cap).
+
+| Clip | Flow scale | Render speed (output fps) | 120 s clip | 2 h film (est.) | Size per 120 s | Bitrate |
+|---|---|---|---|---|---|---|
+| A 1080p SDR | 1.0 | 57.4 | 5.1 min | ~5 h | 493 MB | ~33 Mb/s |
+| B 4K HDR10 | 1.0 (required: v4.26 has no 0.5 rewrite in vsmlrt) | 14.1 | 20.8 min | ~20 h | 1.05 GB | ~70 Mb/s |
+
+Headless 4K speed (short sample, k=6): v4.6 at scale 0.5 26.8 output fps, v4.26 17.3, v4.26 heavy
+10.7 (the full render ran faster, 14.1).
+
+Decode and playback of the results (interp off, shim config, TV at 1080p288, 60 s window):
+
+| File | Raw NVDEC (ffmpeg) | mpv nvdec-copy untimed | TV: est-vf-fps | drops / delayed | mpv cores | GPU util | out params |
+|---|---|---|---|---|---|---|---|
+| A 1080p ×6 | 1560 fps | — | 143.857 | 0 / 0 | 0.31 | 23 % | p010 bt.1886 bt.709 |
+| B 4K HDR ×6 | 491 fps | 490 fps | 143.856 | 0 / 0 | 1.02 | 44 % | p010 pq bt.2020 |
+
+Findings:
+- `mv.Analyse` requests frames 0–1 at creation; under mpv that returns black dummies (12 black
+  frames at k=6). Live playback hides it (hr-seek discards them); the pre-render uses a PlaneStats
+  luma-difference cut detector instead.
+- Creating a resize node inside the `FrameEval` callback deadlocked VapourSynth R81 at 3840×2160
+  HDR10 (every model, k=2 and 6, 1 or 2 streams). Fixed by creating every converter up front, in
+  `prerender.vpy` and in the repo's `interpolate-rife.vpy` (re-checked on r2d2: TRT fhd ×4 from a
+  4K source, uhd ×2 at 4k144, fhd ×4: all pass). The host `tv-interpolate.vpy` has the same
+  pattern, unchanged.
+- MKV millisecond timestamps make `container_fps` read 166.667; playback timing is correct
+  (mean frame interval 6.95 ms) and the toggles correctly pass the file through (`no-gain`).
+- Not tested: the 4K file at the 4k144 mode (needs a mode switch).
