@@ -20,6 +20,7 @@ mod commands;
 mod config;
 mod gamepad;
 mod gpu;
+mod heroic;
 mod hotkey;
 mod http;
 mod icons;

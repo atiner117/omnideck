@@ -7,6 +7,14 @@ All notable changes to OmniDeck are documented here. Format follows
 ## [Unreleased] — 0.2.0
 
 ### Added
+- **Heroic games in the Games rail** (Epic, GOG, Amazon — `heroic.rs`): installed games from
+  Heroic's `installed.json` files (native and Flatpak config dirs), titled from its library
+  caches, with box/hero art read straight out of Heroic's own `images-cache` (named
+  `sha256(url)` — no network, no key). Heroic's hidden list and DLC are skipped. Each store is
+  its own source (`epic:<appName>`, `gog:<id>`, `amazon:<id>`); Heroic launches them with
+  `heroic --no-gui heroic://launch?appName=…&runner=…`. A running Heroic that takes the launch
+  over is followed by the `HEROIC_APP_NAME` it sets on the game. `omnideck://` now types an
+  extensionless file in an allowlisted root by its magic bytes (PNG/JPEG/WebP only).
 - **Lutris games in the Games rail**: installed Lutris games are imported as real game tiles
   next to Steam (`lutris.rs`), with Lutris's own cover art/banners, not just an "open Lutris"
   app tile. `pga.db` is read through a private temp copy (new dependency: `rusqlite`,

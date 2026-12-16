@@ -98,7 +98,19 @@ const lutrisGame = (id: number, name: string, dir: string, lastPlayed: number): 
   library_path: "",
 });
 
+/** A Heroic (Epic) import, built the way `heroic::game_from` builds one. */
+const epicGame = (appName: string, name: string, lastPlayed: number): Wire<Game> => ({
+  ...game("", name, "", lastPlayed),
+  id: `epic:${appName}`,
+  source: "epic",
+  source_id: appName,
+  launch: { kind: "command", argv: ["heroic", "--no-gui", `heroic://launch?appName=${appName}&runner=legendary`] },
+  installdir: `/home/deck/Games/Heroic/${name}`,
+  library_path: "",
+});
+
 const GAMES: Wire<Game>[] = [
+  epicGame("Fortnite", "Fortnite", 0),
   lutrisGame(6, "Ys VIII: Lacrimosa of DANA", "/home/deck/Games/ys8", T - 7 * 86_400),
   game("1086940", "Baldur's Gate 3", "Baldurs Gate 3", T - 3_600),
   game("1245620", "ELDEN RING", "ELDEN RING", T - 86_400),

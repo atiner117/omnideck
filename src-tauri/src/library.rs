@@ -1,6 +1,7 @@
 // OmniDeck — the game library: one Games rail fed by several launchers.
 //
-// Sources: Steam (this file) and Lutris (`lutris.rs`). Every game is identified by
+// Sources: Steam (this file), Lutris (`lutris.rs`) and Heroic's Epic/GOG/Amazon stores
+// (`heroic.rs`). Every game is identified by
 // `(source, source_id)` — the key later per-game features hang off (theme music, achievements:
 // Steam appid, Epic/GOG ids, RetroAchievements) — and its tile id is `<source>:<source_id>`.
 // `steam:<appid>` is byte-for-byte what the UI used before this was generalised, so stored
@@ -21,14 +22,19 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Which launcher a game was imported from. Serialized lowercase ("steam", "lutris") — it is
-/// also the tile-id prefix.
+/// Which store/launcher a game was imported from. Serialized lowercase ("steam", "lutris",
+/// "epic", "gog", "amazon") — it is also the tile-id prefix. Heroic games are keyed by their
+/// STORE (Heroic is just the launcher), since the store id is what achievements, theme music
+/// and the like are looked up by.
 #[derive(Clone, Copy, Serialize, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub enum GameSource {
     Steam,
     Lutris,
+    Epic,
+    Gog,
+    Amazon,
 }
 
 impl GameSource {
@@ -36,6 +42,9 @@ impl GameSource {
         match self {
             GameSource::Steam => "steam",
             GameSource::Lutris => "lutris",
+            GameSource::Epic => "epic",
+            GameSource::Gog => "gog",
+            GameSource::Amazon => "amazon",
         }
     }
 }
@@ -64,7 +73,8 @@ pub struct Game {
     /// Tile id: `<source>:<source_id>` — the favorites/recents/launch-override key.
     pub id: String,
     pub source: GameSource,
-    /// The launcher's own stable id: Steam appid, Lutris game id (`lutris:rungameid/<id>`).
+    /// The launcher's own stable id: Steam appid, Lutris game id (`lutris:rungameid/<id>`),
+    /// Epic app name, GOG product id, Amazon product id.
     pub source_id: String,
     pub launch: LaunchSpec,
     /// Steam appid; empty for non-Steam sources.
@@ -158,6 +168,7 @@ pub fn scan() -> Library {
     let lutris = crate::lutris::scan();
     lib.games.extend(lutris.games);
     lib.errors.extend(lutris.errors);
+    lib.games.extend(crate::heroic::scan());
     lib.games.sort_by_key(|g| g.name.to_lowercase());
     lib
 }

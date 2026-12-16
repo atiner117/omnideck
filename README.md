@@ -282,7 +282,7 @@ where OmniDeck's media tuning shines.
 - App/streaming **icons** (favicons + bundled icon set) for non-game tiles
 - Native/flatpak catalog expansion (verified Flathub IDs)
 - **Packaging** (AUR, Flatpak, AppImage)
-- Heroic/emulator game sources (Lutris is imported); auto display-resolution scaling
+- Emulator game sources (Lutris and Heroic are imported); auto display-resolution scaling
 - Eventually a cut-down **Windows** build (windowed launcher; no gamescope session)
 
 ## Contributing

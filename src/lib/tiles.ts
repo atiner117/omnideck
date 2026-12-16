@@ -3,7 +3,13 @@
 // SearchModal.
 import type { App, Game } from "./backend";
 
-const SOURCE_LABEL: Record<Game["source"], string> = { steam: "Steam", lutris: "Lutris" };
+const SOURCE_LABEL: Record<Game["source"], string> = {
+  steam: "Steam",
+  lutris: "Lutris",
+  epic: "Epic",
+  gog: "GOG",
+  amazon: "Amazon",
+};
 
 /** Display name of the launcher a game was imported from ("Steam", "Lutris"). */
 export function gameSourceLabel(g: Game): string {

@@ -8,6 +8,9 @@ describe("gameSourceLabel", () => {
   it("names the launcher a game came from", () => {
     expect(gameSourceLabel(g("steam"))).toBe("Steam");
     expect(gameSourceLabel(g("lutris"))).toBe("Lutris");
+    expect(gameSourceLabel(g("epic"))).toBe("Epic");
+    expect(gameSourceLabel(g("gog"))).toBe("GOG");
+    expect(gameSourceLabel(g("amazon"))).toBe("Amazon");
   });
   it("falls back to the raw source for one the UI doesn't know yet", () => {
     expect(gameSourceLabel(g("someday" as Game["source"]))).toBe("someday");

@@ -78,7 +78,7 @@ pub fn return_home() -> bool {
     // couch launches most. Policy switch: see CLOSE_ALL_ENDS_STEAM_GAMES.
     if CLOSE_ALL_ENDS_STEAM_GAMES {
         any |= close_steam_games();
-        // Same policy for a Lutris game OmniDeck launched that the launcher took over from
+        // Same policy for a Lutris/Heroic game OmniDeck launched that the launcher took over from
         // an already-running instance: it is not in LIVE_GROUPS either (see `watch_child`).
         any |= close_handoff_games();
     }
@@ -262,19 +262,21 @@ const HANDOFF_APPEAR: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Environment a launcher stamps on its game's processes, used to find the game when it is
 /// not our child: Lutris sets `LUTRIS_GAME_UUID` and `GAME_NAME` on everything it runs for a
-/// game (lutris/monitored_command.py, game.py). Every listed variable must be present; a
-/// `Some(value)` must also match exactly. `launcher` names the launcher's own executable, so
-/// the launch path can tell whether an instance is already running (a handoff) before it
-/// spawns.
+/// game (lutris/monitored_command.py, game.py); Heroic sets `HEROIC_APP_NAME` on the game it
+/// runs (setupWrapperEnvVars). Every listed variable must be present; a `Some(value)` must
+/// also match exactly. `launcher` identifies the launcher's own process, so the launch path
+/// can tell whether an instance is already running (a handoff) before it spawns: a plain name
+/// matches the file name of argv[0]/argv[1]; a name containing `/` matches as a path suffix
+/// (`heroic-games-launcher/app.asar` — distro Heroic runs as `electron /usr/lib/…/app.asar`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct GameMarker {
     vars: Vec<(String, Option<String>)>,
-    launcher: String,
+    launcher: Vec<String>,
 }
 
 impl GameMarker {
-    pub fn new(launcher: &str, vars: Vec<(String, Option<String>)>) -> Self {
-        Self { vars, launcher: launcher.to_ascii_lowercase() }
+    pub fn new(launcher: &[&str], vars: Vec<(String, Option<String>)>) -> Self {
+        Self { vars, launcher: launcher.iter().map(|l| l.to_ascii_lowercase()).collect() }
     }
 
     /// Does a `/proc/<pid>/environ` (NUL-separated `KEY=VALUE`) carry every marker variable?
@@ -289,12 +291,18 @@ impl GameMarker {
             })
     }
 
-    /// Is `cmdline` (NUL-separated) an instance of the launcher? Matches the file name of
-    /// argv[0] or argv[1] (interpreted launchers: `python3 /usr/bin/lutris`), case-insensitive.
+    /// Is `cmdline` (NUL-separated) an instance of the launcher? Looks at argv[0] and argv[1]
+    /// (interpreted launchers: `python3 /usr/bin/lutris`), case-insensitive.
     fn is_launcher_cmdline(&self, cmdline: &[u8]) -> bool {
         cmdline.split(|b| *b == 0).take(2).any(|arg| {
-            let arg = String::from_utf8_lossy(arg);
-            arg.rsplit('/').next().is_some_and(|base| base.eq_ignore_ascii_case(&self.launcher))
+            let arg = String::from_utf8_lossy(arg).to_ascii_lowercase();
+            self.launcher.iter().any(|l| {
+                if l.contains('/') {
+                    arg.ends_with(&format!("/{l}")) || arg == *l
+                } else {
+                    arg.rsplit('/').next() == Some(l.as_str())
+                }
+            })
         })
     }
 
@@ -842,7 +850,7 @@ mod tests {
     }
 
     fn lutris_marker(name: &str) -> GameMarker {
-        GameMarker::new("lutris", vec![("LUTRIS_GAME_UUID".into(), None), ("GAME_NAME".into(), Some(name.into()))])
+        GameMarker::new(&["lutris"], vec![("LUTRIS_GAME_UUID".into(), None), ("GAME_NAME".into(), Some(name.into()))])
     }
 
     #[test]
@@ -857,7 +865,7 @@ mod tests {
         // a key that merely starts with the marker key is a different variable
         assert!(!m.matches_environ(b"LUTRIS_GAME_UUID_X=1\0GAME_NAME=Horizon Forbidden West\0"));
         assert!(!m.matches_environ(b""));
-        assert!(!GameMarker::new("x", vec![]).matches_environ(env), "an empty marker matches nothing");
+        assert!(!GameMarker::new(&["x"], vec![]).matches_environ(env), "an empty marker matches nothing");
     }
 
     #[test]
@@ -869,6 +877,14 @@ mod tests {
         // the per-game wrapper is not the launcher, nor is a mention further down argv
         assert!(!m.is_launcher_cmdline(b"/usr/bin/python3\0/usr/share/lutris/bin/lutris-wrapper\0"));
         assert!(!m.is_launcher_cmdline(b"/usr/bin/vim\0notes.txt\0/usr/bin/lutris\0"));
+
+        let heroic = GameMarker::new(&["heroic", "heroic-games-launcher/app.asar"], vec![]);
+        assert!(heroic.is_launcher_cmdline(b"electron43\0/usr/lib/heroic-games-launcher/app.asar\0")); // Arch
+        assert!(heroic.is_launcher_cmdline(b"/opt/Heroic/heroic\0--no-gui\0")); // deb/rpm
+        assert!(heroic.is_launcher_cmdline(b"/app/bin/heroic/heroic\0")); // Flatpak
+        // Electron helpers of the same install are not the main process
+        assert!(!heroic.is_launcher_cmdline(b"electron43\0--type=zygote\0"));
+        assert!(!heroic.is_launcher_cmdline(b"/usr/bin/heroic-helper\0"));
     }
 
     /// A handed-off Lutris game is not our child; close-all must still end it, by marker, and

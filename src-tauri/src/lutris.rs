@@ -193,7 +193,7 @@ pub(crate) fn game_from_row(row: &Row, art_dirs: &[PathBuf], flatpak: bool) -> G
         source: GameSource::Lutris,
         launch: LaunchSpec::Command {
             argv,
-            marker: Some(GameMarker::new("lutris", vec![
+            marker: Some(GameMarker::new(&["lutris"], vec![
                 ("LUTRIS_GAME_UUID".into(), None),
                 ("GAME_NAME".into(), Some(row.name.clone())),
             ])),
