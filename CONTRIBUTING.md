@@ -67,7 +67,7 @@ omnideck --help    # all subcommands; --version for the version
 - **Hardware testing** — especially AMD/Intel GPUs and the no-GPU `cage` tier (the dev
   fleet is all-NVIDIA, so cross-GPU testing is gold).
 - **Native/flatpak catalog** — verified Flathub IDs for more media/music apps.
-- **More sources** — Heroic games (not just the app), Lutris, emulators (RetroArch/ES).
+- **More sources** — Heroic games (not just the app), emulators (RetroArch/ES). Lutris is in (`lutris.rs`); a new source implements the `library::Game` model and adds its art dirs to the `omnideck://` allowlist.
 - **The gamescope session** — session files, the `STEAM_GAME` atom, the exit watchdog.
 - **Packaging** — AUR, Flatpak (Flathub), AppImage.
 - **Onboarding** — a friendly first-run wizard.

@@ -7,7 +7,7 @@
   and keeps the focused row scrolled into view.
 -->
 <script lang="ts">
-  import type { Tile } from "$lib/tiles";
+  import { gameSourceLabel, type Tile } from "$lib/tiles";
   import Icon from "$lib/Icon.svelte";
   import TileMark from "./TileMark.svelte";
   import type { App } from "$lib/backend";
@@ -29,7 +29,7 @@
     iconBg: Record<string, string>;
     favorites: string[];
     onactivate: (i: number) => void;
-    onarterror: (appid: string) => void;
+    onarterror: (key: string) => void;
   } = $props();
 
   let root = $state<HTMLElement | null>(null);
@@ -55,7 +55,7 @@
   }
   function detail(t: Tile): string {
     return t.kind === "game"
-      ? `Steam game · ${t.game.installed ? "installed" : "not installed"}`
+      ? `${gameSourceLabel(t.game)} game · ${t.game.installed ? "installed" : "not installed"}`
       : appDetail(t.app);
   }
   $effect(() => {
@@ -65,7 +65,7 @@
 
 <div class="lwrap" bind:this={root}>
   {#each items as t, i (t.id)}
-    {@const coverId = t.kind === "game" ? t.game.appid : `app:${t.app.id}`}
+    {@const coverId = t.kind === "game" ? t.game.id : `app:${t.app.id}`}
     <button class="lrow" class:focused={i === focus} data-li={i} onclick={() => onactivate(i)}>
       <span class="lthumb" style={t.kind === "app" && appIcons[t.app.id] ? `background:${iconBg[t.app.id] ?? "#f4f5f8"}` : ""}>
         {#if art[coverId]}

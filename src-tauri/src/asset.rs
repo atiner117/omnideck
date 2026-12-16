@@ -19,7 +19,7 @@ use std::sync::OnceLock;
 const MAX_BYTES: u64 = 32 * 1024 * 1024;
 
 /// Canonicalized directories art may legitimately come from: Steam's librarycache (local capsule/
-/// hero art), our own SteamGridDB art cache, the artwork cache (media posters, artwork_cache.rs),
+/// hero art), Lutris's coverart/banners caches, our own SteamGridDB art cache, the artwork cache (media posters, artwork_cache.rs),
 /// persistent custom-launcher artwork, and the downscaled-wallpaper cache (background.rs).
 /// Computed once. Favicons still stay on
 /// `data:`, so the icon cache is intentionally NOT a root yet.
@@ -35,6 +35,13 @@ fn roots() -> &'static Vec<PathBuf> {
         }
         if let Some(steam) = crate::library::steam_root() {
             if let Ok(p) = Path::new(&steam).join("appcache/librarycache").canonicalize() {
+                v.push(p);
+            }
+        }
+        // Lutris's own art cache (`coverart/`, `banners/` of each native/Flatpak install) —
+        // only those leaf dirs, never the Lutris data dir that also holds pga.db.
+        for dir in crate::lutris::art_roots() {
+            if let Ok(p) = dir.canonicalize() {
                 v.push(p);
             }
         }

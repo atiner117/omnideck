@@ -136,7 +136,63 @@ pub fn get_capability() -> capability::Capability {
 
 #[tauri::command]
 pub fn get_library() -> library::Library {
-    library::scan()
+    let mut lib = library::scan();
+    library::dedupe_against_apps(&mut lib.games, &config::load_or_create().apps);
+    *crate::sync::lock_or_recover(&LIBRARY, "commands.LIBRARY") = lib.games.clone();
+    lib
+}
+
+/// The games the UI was last shown (`get_library`). `launch_library_game` resolves a tile id
+/// against THIS list, so the webview only ever names a game — the argv is ours, built by the
+/// importer from the launcher's own data, never sent back from the frontend.
+static LIBRARY: std::sync::Mutex<Vec<library::Game>> = std::sync::Mutex::new(Vec::new());
+
+/// Launch an imported game by its tile id (`lutris:5`). Steam games go through the Steam path
+/// (`launch_game`) unchanged; other sources spawn their launcher's argv in their own process
+/// group exactly like `launch_command`, and — when the launcher is already running and will
+/// take the game over — follow the game by its env marker (`watchdog::watch_child`).
+/// `launch_id` is the per-launch exit key (`<tile id>#<seq>`, src/lib/launchId.ts).
+#[tauri::command]
+pub async fn launch_library_game(
+    app: tauri::AppHandle,
+    id: String,
+    name: Option<String>,
+    launch_id: Option<String>,
+) -> Result<(), String> {
+    crate::switcher::cancel_home_guard().await;
+    blocking(move || launch_library_game_now(app, id, name, launch_id)).await?
+}
+
+fn launch_library_game_now(
+    app: tauri::AppHandle,
+    id: String,
+    name: Option<String>,
+    launch_id: Option<String>,
+) -> Result<(), String> {
+    let cached = crate::sync::lock_or_recover(&LIBRARY, "commands.LIBRARY").iter().find(|g| g.id == id).cloned();
+    // Not listed yet (a launch before the UI's first get_library): one fresh scan.
+    let game = cached
+        .or_else(|| library::scan().games.into_iter().find(|g| g.id == id))
+        .ok_or_else(|| format!("unknown game: {id}"))?;
+    let name = name.unwrap_or_else(|| game.name.clone());
+    match game.launch {
+        library::LaunchSpec::Steam { appid } => launch_game_now(app, appid, Some(name), launch_id),
+        library::LaunchSpec::Command { argv, marker } => {
+            // Only a launch that will be HANDED OFF needs following; a cold launcher stays the
+            // game's parent inside our process group, which the watchdog already owns.
+            let handoff = marker.filter(|m| m.launcher_running());
+            if handoff.is_some() {
+                tracing::info!("launch_library_game: '{name}' — launcher already running, following the handoff");
+            }
+            // Overrides are keyed by the TILE id; the launch id carries a `#<seq>` suffix.
+            let overrides = config::load_or_create().launch_overrides.get(&game.id).cloned();
+            let mut exec = argv;
+            if let Some(ov) = &overrides {
+                exec.extend(ov.args.iter().cloned());
+            }
+            spawn_tracked(app, exec, overrides.as_ref(), name, launch_id, handoff)
+        }
+    }
 }
 
 /// Read a local image file and return it as a data URL the webview can display.
@@ -663,6 +719,19 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
             }
         }
     }
+    spawn_tracked(app, exec, overrides.as_ref(), name.unwrap_or_default(), id, None)
+}
+
+/// Spawn `exec` as its own process-group leader and hand it to the watchdog — the shared tail
+/// of `launch_command` and `launch_library_game`. `name` empty → the command name.
+fn spawn_tracked(
+    app: tauri::AppHandle,
+    exec: Vec<String>,
+    overrides: Option<&config::LaunchOverride>,
+    name: String,
+    id: Option<String>,
+    handoff: Option<watchdog::GameMarker>,
+) -> Result<(), String> {
     let (cmd, args) = exec.split_first().ok_or("empty command")?;
     use std::os::unix::process::CommandExt;
     let mut command = std::process::Command::new(cmd);
@@ -686,13 +755,14 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
     }
     // Per-tile env AFTER the session defaults above, so an override can also retarget
     // XDG_CURRENT_DESKTOP/QT_QPA_PLATFORMTHEME for a stubborn app.
-    if let Some(ov) = &overrides {
+    if let Some(ov) = overrides {
         for (k, v) in &ov.env {
             command.env(k, v);
         }
     }
     let child = command.spawn().map_err(|e| spawn_error(cmd, &e))?;
-    watchdog::watch_child(app, child, name.unwrap_or_else(|| cmd.clone()), id);
+    let name = if name.is_empty() { cmd.clone() } else { name };
+    watchdog::watch_child(app, child, name, id, handoff);
     Ok(())
 }
 

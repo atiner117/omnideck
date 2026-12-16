@@ -1,6 +1,12 @@
-// OmniDeck — M4 Steam library scan.
+// OmniDeck — the game library: one Games rail fed by several launchers.
 //
-// Parses Steam's VDF/ACF files (no Steam running required):
+// Sources: Steam (this file) and Lutris (`lutris.rs`). Every game is identified by
+// `(source, source_id)` — the key later per-game features hang off (theme music, achievements:
+// Steam appid, Epic/GOG ids, RetroAchievements) — and its tile id is `<source>:<source_id>`.
+// `steam:<appid>` is byte-for-byte what the UI used before this was generalised, so stored
+// favorites/recents keep working.
+//
+// Steam: parses Steam's VDF/ACF files (no Steam running required):
 //   <root>/steamapps/libraryfolders.vdf   -> the set of library paths + their appids
 //   <lib>/steamapps/appmanifest_<id>.acf   -> per-game name / installdir / StateFlags
 // "installed" = StateFlags & 4. Libraries on unmounted paths (e.g. /mnt/r2d2) are
@@ -15,12 +21,58 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Which launcher a game was imported from. Serialized lowercase ("steam", "lutris") — it is
+/// also the tile-id prefix.
+#[derive(Clone, Copy, Serialize, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub enum GameSource {
+    Steam,
+    Lutris,
+}
+
+impl GameSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GameSource::Steam => "steam",
+            GameSource::Lutris => "lutris",
+        }
+    }
+}
+
+/// How a game is started. Always argv, never a shell string: imported names and paths are
+/// data from other programs' files and must never reach a shell (NOTES-SECURITY).
+#[derive(Clone, Serialize, Debug, PartialEq)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub enum LaunchSpec {
+    /// `steam steam://rungameid/<appid>`, watched by the Steam reaper watchdog.
+    Steam { appid: String },
+    /// Spawned in its own process group and watched like any launched app; `marker` lets the
+    /// watchdog follow the game when the launcher hands it to an already-running instance.
+    Command {
+        argv: Vec<String>,
+        #[serde(skip)]
+        #[cfg_attr(test, ts(skip))]
+        marker: Option<crate::watchdog::GameMarker>,
+    },
+}
+
 #[derive(Clone, Serialize, Debug)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct Game {
+    /// Tile id: `<source>:<source_id>` — the favorites/recents/launch-override key.
+    pub id: String,
+    pub source: GameSource,
+    /// The launcher's own stable id: Steam appid, Lutris game id (`lutris:rungameid/<id>`).
+    pub source_id: String,
+    pub launch: LaunchSpec,
+    /// Steam appid; empty for non-Steam sources.
     pub appid: String,
     pub name: String,
+    /// Steam: the `steamapps/common/` dir name. Other sources: the game's install directory.
     pub installdir: String,
+    /// Steam: the library root. Empty for other sources.
     pub library_path: String,
     pub installed: bool,
     pub is_tool: bool,
@@ -31,6 +83,17 @@ pub struct Game {
     pub art_header: Option<String>,
     pub art_hero: Option<String>,
     pub art_logo: Option<String>,
+    /// Launcher URIs that mean "this game" (e.g. `lutris:rungameid/5`). A hand-made launcher
+    /// tile whose argv contains one of these already IS this game — see `dedupe_against_apps`.
+    #[serde(skip)]
+    #[cfg_attr(test, ts(skip))]
+    pub aliases: Vec<String>,
+}
+
+/// The tile id for `(source, source_id)`. For Steam this is exactly the pre-generalisation
+/// `steam:<appid>`, which favorites and recents have stored for a long time.
+pub fn tile_id(source: GameSource, source_id: &str) -> String {
+    format!("{}:{source_id}", source.as_str())
 }
 
 #[derive(Clone, Serialize, Debug)]
@@ -88,7 +151,33 @@ pub fn steam_root() -> Option<String> {
     .find(|p| Path::new(&format!("{p}/steamapps/libraryfolders.vdf")).exists())
 }
 
+/// Every source, merged into one list sorted by name. A source that isn't installed adds
+/// nothing (Steam reports itself in `errors`; Lutris stays silent unless its DB is unreadable).
 pub fn scan() -> Library {
+    let mut lib = scan_steam();
+    let lutris = crate::lutris::scan();
+    lib.games.extend(lutris.games);
+    lib.errors.extend(lutris.errors);
+    lib.games.sort_by_key(|g| g.name.to_lowercase());
+    lib
+}
+
+/// Drop imported games that a configured launcher tile already covers, so the same game never
+/// shows twice. A tile covers a game when it has the game's tile id (the hand-made
+/// `lutris:<N>` launchers predate the importer and use the same id scheme on purpose), or when
+/// any of its argv is one of the game's launcher URIs (`lutris:rungameid/<N>`), whatever the
+/// tile's own id. The hand-made tile wins: it may carry custom art or launch overrides.
+/// Steam games are never dropped — their ids and behaviour are unchanged.
+pub fn dedupe_against_apps(games: &mut Vec<Game>, apps: &[crate::apps::App]) {
+    games.retain(|g| {
+        g.source == GameSource::Steam
+            || !apps.iter().any(|a| {
+                a.id == g.id || a.exec.iter().any(|arg| g.aliases.iter().any(|al| al == arg))
+            })
+    });
+}
+
+fn scan_steam() -> Library {
     let mut lib = Library::default();
 
     let steam_root = match steam_root() {
@@ -162,6 +251,11 @@ pub fn scan() -> Library {
             let last_played = m.last_played.parse::<u64>().unwrap_or(0);
             let (art_box, art_header, art_hero, art_logo) = resolve_art(&art_root, appid);
             lib.games.push(Game {
+                id: tile_id(GameSource::Steam, &m.appid),
+                source: GameSource::Steam,
+                source_id: m.appid.clone(),
+                launch: LaunchSpec::Steam { appid: m.appid.clone() },
+                aliases: Vec::new(),
                 appid: m.appid,
                 name: m.name,
                 installdir: m.installdir,
@@ -177,7 +271,6 @@ pub fn scan() -> Library {
         }
     }
 
-    lib.games.sort_by_key(|g| g.name.to_lowercase());
     lib
 }
 
@@ -237,7 +330,7 @@ fn collect_files(dir: &Path, out: &mut Vec<PathBuf>, depth: u8) {
 }
 
 pub fn report(lib: &Library) -> String {
-    let mut s = String::from("OmniDeck Steam library scan\n");
+    let mut s = String::from("OmniDeck library scan\n");
     s.push_str(&format!(
         "  steam root:  {}\n",
         lib.steam_root.as_deref().unwrap_or("(not found)")
@@ -258,16 +351,18 @@ pub fn report(lib: &Library) -> String {
     }
     s.push_str(&format!("  games found: {}\n", lib.games.len()));
     for g in &lib.games {
-        let (b, h, l) = (&g.art_box, &g.art_hero, &g.art_logo);
+        let id = if g.source == GameSource::Steam { g.appid.clone() } else { g.id.clone() };
+        let (b, hd, h, l) = (&g.art_box, &g.art_header, &g.art_hero, &g.art_logo);
         let art = format!(
-            "box:{} hero:{} logo:{}",
+            "box:{} header:{} hero:{} logo:{}",
             if b.is_some() { "✓" } else { "·" },
+            if hd.is_some() { "✓" } else { "·" },
             if h.is_some() { "✓" } else { "·" },
             if l.is_some() { "✓" } else { "·" },
         );
         s.push_str(&format!(
-            "    - {:>8}  {:<40} {}\n",
-            g.appid,
+            "    - {:>9}  {:<40} {}\n",
+            id,
             truncate(&g.name, 40),
             art
         ));
@@ -288,5 +383,93 @@ fn truncate(s: &str, n: usize) -> String {
         let mut t: String = s.chars().take(n - 1).collect();
         t.push('…');
         t
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app(id: &str, exec: &[&str]) -> crate::apps::App {
+        toml::from_str(&format!(
+            "id = {id:?}\nname = \"x\"\nicon = \"\"\naccent = \"\"\nexec = {:?}",
+            exec
+        ))
+        .unwrap()
+    }
+
+    fn lutris(id: i64) -> Game {
+        let row = crate::lutris::Row {
+            id,
+            name: format!("Game {id}"),
+            slug: format!("game-{id}"),
+            runner: "wine".into(),
+            service: String::new(),
+            directory: String::new(),
+            lastplayed: 0,
+        };
+        crate::lutris::game_from_row(&row, &[], false)
+    }
+
+    fn steam(appid: &str) -> Game {
+        Game {
+            id: tile_id(GameSource::Steam, appid),
+            source: GameSource::Steam,
+            source_id: appid.into(),
+            launch: LaunchSpec::Steam { appid: appid.into() },
+            appid: appid.into(),
+            name: appid.into(),
+            installdir: String::new(),
+            library_path: String::new(),
+            installed: true,
+            is_tool: false,
+            last_played: 0,
+            art_box: None,
+            art_header: None,
+            art_hero: None,
+            art_logo: None,
+            aliases: Vec::new(),
+        }
+    }
+
+    /// Favorites and recents have stored `steam:<appid>` for a long time — the generic id
+    /// must produce exactly that.
+    #[test]
+    fn steam_tile_ids_are_unchanged() {
+        assert_eq!(tile_id(GameSource::Steam, "1245620"), "steam:1245620");
+        assert_eq!(steam("570").id, "steam:570");
+        let json = serde_json::to_value(steam("570")).unwrap();
+        assert_eq!(json["id"], "steam:570");
+        assert_eq!(json["source"], "steam");
+        assert_eq!(json["launch"], serde_json::json!({ "kind": "steam", "appid": "570" }));
+        assert!(json.get("aliases").is_none(), "internal fields stay off the IPC shape");
+    }
+
+    #[test]
+    fn command_launch_serializes_argv_but_never_the_marker() {
+        let json = serde_json::to_value(lutris(5)).unwrap();
+        assert_eq!(json["id"], "lutris:5");
+        assert_eq!(json["launch"], serde_json::json!({ "kind": "command", "argv": ["lutris", "lutris:rungameid/5"] }));
+    }
+
+    /// The couch box has hand-made `lutris:5`… launcher tiles (exec `lutris lutris:rungameid/5`)
+    /// from before the importer. The import must not show a second tile for those games.
+    #[test]
+    fn hand_made_launcher_tiles_win_over_imports() {
+        let apps = vec![
+            app("lutris:5", &["/usr/bin/lutris", "lutris:rungameid/5"]), // same id
+            app("my-dw3", &["lutris", "lutris:rungameid/6"]),            // other id, same game
+            app("cod", &["lutris", "lutris:rungame/game-7"]),            // by slug
+            app("lutris:99", &["something-else"]),                       // id only
+            app("steam:570", &["steam", "steam://rungameid/570"]),       // never drops Steam
+        ];
+        let mut games = vec![lutris(5), lutris(6), lutris(7), lutris(8), lutris(99), steam("570")];
+        dedupe_against_apps(&mut games, &apps);
+        let ids: Vec<&str> = games.iter().map(|g| g.id.as_str()).collect();
+        assert_eq!(ids, ["lutris:8", "steam:570"]);
+        // `lutris:rungameid/5` must not swallow `lutris:rungameid/50`
+        let mut games = vec![lutris(50)];
+        dedupe_against_apps(&mut games, &[app("x", &["lutris", "lutris:rungameid/5"])]);
+        assert_eq!(games.len(), 1);
     }
 }

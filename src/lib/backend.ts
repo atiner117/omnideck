@@ -43,6 +43,9 @@ export const mediaControl = (action: string) => invoke<void>("media_control", { 
 // `id` correlates a Now Playing entry with its exit event (the frontend passes the tile id).
 export const launchGame = (appid: string, name: string, id?: string) =>
   invoke<void>("launch_game", { appid, name, id });
+/** Launch an imported (non-Steam) game by its tile id; the backend resolves the argv itself. */
+export const launchLibraryGame = (gameId: string, name: string, launchId?: string) =>
+  invoke<void>("launch_library_game", { id: gameId, name, launchId });
 export const launchCommand = (exec: string[], name: string, id?: string) =>
   invoke<void>("launch_command", { exec, name, id });
 export const saveSettings = (settings: Settings) => invoke<void>("save_settings", { settings });

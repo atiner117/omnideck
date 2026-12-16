@@ -7,6 +7,16 @@ All notable changes to OmniDeck are documented here. Format follows
 ## [Unreleased] — 0.2.0
 
 ### Added
+- **Lutris games in the Games rail**: installed Lutris games are imported as real game tiles
+  next to Steam (`lutris.rs`), with Lutris's own cover art/banners, not just an "open Lutris"
+  app tile. `pga.db` is read through a private temp copy (new dependency: `rusqlite`,
+  bundled SQLite); Lutris's `.hidden` category is respected and Steam-runner rows are left to
+  the Steam importer. Games now carry a generic `(source, source_id)` identity and an argv
+  launch spec; `steam:<appid>` tile ids are unchanged. A hand-made `[[apps]]` tile that
+  already launches a Lutris game (same `lutris:<N>` id, or an argv containing
+  `lutris:rungameid/<N>`) wins and the import is not shown twice. If Lutris is already
+  running and takes the launch over, the watchdog follows the game by the environment Lutris
+  stamps on it (`GAME_NAME`, `LUTRIS_GAME_UUID`) so Now Playing and close-all still work.
 - **Continue Watching actually resumes — and you can mark a title watched**: picking a
   half-watched film off the Continue Watching row used to restart it from 0:00 (the row was
   a label, not a feature). `MediaItem` now carries the server's resume position and watched
