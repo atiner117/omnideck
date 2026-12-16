@@ -1,0 +1,54 @@
+--- a/vsmlrt.py
++++ b/vsmlrt.py
+@@ -36,13 +36,19 @@
+ from vapoursynth import core
+ 
+ 
++def _as_str(value: typing.Union[str, bytes]) -> str:
++    # API4 plugins (e.g. the Ichunjo/vs-mlrt vstrt fork) return utf-8 data as str;
++    # API3 builds returned bytes. Accept both.
++    return value if isinstance(value, str) else value.decode()
++
++
+ def get_plugins_path() -> str:
+     plugin_names = ("ov", "ort", "ncnn", "trt", "trt_rtx", "migx")
+ 
+     for plugin_name in plugin_names:
+         try:
+             path = getattr(core, plugin_name).Version()["path"]
+-            return os.path.dirname(path).decode()
++            return os.path.dirname(_as_str(path))
+         except AttributeError:
+             continue
+ 
+@@ -2025,7 +2031,7 @@
+         bf16 = False
+ 
+     try:
+-        device_name = core.trt.DeviceProperties(device_id)["name"].decode()
++        device_name = _as_str(core.trt.DeviceProperties(device_id)["name"])
+         device_name = device_name.replace(' ', '-')
+     except AttributeError:
+         device_name = f"device{device_id}"
+@@ -2276,10 +2282,10 @@
+     with open(network_path, "rb") as file:
+         checksum = zlib.adler32(file.read())
+ 
+-    migx_version = core.migx.Version()["migraphx_version_build"].decode()
++    migx_version = _as_str(core.migx.Version()["migraphx_version_build"])
+ 
+     try:
+-        device_name = core.migx.DeviceProperties(device_id)["name"].decode()
++        device_name = _as_str(core.migx.DeviceProperties(device_id)["name"])
+         device_name = device_name.replace(' ', '-')
+     except AttributeError:
+         device_name = f"device{device_id}"
+@@ -2447,7 +2453,7 @@
+         raise ValueError('tensorrt_rtx: "fp16" must be True.')
+ 
+     try:
+-        device_name = core.trt_rtx.DeviceProperties(device_id)["name"].decode()
++        device_name = _as_str(core.trt_rtx.DeviceProperties(device_id)["name"])
+         device_name = device_name.replace(' ', '-')
+     except AttributeError:
+         device_name = f"device{device_id}"
