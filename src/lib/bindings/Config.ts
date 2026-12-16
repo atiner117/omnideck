@@ -66,4 +66,10 @@ config_error?: string | null,
  * the webview needs presence, not the hash — `settings.pin_hash` is masked over IPC
  * like `media_server.token`, since a 4–6 digit PIN is offline-crackable from its hash.
  */
-has_pin?: boolean | null, };
+has_pin?: boolean | null, 
+/**
+ * Whether a SteamGridDB API key is set. IPC-only, like `has_pin`: the key itself is
+ * masked over IPC (only the backend calls SteamGridDB), and `save_settings` keeps the
+ * stored key when the webview sends its masked copy back.
+ */
+has_steamgriddb_key?: boolean | null, };

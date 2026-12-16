@@ -7,6 +7,10 @@ All notable changes to OmniDeck are documented here. Format follows
 ## [Unreleased] — 0.2.0
 
 ### Added
+- **SteamGridDB art for imported games** (`steamgriddb::box_art_by_name`): a Lutris or Heroic
+  game with no local art gets a 600x900 box from SteamGridDB by title — taken only when a
+  search hit's normalised title (letters + digits, lowercase) equals the game's, never the top
+  fuzzy hit; a miss is remembered for a week. Needs `steamgriddb_key`, as before.
 - **Heroic games in the Games rail** (Epic, GOG, Amazon — `heroic.rs`): installed games from
   Heroic's `installed.json` files (native and Flatpak config dirs), titled from its library
   caches, with box/hero art read straight out of Heroic's own `images-cache` (named
@@ -493,6 +497,10 @@ All notable changes to OmniDeck are documented here. Format follows
   search-engine favicon) are dropped by sequence guards.
 
 ### Security
+- **The SteamGridDB key no longer reaches the webview**: `get_config` masks it like the
+  media-server token and PIN hash, and sends `has_steamgriddb_key` instead; `save_settings`
+  keeps the stored key. `restore_config` now shares `get_config`'s masking — it used to return
+  the PIN hash and the key to the webview after a restore.
 - **The mpv direct-play stream authenticates with an `X-Emby-Token` header, not an `api_key`
   query parameter**: the token no longer appears on URL-shaped surfaces — mpv's log, OSD and
   IPC socket, its watch-later state, or the server's HTTP access log.

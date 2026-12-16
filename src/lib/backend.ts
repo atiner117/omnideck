@@ -37,6 +37,8 @@ export const getArt = (path: string) => invoke<string | null>("get_art", { path 
 /** Downscaled, cached copy of the custom wallpaper; resolves to an on-disk path for an omnideck:// URL (null → caller falls back to getArt). */
 export const bgImage = (path: string) => invoke<string | null>("bg_image", { path });
 export const gridArt = (appid: string) => invoke<string | null>("grid_art", { appid });
+/** SteamGridDB box art for an imported non-Steam game, by exact title match (backend-resolved). */
+export const gridArtFor = (gameId: string) => invoke<string | null>("grid_art_for", { id: gameId });
 export const appIcon = (url: string) => invoke<string | null>("app_icon", { url });
 export const mediaNowPlaying = () => invoke<MediaInfo | null>("media_now_playing");
 export const mediaControl = (action: string) => invoke<void>("media_control", { action });
