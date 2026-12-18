@@ -21,6 +21,11 @@ pub struct LiveApp {
     #[serde(skip)]
     #[cfg_attr(test, ts(skip))]
     pub starttime: u64,
+    /// Launched as a game (an imported library game, or a tile in the `games` category): the
+    /// VRR policy keeps adaptive sync on while its window is in front (power_save.rs).
+    #[serde(skip)]
+    #[cfg_attr(test, ts(skip))]
+    pub game: bool,
 }
 
 /// ALL still-running launched apps. The switcher matches session windows to these groups
@@ -193,6 +198,7 @@ pub(crate) fn track_group_for_test(group: u32) {
         name: "test".into(),
         id: None,
         starttime: proc_start_time(group).unwrap_or(0),
+        game: false,
     });
 }
 
@@ -227,6 +233,7 @@ pub fn watch_child(
     name: String,
     id: Option<String>,
     handoff: Option<GameMarker>,
+    game: bool,
 ) {
     let pid = child.id();
     let spawned = std::time::Instant::now();
@@ -237,6 +244,7 @@ pub fn watch_child(
         // Recorded before the child can exit-and-recycle: the identity every later
         // STOP/CONT/TERM is checked against (group_verified).
         starttime: proc_start_time(pid).unwrap_or(0),
+        game,
     });
     // The frontend correlates Now Playing entries by this launch id (the tile id), falling back
     // to the name for any legacy caller, so two same-named launchables don't clobber on exit.

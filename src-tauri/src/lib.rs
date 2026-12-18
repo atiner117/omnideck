@@ -166,6 +166,8 @@ pub fn run() {
             // Test-only FIFO control channel — inert without OMNIDECK_TEST_CONTROL.
             testhook::spawn_if_enabled(app.handle().clone());
             watchdog::set_steam_game_atom_if_gamescope();
+            // Session-only: adaptive sync only while a game is in front ([display]).
+            power_save::spawn_if_session();
             // In a gamescope session take the whole output: a windowed (e.g. 1280x720)
             // toplevel gets scaled/letterboxed by gamescope, so request real fullscreen
             // and let the webview render at the monitor's native resolution. On the
@@ -186,8 +188,8 @@ pub fn run() {
             // SIGSTOPped process, so exiting without a CONT strands them stopped forever.
             if let tauri::RunEvent::Exit = event {
                 switcher::resume_stopped_groups();
-                // Hand VRR back if idle power save turned it off (a no-op otherwise).
-                power_save::set(false);
+                // Hand VRR back if we turned it off (a no-op otherwise).
+                power_save::restore_on_exit();
             }
         })
 }

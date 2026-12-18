@@ -9,8 +9,9 @@
  */
 export type ScreensaverConfig = { enabled: boolean, idle_dim_secs: bigint, ken_burns_secs: bigint, blank_secs: bigint, 
 /**
- * Idle power save (default true): from `blank_secs` on, pause every UI animation and
- * turn gamescope's adaptive sync off until the next input, so the GPU can leave its
- * top power state (power_save.rs). Independent of `enabled`.
+ * Idle power save (default true): from `blank_secs` on, pause every UI animation so the
+ * GPU can leave its top power state, and — when `[display] vrr_games_only` hasn't already
+ * — turn gamescope's adaptive sync off until the next input (power_save.rs). Independent
+ * of `enabled`.
  */
 power_save: boolean, };
