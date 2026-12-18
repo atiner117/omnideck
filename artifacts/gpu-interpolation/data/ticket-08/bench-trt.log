@@ -1,0 +1,168 @@
+=== start 2026-12-16T07:27:10-05:00 ncmds=2
+llm-guard: acquire(bench) -> stopped LLM pair (restorable)
+llm-guard: power cap -> 420W
+llama-swap: inactive comfyui: inactive
+1422 MiB, 22691 MiB, 420.00 W
+65380, /usr/bin/sunshine, 256 MiB
+568717, gamescope, 103 MiB
+--- 2026-12-16T07:27:10-05:00 source trt-pre.env; python3 trt-build.py $PRE --model 23 --size 1920x1080 --fp16 0 --rgbh 0 --jsonl results/trt-build-pre.jsonl 2> results/trt-build-pre.err
+{"model": 23, "source": "1920x1080", "uhd": 0, "fp16": 0, "error": "vsmlrt: cannot load any filters"}
+rc=1 xid_lines_since_start=0
+--- 2026-12-16T07:27:10-05:00 source trt-pre.env; python3 rife-bench.py --engine trt $PRE --model 23 --size 1920x1080 --factor 2 --gpu-thread 2 --fp16 0 --rgbh 0 --synth 480 --reinit 2 > results/trt-smoke-fp32.json 2> results/trt-smoke-fp32.err
+rc=3 xid_lines_since_start=0
+=== end 2026-12-16T07:27:11-05:00
+llm-guard: release(bench) -> restored LLM pair
+llm-guard: power cap -> 300W
+=== released 2026-12-16T07:27:11-05:00
+scope=sudo  units: llama-swap.service comfyui.service
+  llama-swap.service       active
+  comfyui.service          active
+=== start 2026-12-16T07:29:49-05:00 ncmds=2
+llm-guard: acquire(bench) -> stopped LLM pair (restorable)
+llm-guard: power cap -> 420W
+llama-swap: inactive comfyui: inactive
+1422 MiB, 22691 MiB, 420.00 W
+65380, /usr/bin/sunshine, 256 MiB
+568717, gamescope, 103 MiB
+--- 2026-12-16T07:29:49-05:00 source trt-pre-vars.sh; python3 trt-build.py $PRE --model 23 --size 1920x1080 --fp16 0 --rgbh 0 --jsonl results/trt-build-pre.jsonl 2> results/trt-build-pre.err
+{"model": 23, "source": "1920x1080", "uhd": 0, "fp16": 0, "error": "trtexec execution fails but no log is found"}
+rc=1 xid_lines_since_start=0
+--- 2026-12-16T07:29:49-05:00 source trt-pre-vars.sh; python3 rife-bench.py --engine trt $PRE --model 23 --size 1920x1080 --factor 2 --gpu-thread 2 --fp16 0 --rgbh 0 --synth 480 --reinit 2 > results/trt-smoke-fp32.json 2> results/trt-smoke-fp32.err
+rc=1 xid_lines_since_start=0
+=== end 2026-12-16T07:29:50-05:00
+llm-guard: release(bench) -> restored LLM pair
+llm-guard: power cap -> 300W
+=== released 2026-12-16T07:29:50-05:00
+scope=sudo  units: llama-swap.service comfyui.service
+  llama-swap.service       active
+  comfyui.service          active
+=== start 2026-12-16T07:31:42-05:00 ncmds=2
+llm-guard: acquire(bench) -> stopped LLM pair (restorable)
+llm-guard: power cap -> 420W
+llama-swap: inactive comfyui: inactive
+1422 MiB, 22691 MiB, 420.00 W
+65380, /usr/bin/sunshine, 256 MiB
+568717, gamescope, 103 MiB
+--- 2026-12-16T07:31:42-05:00 source trt-pre-vars.sh; python3 trt-build.py $PRE --model 23 --size 1920x1080 --fp16 0 --rgbh 0 --jsonl results/trt-build-pre.jsonl 2> results/trt-build-pre.err
+{"model": 23, "source": "1920x1080", "uhd": 0, "fp16": 0, "error": "trtexec execution fails but no log is found"}
+rc=1 xid_lines_since_start=0
+--- 2026-12-16T07:31:42-05:00 source trt-pre-vars.sh; python3 rife-bench.py --engine trt $PRE --model 23 --size 1920x1080 --factor 2 --gpu-thread 2 --fp16 0 --rgbh 0 --synth 480 --reinit 2 > results/trt-smoke-fp32.json 2> results/trt-smoke-fp32.err
+rc=1 xid_lines_since_start=0
+=== end 2026-12-16T07:31:43-05:00
+llm-guard: release(bench) -> restored LLM pair
+llm-guard: power cap -> 300W
+=== released 2026-12-16T07:31:43-05:00
+scope=sudo  units: llama-swap.service comfyui.service
+  llama-swap.service       active
+  comfyui.service          active
+=== start 2026-12-16T07:33:43-05:00 ncmds=2
+llm-guard: acquire(bench) -> stopped LLM pair (restorable)
+llm-guard: power cap -> 420W
+llama-swap: inactive comfyui: inactive
+1422 MiB, 22691 MiB, 420.00 W
+65380, /usr/bin/sunshine, 256 MiB
+568717, gamescope, 103 MiB
+--- 2026-12-16T07:33:43-05:00 source trt-pre-vars.sh; python3 trt-build.py $PRE --model 23 --size 1920x1080 --fp16 0 --rgbh 0 --jsonl results/trt-build-pre.jsonl 2> results/trt-build-pre.err
+{"date": "2026-12-16T07:34:11-0500", "model": 23, "model_name": "v4.6", "source": "1920x1080", "uhd": 0, "padded": "1920x1088", "fp16": 0, "input": "RGBS", "build_s": 27.3, "first_frame_s": 0.313, "engines_new": ["rife_v4.6.onnx.1920x1088_opt3_trt-11.5.0_I-fp32_O-fp32_NVIDIA-GeForce-RTX-3090_3dcbe72f.engine"], "engine_bytes": {"rife_v4.6.onnx.1920x1088_opt3_trt-11.5.0_I-fp32_O-fp32_NVIDIA-GeForce-RTX-3090_3dcbe72f.engine": 752158924}, "reused_existing": false}
+rc=0 xid_lines_since_start=0
+--- 2026-12-16T07:34:11-05:00 source trt-pre-vars.sh; python3 rife-bench.py --engine trt $PRE --model 23 --size 1920x1080 --factor 2 --gpu-thread 2 --fp16 0 --rgbh 0 --synth 480 --reinit 2 > results/trt-smoke-fp32.json 2> results/trt-smoke-fp32.err
+rc=0 xid_lines_since_start=0
+=== end 2026-12-16T07:34:21-05:00
+llm-guard: release(bench) -> restored LLM pair
+llm-guard: power cap -> 300W
+=== released 2026-12-16T07:34:22-05:00
+scope=sudo  units: llama-swap.service comfyui.service
+  llama-swap.service       active
+  comfyui.service          active
+=== start 2026-12-16T07:36:00-05:00 ncmds=7
+llm-guard: acquire(bench) -> stopped LLM pair (restorable)
+llm-guard: power cap -> 420W
+llama-swap: inactive comfyui: inactive
+1422 MiB, 22691 MiB, 420.00 W
+65380, /usr/bin/sunshine, 256 MiB
+568717, gamescope, 103 MiB
+--- 2026-12-16T07:36:00-05:00 source trt-pre-vars.sh; python3 trt-build.py $PRE --model 23 72 --size 1920x1080 1280x720 --fp16 0 --rgbh 0 --jsonl results/trt-build-pre.jsonl 2>> results/trt-build-pre.err
+{"date": "2026-12-16T07:36:01-0500", "model": 23, "model_name": "v4.6", "source": "1920x1080", "uhd": 0, "padded": "1920x1088", "fp16": 0, "input": "RGBS", "build_s": 0.4, "first_frame_s": 0.31, "engines_new": [], "engine_bytes": {}, "reused_existing": true}
+{"date": "2026-12-16T07:36:21-0500", "model": 23, "model_name": "v4.6", "source": "1280x720", "uhd": 0, "padded": "1280x736", "fp16": 0, "input": "RGBS", "build_s": 20.0, "first_frame_s": 0.143, "engines_new": ["rife_v4.6.onnx.1280x736_opt3_trt-11.5.0_I-fp32_O-fp32_NVIDIA-GeForce-RTX-3090_3dcbe72f.engine"], "engine_bytes": {"rife_v4.6.onnx.1280x736_opt3_trt-11.5.0_I-fp32_O-fp32_NVIDIA-GeForce-RTX-3090_3dcbe72f.engine": 359974884}, "reused_existing": false}
+{"date": "2026-12-16T07:36:47-0500", "model": 72, "model_name": "v4.26", "source": "1920x1080", "uhd": 0, "padded": "1920x1088", "fp16": 0, "input": "RGBS", "build_s": 26.1, "first_frame_s": 0.304, "engines_new": ["rife_v4.26.onnx.1920x1088_opt3_trt-11.5.0_I-fp32_O-fp32_NVIDIA-GeForce-RTX-3090_61bee34f.engine"], "engine_bytes": {"rife_v4.26.onnx.1920x1088_opt3_trt-11.5.0_I-fp32_O-fp32_NVIDIA-GeForce-RTX-3090_61bee34f.engine": 322502180}, "reused_existing": false}
+{"date": "2026-12-16T07:37:08-0500", "model": 72, "model_name": "v4.26", "source": "1280x720", "uhd": 0, "padded": "1280x768", "fp16": 0, "input": "RGBS", "build_s": 21.1, "first_frame_s": 0.145, "engines_new": ["rife_v4.26.onnx.1280x768_opt3_trt-11.5.0_I-fp32_O-fp32_NVIDIA-GeForce-RTX-3090_61bee34f.engine"], "engine_bytes": {"rife_v4.26.onnx.1280x768_opt3_trt-11.5.0_I-fp32_O-fp32_NVIDIA-GeForce-RTX-3090_61bee34f.engine": 172424636}, "reused_existing": false}
+rc=0 xid_lines_since_start=0
+--- 2026-12-16T07:37:09-05:00 source trt-pre-vars.sh; python3 rife-bench.py --engine trt $PRE --fp16 0 --rgbh 0 --model 23 --size 1920x1080 --factor 2 --gpu-thread 1 --synth 480 --reinit 2 >> results/trt-fp32.jsonl 2>> results/trt-fp32.err
+rc=0 xid_lines_since_start=0
+--- 2026-12-16T07:37:23-05:00 source trt-pre-vars.sh; python3 rife-bench.py --engine trt $PRE --fp16 0 --rgbh 0 --model 72 --size 1920x1080 --factor 2 --gpu-thread 1 --synth 480 --reinit 2 >> results/trt-fp32.jsonl 2>> results/trt-fp32.err
+rc=0 xid_lines_since_start=0
+--- 2026-12-16T07:37:39-05:00 source trt-pre-vars.sh; python3 rife-bench.py --engine trt $PRE --fp16 0 --rgbh 0 --model 72 --size 1920x1080 --factor 2 --gpu-thread 2 --synth 480 --reinit 2 >> results/trt-fp32.jsonl 2>> results/trt-fp32.err
+rc=0 xid_lines_since_start=0
+--- 2026-12-16T07:37:52-05:00 source trt-pre-vars.sh; python3 rife-bench.py --engine trt $PRE --fp16 0 --rgbh 0 --model 23 --size 1920x1080 --factor 6 --gpu-thread 2 --synth 480 --reinit 0 >> results/trt-fp32.jsonl 2>> results/trt-fp32.err
+rc=0 xid_lines_since_start=0
+--- 2026-12-16T07:38:00-05:00 source trt-pre-vars.sh; python3 rife-bench.py --engine trt $PRE --fp16 0 --rgbh 0 --model 23 --size 1280x720 --factor 2 --gpu-thread 2 --synth 960 --reinit 2 >> results/trt-fp32.jsonl 2>> results/trt-fp32.err
+rc=0 xid_lines_since_start=0
+--- 2026-12-16T07:38:09-05:00 source trt-pre-vars.sh; python3 rife-bench.py --engine trt $PRE --fp16 0 --rgbh 0 --model 23 --size 1920x1080 --factor 2 --gpu-thread 2 --synth 4200 --reinit 0 >> results/trt-fp32.jsonl 2>> results/trt-fp32.err
+rc=0 xid_lines_since_start=0
+=== end 2026-12-16T07:39:11-05:00
+llm-guard: release(bench) -> restored LLM pair
+llm-guard: power cap -> 300W
+=== released 2026-12-16T07:39:11-05:00
+scope=sudo  units: llama-swap.service comfyui.service
+  llama-swap.service       active
+  comfyui.service          active
+=== start 2026-12-16T07:47:46-05:00 ncmds=5
+llm-guard: acquire(bench) -> stopped LLM pair (restorable)
+llm-guard: power cap -> 420W
+llama-swap: inactive comfyui: inactive
+1422 MiB, 22691 MiB, 420.00 W
+65380, /usr/bin/sunshine, 256 MiB
+568717, gamescope, 103 MiB
+--- 2026-12-16T07:47:46-05:00 python3 trt-build.py --model 23 72 --size 1920x1080 1280x720 --jsonl results/trt-build.jsonl 2>> results/trt-build.err
+{"model": 23, "source": "1920x1080", "uhd": 0, "fp16": 1, "error": "input format must be equal to output format"}
+{"model": 23, "source": "1280x720", "uhd": 0, "fp16": 1, "error": "input format must be equal to output format"}
+{"model": 72, "source": "1920x1080", "uhd": 0, "fp16": 1, "error": "input format must be equal to output format"}
+{"model": 72, "source": "1280x720", "uhd": 0, "fp16": 1, "error": "input format must be equal to output format"}
+rc=1 xid_lines_since_start=0
+--- 2026-12-16T07:47:47-05:00 python3 trt-build.py --model 23 --size 3840x2160 --uhd 1 --jsonl results/trt-build.jsonl 2>> results/trt-build.err
+{"model": 23, "source": "3840x2160", "uhd": 1, "fp16": 1, "error": "input format must be equal to output format"}
+rc=1 xid_lines_since_start=0
+--- 2026-12-16T07:47:47-05:00 python3 trt-build.py --model 72 --size 3840x2160 --jsonl results/trt-build.jsonl 2>> results/trt-build.err
+{"model": 72, "source": "3840x2160", "uhd": 0, "fp16": 1, "error": "input format must be equal to output format"}
+rc=1 xid_lines_since_start=0
+--- 2026-12-16T07:47:47-05:00 python3 rife-bench.py --engine trt --matrix trt --synth 480 --reinit 3 --jsonl results/rife-trt.jsonl --stop-file results/STOP > results/rife-trt.md 2> results/rife-trt.err
+rc=1 xid_lines_since_start=0
+--- 2026-12-16T07:47:58-05:00 python3 rife-bench.py --engine trt --model 23 --size 1920x1080 --factor 2 --gpu-thread 2 --synth 10000 --reinit 0 > results/trt-soak.json 2> results/trt-soak.err
+rc=1 xid_lines_since_start=0
+=== end 2026-12-16T07:47:58-05:00
+llm-guard: release(bench) -> restored LLM pair
+llm-guard: power cap -> 300W
+=== released 2026-12-16T07:47:58-05:00
+scope=sudo  units: llama-swap.service comfyui.service
+  llama-swap.service       active
+  comfyui.service          active
+=== start 2026-12-16T07:49:58-05:00 ncmds=5
+llm-guard: acquire(bench) -> stopped LLM pair (restorable)
+llm-guard: power cap -> 420W
+llama-swap: inactive comfyui: inactive
+1422 MiB, 22691 MiB, 420.00 W
+65380, /usr/bin/sunshine, 256 MiB
+568717, gamescope, 103 MiB
+--- 2026-12-16T07:49:58-05:00 python3 trt-build.py --model 23 72 --size 1920x1080 1280x720 --jsonl results/trt-build.jsonl 2>> results/trt-build.err
+{"date": "2026-12-16T07:50:23-0500", "model": 23, "model_name": "v4.6", "source": "1920x1080", "uhd": 0, "padded": "1920x1088", "fp16": 1, "input": "RGBH", "build_s": 24.0, "first_frame_s": 0.315, "engines_new": ["rife_v4.6.onnx.1920x1088_fp16_opt3_trt-11.5.0_I-fp16_O-fp16_NVIDIA-GeForce-RTX-3090_3dcbe72f.engine"], "engine_bytes": {"rife_v4.6.onnx.1920x1088_fp16_opt3_trt-11.5.0_I-fp16_O-fp16_NVIDIA-GeForce-RTX-3090_3dcbe72f.engine": 442290876}, "reused_existing": false}
+{"date": "2026-12-16T07:50:44-0500", "model": 23, "model_name": "v4.6", "source": "1280x720", "uhd": 0, "padded": "1280x736", "fp16": 1, "input": "RGBH", "build_s": 21.1, "first_frame_s": 0.141, "engines_new": ["rife_v4.6.onnx.1280x736_fp16_opt3_trt-11.5.0_I-fp16_O-fp16_NVIDIA-GeForce-RTX-3090_3dcbe72f.engine"], "engine_bytes": {"rife_v4.6.onnx.1280x736_fp16_opt3_trt-11.5.0_I-fp16_O-fp16_NVIDIA-GeForce-RTX-3090_3dcbe72f.engine": 205953460}, "reused_existing": false}
+{"date": "2026-12-16T07:51:08-0500", "model": 72, "model_name": "v4.26", "source": "1920x1080", "uhd": 0, "padded": "1920x1088", "fp16": 1, "input": "RGBH", "build_s": 24.2, "first_frame_s": 0.291, "engines_new": ["rife_v4.26.onnx.1920x1088_fp16_opt3_trt-11.5.0_I-fp16_O-fp16_NVIDIA-GeForce-RTX-3090_61bee34f.engine"], "engine_bytes": {"rife_v4.26.onnx.1920x1088_fp16_opt3_trt-11.5.0_I-fp16_O-fp16_NVIDIA-GeForce-RTX-3090_61bee34f.engine": 113061860}, "reused_existing": false}
+{"date": "2026-12-16T07:51:30-0500", "model": 72, "model_name": "v4.26", "source": "1280x720", "uhd": 0, "padded": "1280x768", "fp16": 1, "input": "RGBH", "build_s": 21.4, "first_frame_s": 0.145, "engines_new": ["rife_v4.26.onnx.1280x768_fp16_opt3_trt-11.5.0_I-fp16_O-fp16_NVIDIA-GeForce-RTX-3090_61bee34f.engine"], "engine_bytes": {"rife_v4.26.onnx.1280x768_fp16_opt3_trt-11.5.0_I-fp16_O-fp16_NVIDIA-GeForce-RTX-3090_61bee34f.engine": 60063908}, "reused_existing": false}
+rc=0 xid_lines_since_start=0
+--- 2026-12-16T07:51:30-05:00 python3 trt-build.py --model 23 --size 3840x2160 --uhd 1 --jsonl results/trt-build.jsonl 2>> results/trt-build.err
+{"date": "2026-12-16T07:52:03-0500", "model": 23, "model_name": "v4.6", "source": "3840x2160", "uhd": 1, "padded": "3840x2176", "fp16": 1, "input": "RGBH", "build_s": 31.5, "first_frame_s": 1.188, "engines_new": ["rife_v4.6.onnx_scale0.5.onnx.3840x2176_fp16_opt3_trt-11.5.0_I-fp16_O-fp16_NVIDIA-GeForce-RTX-3090_651ae5ae.engine"], "engine_bytes": {"rife_v4.6.onnx_scale0.5.onnx.3840x2176_fp16_opt3_trt-11.5.0_I-fp16_O-fp16_NVIDIA-GeForce-RTX-3090_651ae5ae.engine": 1737409044}, "reused_existing": false}
+rc=0 xid_lines_since_start=0
+--- 2026-12-16T07:52:03-05:00 python3 trt-build.py --model 72 --size 3840x2160 --jsonl results/trt-build.jsonl 2>> results/trt-build.err
+{"date": "2026-12-16T07:52:45-0500", "model": 72, "model_name": "v4.26", "source": "3840x2160", "uhd": 0, "padded": "3840x2176", "fp16": 1, "input": "RGBH", "build_s": 40.7, "first_frame_s": 1.195, "engines_new": ["rife_v4.26.onnx.3840x2176_fp16_opt3_trt-11.5.0_I-fp16_O-fp16_NVIDIA-GeForce-RTX-3090_61bee34f.engine"], "engine_bytes": {"rife_v4.26.onnx.3840x2176_fp16_opt3_trt-11.5.0_I-fp16_O-fp16_NVIDIA-GeForce-RTX-3090_61bee34f.engine": 414120580}, "reused_existing": false}
+rc=0 xid_lines_since_start=0
+--- 2026-12-16T07:52:45-05:00 python3 rife-bench.py --engine trt --matrix trt --synth 480 --reinit 3 --jsonl results/rife-trt.jsonl --stop-file results/STOP > results/rife-trt.md 2> results/rife-trt.err
+rc=0 xid_lines_since_start=0
+--- 2026-12-16T07:55:15-05:00 python3 rife-bench.py --engine trt --model 23 --size 1920x1080 --factor 2 --gpu-thread 2 --synth 10000 --reinit 0 > results/trt-soak.json 2> results/trt-soak.err
+rc=0 xid_lines_since_start=0
+=== end 2026-12-16T07:56:25-05:00
+llm-guard: release(bench) -> restored LLM pair
+llm-guard: power cap -> 300W
+=== released 2026-12-16T07:56:25-05:00
+scope=sudo  units: llama-swap.service comfyui.service
+  llama-swap.service       active
+  comfyui.service          active

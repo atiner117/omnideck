@@ -1,0 +1,12 @@
+=== after release 2026-12-16T10:23:56-05:00
+scope=sudo  units: llama-swap.service comfyui.service
+  llama-swap.service       active
+  comfyui.service          active
+holders(0): 
+restorable=no
+power: game=420W idle=300W via 'sudo -n gpu-powerlimit'
+--- systemctl is-active llama-swap comfyui
+active
+active
+1681 MiB, 300.00 W
+xid_lines_since_start=0

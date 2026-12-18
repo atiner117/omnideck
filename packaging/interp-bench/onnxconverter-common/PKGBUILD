@@ -1,0 +1,49 @@
+# Local spike package (ticket 08). Adapted from AUR python-onnxconverter-common 1.16.0-1
+# (AUR HEAD 500470f). The AUR PKGBUILD builds from
+# github.com/microsoft/onnxconverter-common/archive/refs/tags/v1.16.0.tar.gz, but that repo
+# returns 404 since at least 2026-12-16 (microsoft/ and onnx/ both). PyPI still serves the
+# pure-Python 1.16.0 wheel that Microsoft uploaded on 2025-08-28, so this installs that wheel,
+# pinned by sha256. Only vsmlrt.py's convert_model() uses it: on TensorRT >= 11, fp16 engines
+# need the ONNX graph converted to fp16 first (onnxconverter_common.float16).
+
+_pkgname=onnxconverter-common
+pkgname=python-onnxconverter-common
+pkgver=1.16.0
+pkgrel=1
+pkgdesc='Common utilities for ONNX converters (PyPI wheel; upstream repo is gone)'
+arch=('any')
+url='https://pypi.org/project/onnxconverter-common/'
+license=('MIT')
+depends=(
+  python
+  python-numpy
+  python-onnx
+  python-packaging
+  python-protobuf
+)
+# pip (already installed on r2d2) installs the local wheel offline (--no-index, --no-deps), so
+# the spike needs no python-installer makedep and no extra root round.
+makedepends=(
+  python-pip
+)
+# canonical URL from https://pypi.org/pypi/onnxconverter-common/1.16.0/json
+source=("https://files.pythonhosted.org/packages/4a/67/8dca1868a6e226f8d3f7d666cb6a48b79a60aad5267b16b24627cd8d9eb8/${_pkgname//-/_}-${pkgver}-py2.py3-none-any.whl")
+noextract=("${_pkgname//-/_}-${pkgver}-py2.py3-none-any.whl")
+sha256sums=('df39ee96f17fff119dff10dd245467651b60b9e8a96020eb93402239794852f7')
+
+package() {
+  PIP_CONFIG_FILE=/dev/null python -m pip install --no-index --no-deps --ignore-installed \
+    --no-warn-script-location --root-user-action=ignore --disable-pip-version-check --no-compile \
+    --root="$pkgdir" --prefix=/usr "${_pkgname//-/_}-${pkgver}-py2.py3-none-any.whl"
+  # pip writes an INSTALLER file and a direct_url.json pointing at $srcdir; neither belongs
+  # in a package.
+  local _site _di
+  _site="$(python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+  _di="${pkgdir}${_site}/${_pkgname//-/_}-${pkgver}.dist-info"
+  rm -f "${_di}/direct_url.json"
+  echo pacman > "${_di}/INSTALLER"
+  sed -i '/direct_url.json/d' "${_di}/RECORD"
+  # byte-compile with the $pkgdir prefix stripped (pip would embed build paths)
+  python -m compileall -q -o 0 -o 1 -s "$pkgdir" -p / "${pkgdir}${_site}/${_pkgname//-/_}"
+  install -Dm644 "${_di}/licenses/LICENSE" "${_di}/licenses/NOTICE" -t "${pkgdir}/usr/share/licenses/${pkgname}"
+}

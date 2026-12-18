@@ -264,6 +264,10 @@ fn doctor(clear_art_cache: bool) {
             "no (bare launch; install a VapourSynth-enabled mpv for interpolation)"
         }
     );
+    // Optional GPU engines for F4 `ai` (interpolate-rife.vpy falls back to CPU without them).
+    for line in crate::media_profiles::interp_plugins_lines() {
+        println!("    {line}");
+    }
     println!();
 
     // Controllers, through the same gilrs path the app uses (evdev, no window needed).

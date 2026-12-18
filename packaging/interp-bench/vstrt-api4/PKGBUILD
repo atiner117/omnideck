@@ -1,0 +1,109 @@
+# Local spike package (ticket 08): vs-mlrt vstrt (TensorRT runtime) for VapourSynth API4.
+#
+# Adapted from AUR vapoursynth-plugin-mlrt-trt-runtime-git 811.1f166ba-2 (AUR HEAD 1db6173).
+# That package builds upstream AmusementClub/vs-mlrt vstrt, which is API3 and does not load on
+# VapourSynth R80+ ("uses API 3, which is no longer supported"); upstream declined an API4 port
+# (AmusementClub/vs-mlrt#171). Changes from the AUR PKGBUILD:
+#   - source is the Ichunjo/vs-mlrt API4 fork, pinned (see _commit below), not upstream master;
+#   - no vapoursynth-api3-headers: builds against R81's /usr/include/vapoursynth/VapourSynth4.h;
+#   - the fork deleted its CMakeLists/config.h (it now builds through vs-wheels), so the
+#     CMakeLists.txt comes from Jaded-Encoding-Thaumaturgy/vs-wheels vsmlrt/trt at a pinned commit;
+#   - the fork deleted scripts/vsmlrt.py, so vsmlrt.py comes from upstream AmusementClub/vs-mlrt
+#     master at a pinned commit (it already handles TensorRT 11: parse_trt_version branches and
+#     fp16 via onnxconverter-common in convert_model());
+#   - vsmlrt-api4-str.patch (local): the fork returns Version()/DeviceProperties() data as str
+#     (dtUtf8), upstream vsmlrt.py calls .decode() on it. Unpatched, `import vsmlrt` fails with
+#     "vsmlrt: cannot load any filters" (the AttributeError is swallowed in get_plugins_path),
+#     and engine names would silently use "device0" instead of the GPU name;
+#   - no models: RIFE ONNX models live in a user dir for the spike (vsmlrt.models_path override);
+#   - no "latest release" GitHub API call at source time, no SKIP checksums except the git repo.
+#
+# Why _commit = 71c4c86 (tag v17.1, 2026-09-16) and not fork HEAD 3d3b8d9 (2026-11-14):
+#   71c4c86 is the exact commit vs-wheels pins as its vsmlrt/trt/vs-mlrt submodule (vs-wheels
+#   0f0078f, 2026-12-14), i.e. the vstrt source that vs-wheels' CI builds and ships against
+#   tensorrt-cu13-libs 11.5.0.63, the TensorRT version installed here. 3d3b8d9 only adds four
+#   README lines (git diff --stat 71c4c86 3d3b8d9 -> README.md only), so nothing is lost.
+#   Re-pin only together with vs-wheels' submodule and a TensorRT bump.
+#
+# Build note: by default this builds against the system TensorRT (/usr). To compile before
+# tensorrt is installed, point TENSORRT_HOME at an unpacked tensorrt package root
+# (e.g. .../tensorrt/pkg/tensorrt/usr) and run `makepkg -d`; the resulting libvstrt.so links
+# libnvinfer.so.11 / libnvinfer_plugin.so.11 by soname, identical either way.
+
+_plug=mlrt
+pkgname=vapoursynth-plugin-mlrt-trt-api4
+pkgver=17.1
+pkgrel=1
+pkgdesc='VapourSynth vs-mlrt TensorRT runtime (vstrt), API4 fork for VapourSynth R80+'
+arch=('x86_64')
+url='https://github.com/Ichunjo/vs-mlrt'
+license=('GPL-3.0-or-later')
+depends=('vapoursynth' 'tensorrt' 'nvidia-utils' 'gcc-libs' 'glibc')
+makedepends=('git' 'cmake' 'ninja' 'cuda' 'tensorrt')
+optdepends=(
+  'python-onnx: vsmlrt.py model handling (required for fp16 engines on TensorRT 11)'
+  'python-onnxconverter-common: fp16 conversion of ONNX models on TensorRT 11'
+  'python-numpy: vsmlrt.py helpers'
+)
+provides=("vapoursynth-plugin-${_plug}")
+conflicts=("vapoursynth-plugin-${_plug}" "vapoursynth-plugin-${_plug}-trt-runtime-git")
+
+_commit=71c4c866313c281e65f436423482048254d2f8d2        # Ichunjo/vs-mlrt v17.1
+_wheels=0f0078fdfaf6925738270a7298c8bc8a7459fc27        # Jaded-Encoding-Thaumaturgy/vs-wheels
+_upstream=3addbbd2c653b1bd1c1ec4457015679910d25cdd      # AmusementClub/vs-mlrt (vsmlrt.py 3.23.2)
+
+source=("vs-mlrt::git+https://github.com/Ichunjo/vs-mlrt.git#commit=${_commit}"
+        "CMakeLists-vs-wheels-${_wheels:0:7}.txt::https://raw.githubusercontent.com/Jaded-Encoding-Thaumaturgy/vs-wheels/${_wheels}/vsmlrt/trt/CMakeLists.txt"
+        "vsmlrt-${_upstream:0:7}.py::https://raw.githubusercontent.com/AmusementClub/vs-mlrt/${_upstream}/scripts/vsmlrt.py"
+        'vsmlrt-api4-str.patch')
+sha256sums=('SKIP'
+            '69147da4948198ec08ae126f95a0d5642d8c0191608dadde6340721f40c0df26'
+            '54d9996b75c2a5c8fb25beda99ed2088612f9b1bb56a974994d5fdb949768972'
+            '0861f09b05a647a3f1d47ed16a70d9824f03f452ce7a311d3d874198fa1ed81c')
+
+prepare() {
+  rm -rf vsmlrt-py
+  mkdir vsmlrt-py
+  cp "vsmlrt-${_upstream:0:7}.py" vsmlrt-py/vsmlrt.py
+  patch -d vsmlrt-py -Np1 -i "${srcdir}/vsmlrt-api4-str.patch"
+
+
+  # vs-wheels' CMakeLists expects the fork checkout as ./vs-mlrt next to it.
+  rm -rf vstrt-build-root
+  mkdir vstrt-build-root
+  cp "CMakeLists-vs-wheels-${_wheels:0:7}.txt" vstrt-build-root/CMakeLists.txt
+  ln -s ../vs-mlrt vstrt-build-root/vs-mlrt
+}
+
+build() {
+  local _trt="${TENSORRT_HOME:-/usr}"
+  # SKBUILD_PROJECT_VERSION feeds PLUGIN_VERSION_* (core.trt.Version()["version"] = "v17.1").
+  # CMAKE_SKIP_RPATH: the vs-wheels INSTALL_RPATH ($ORIGIN/../../../tensorrt_libs) is for the
+  # PyPI wheel layout; here TensorRT is in /usr/lib.
+  TENSORRT_HOME="$_trt" cmake -S vstrt-build-root -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DSKBUILD_PROJECT_VERSION="${pkgver}" \
+    -DTENSORRT_HOME="$_trt" \
+    -DVAPOURSYNTH_INCLUDE_DIR=/usr/include/vapoursynth \
+    -DCUDAToolkit_ROOT=/opt/cuda \
+    -DCMAKE_SKIP_RPATH=ON \
+    -DCMAKE_CXX_FLAGS="${CXXFLAGS} -ffast-math"
+  cmake --build build
+}
+
+package() {
+  local _plugdir _site
+  _plugdir="$(python -c 'import vapoursynth; print(vapoursynth.get_plugin_dir())')"
+  _site="$(python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+
+  install -Dm755 build/libvstrt.so "${pkgdir}${_plugdir}/libvstrt.so"
+
+  # vsmlrt.py looks for trtexec at <plugin dir>/vsmlrt-cuda/trtexec, not in PATH.
+  install -dm755 "${pkgdir}${_plugdir}/vsmlrt-cuda"
+  ln -s /usr/bin/trtexec "${pkgdir}${_plugdir}/vsmlrt-cuda/trtexec"
+
+  install -Dm644 vsmlrt-py/vsmlrt.py "${pkgdir}${_site}/vsmlrt.py"
+
+  install -Dm644 vs-mlrt/vstrt/README.md "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+  install -Dm644 vs-mlrt/LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

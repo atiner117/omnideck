@@ -1,0 +1,281 @@
+=== start 2026-12-16T01:26:35-05:00 matrix=std
+llm-guard: acquire(bench) -> stopped LLM pair (restorable)
+llm-guard: power cap -> 420W
+llama-swap: inactive comfyui: inactive
+1422 MiB, 22690 MiB, 420.00 W
+65380, /usr/bin/sunshine, 256 MiB
+568717, gamescope, 103 MiB
+--- smoke
+[0 NVIDIA GeForce RTX 3090]  queueC=2[8]  queueT=1[2]  prefer-slm=1  rebar=1  r-score=91
+[0 NVIDIA GeForce RTX 3090]  fp16-p/s/u/a=1/1/1/1  int8-p/s/u/a=1/1/1/1  bf16-p/s=1/1
+[0 NVIDIA GeForce RTX 3090]  subgroup=32(32~32)  ops=1/1/1/1/1/1/1/1/1/1
+[0 NVIDIA GeForce RTX 3090]  fp16-cm=16x16x16/16x8x16/16x8x8  int8-cm=16x16x32/16x8x32  bf16-cm=16x16x16  fp8-cm=0  fp6-cm=0  fp4-cm=0
+[1 AMD Ryzen 7 7800X3D 8-Core Processor (RADV RAPHAEL_MENDOCINO)]  queueC=1[4]  queueT=0[1]  prefer-slm=0  rebar=1  r-score=11
+[1 AMD Ryzen 7 7800X3D 8-Core Processor (RADV RAPHAEL_MENDOCINO)]  fp16-p/s/u/a=1/1/1/1  int8-p/s/u/a=1/1/1/1  bf16-p/s=1/0
+[1 AMD Ryzen 7 7800X3D 8-Core Processor (RADV RAPHAEL_MENDOCINO)]  subgroup=64(32~64)  ops=1/1/1/1/1/1/1/1/1/1
+[1 AMD Ryzen 7 7800X3D 8-Core Processor (RADV RAPHAEL_MENDOCINO)]  fp16-cm=0  int8-cm=0  bf16-cm=0  fp8-cm=0  fp6-cm=0  fp4-cm=0
+vkWaitForFences failed -4
+vkWaitForFences failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+vkQueueSubmit failed -4
+{"date": "2026-12-16T01:26:43-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 96, "wall_s": 3.29, "synth_fps": 29.18, "output_fps_equiv": 58.36, "init_cold_s": 3.326, "import_s": 0.016, "reinit_s": [0.262], "reinit_mean_s": 0.262, "cpu_cores": 1.03, "vram_base_mib": 1422.0, "vram_peak_mib": 3452.0, "vram_delta_mib": 2030.0, "vram_free_min_mib": 20660.0, "gpu_util_mean": 50.5, "gpu_power_mean_w": 247.7}
+--- matrix
+# 30 runs (std); one subprocess each
+[1/30] --model 65 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 2 --synth 480 --requests 16 --reinit 5
+{"date": "2026-12-16T01:26:59-0500", "engine": "rife-ncnn-vulkan", "model": 65, "model_name": "v4.22-lite", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 480, "wall_s": 12.691, "synth_fps": 37.82, "output_fps_equiv": 75.65, "init_cold_s": 0.755, "import_s": 0.017, "reinit_s": [0.303, 0.279, 0.265, 0.266, 0.263], "reinit_mean_s": 0.275, "cpu_cores": 2.22, "vram_base_mib": 1442.0, "vram_peak_mib": 3627.0, "vram_delta_mib": 2185.0, "vram_free_min_mib": 20485.0, "gpu_util_mean": 91.0, "gpu_power_mean_w": 342.0, "cmd": "python3 rife-bench.py --model 65 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 2 --synth 480 --requests 16 --reinit 5"}
+[2/30] --model 65 --size 3840x2160 --uhd 1 --factor 2 --gpu-thread 2 --synth 160 --requests 16 --reinit 5
+{"date": "2026-12-16T01:27:22-0500", "engine": "rife-ncnn-vulkan", "model": 65, "model_name": "v4.22-lite", "size": "3840x2160", "depth": 10, "uhd": 1, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 160, "wall_s": 19.038, "synth_fps": 8.4, "output_fps_equiv": 16.81, "init_cold_s": 0.986, "import_s": 0.022, "reinit_s": [0.426, 0.421, 0.412, 0.416, 0.41], "reinit_mean_s": 0.417, "cpu_cores": 2.06, "vram_base_mib": 1422.0, "vram_peak_mib": 9427.0, "vram_delta_mib": 8005.0, "vram_free_min_mib": 14685.0, "gpu_util_mean": 74.8, "gpu_power_mean_w": 319.2, "cmd": "python3 rife-bench.py --model 65 --size 3840x2160 --uhd 1 --factor 2 --gpu-thread 2 --synth 160 --requests 16 --reinit 5"}
+[3/30] --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 2 --synth 480 --requests 16 --reinit 5
+{"date": "2026-12-16T01:27:31-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 480, "wall_s": 5.946, "synth_fps": 80.72, "output_fps_equiv": 161.44, "init_cold_s": 0.774, "import_s": 0.028, "reinit_s": [0.259, 0.265, 0.261, 0.254, 0.256], "reinit_mean_s": 0.259, "cpu_cores": 2.68, "vram_base_mib": 1422.0, "vram_peak_mib": 3500.0, "vram_delta_mib": 2078.0, "vram_free_min_mib": 20612.0, "gpu_util_mean": 22.8, "gpu_power_mean_w": 165.4, "cmd": "python3 rife-bench.py --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 2 --synth 480 --requests 16 --reinit 5"}
+[4/30] --model 72 --size 3840x2160 --uhd 1 --factor 2 --gpu-thread 2 --synth 160 --requests 16 --reinit 5
+{"date": "2026-12-16T01:27:56-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "3840x2160", "depth": 10, "uhd": 1, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 160, "wall_s": 21.384, "synth_fps": 7.48, "output_fps_equiv": 14.96, "init_cold_s": 0.982, "import_s": 0.014, "reinit_s": [0.451, 0.448, 0.444, 0.442, 0.441], "reinit_mean_s": 0.445, "cpu_cores": 1.69, "vram_base_mib": 1422.0, "vram_peak_mib": 9547.0, "vram_delta_mib": 8125.0, "vram_free_min_mib": 14565.0, "gpu_util_mean": 75.6, "gpu_power_mean_w": 319.2, "cmd": "python3 rife-bench.py --model 72 --size 3840x2160 --uhd 1 --factor 2 --gpu-thread 2 --synth 160 --requests 16 --reinit 5"}
+[5/30] --model 23 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 2 --synth 480 --requests 16 --reinit 5
+{"date": "2026-12-16T01:28:11-0500", "engine": "rife-ncnn-vulkan", "model": 23, "model_name": "v4.6", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 480, "wall_s": 11.245, "synth_fps": 42.69, "output_fps_equiv": 85.37, "init_cold_s": 1.119, "import_s": 0.018, "reinit_s": [0.269, 0.267, 0.265, 0.263, 0.258], "reinit_mean_s": 0.264, "cpu_cores": 2.23, "vram_base_mib": 1422.0, "vram_peak_mib": 2623.0, "vram_delta_mib": 1201.0, "vram_free_min_mib": 21489.0, "gpu_util_mean": 83.7, "gpu_power_mean_w": 316.0, "cmd": "python3 rife-bench.py --model 23 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 2 --synth 480 --requests 16 --reinit 5"}
+[6/30] --model 23 --size 3840x2160 --uhd 1 --factor 2 --gpu-thread 2 --synth 160 --requests 16 --reinit 5
+{"date": "2026-12-16T01:28:29-0500", "engine": "rife-ncnn-vulkan", "model": 23, "model_name": "v4.6", "size": "3840x2160", "depth": 10, "uhd": 1, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 160, "wall_s": 14.363, "synth_fps": 11.14, "output_fps_equiv": 22.28, "init_cold_s": 0.88, "import_s": 0.013, "reinit_s": [0.41, 0.405, 0.393, 0.396, 0.395], "reinit_mean_s": 0.4, "cpu_cores": 2.12, "vram_base_mib": 1422.0, "vram_peak_mib": 5418.0, "vram_delta_mib": 3996.0, "vram_free_min_mib": 18695.0, "gpu_util_mean": 77.2, "gpu_power_mean_w": 315.7, "cmd": "python3 rife-bench.py --model 23 --size 3840x2160 --uhd 1 --factor 2 --gpu-thread 2 --synth 160 --requests 16 --reinit 5"}
+[7/30] --model 70 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 2 --synth 480 --requests 16 --reinit 5
+{"date": "2026-12-16T01:28:47-0500", "engine": "rife-ncnn-vulkan", "model": 70, "model_name": "v4.25-lite", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 480, "wall_s": 14.163, "synth_fps": 33.89, "output_fps_equiv": 67.78, "init_cold_s": 1.066, "import_s": 0.013, "reinit_s": [0.299, 0.289, 0.292, 0.284, 0.276], "reinit_mean_s": 0.288, "cpu_cores": 1.83, "vram_base_mib": 1422.0, "vram_peak_mib": 3795.0, "vram_delta_mib": 2373.0, "vram_free_min_mib": 20317.0, "gpu_util_mean": 86.3, "gpu_power_mean_w": 342.5, "cmd": "python3 rife-bench.py --model 70 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 2 --synth 480 --requests 16 --reinit 5"}
+[8/30] --model 70 --size 3840x2160 --uhd 1 --factor 2 --gpu-thread 2 --synth 160 --requests 16 --reinit 5
+{"date": "2026-12-16T01:29:11-0500", "engine": "rife-ncnn-vulkan", "model": 70, "model_name": "v4.25-lite", "size": "3840x2160", "depth": 10, "uhd": 1, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 160, "wall_s": 20.512, "synth_fps": 7.8, "output_fps_equiv": 15.6, "init_cold_s": 0.946, "import_s": 0.014, "reinit_s": [0.455, 0.457, 0.448, 0.443, 0.441], "reinit_mean_s": 0.449, "cpu_cores": 1.58, "vram_base_mib": 1422.0, "vram_peak_mib": 9547.0, "vram_delta_mib": 8125.0, "vram_free_min_mib": 14565.0, "gpu_util_mean": 77.1, "gpu_power_mean_w": 319.7, "cmd": "python3 rife-bench.py --model 70 --size 3840x2160 --uhd 1 --factor 2 --gpu-thread 2 --synth 160 --requests 16 --reinit 5"}
+[9/30] --model 23 --size 1280x720 --uhd 0 --factor 2 --gpu-thread 2 --synth 480 --requests 16 --reinit 5
+{"date": "2026-12-16T01:29:19-0500", "engine": "rife-ncnn-vulkan", "model": 23, "model_name": "v4.6", "size": "1280x720", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 480, "wall_s": 4.343, "synth_fps": 110.53, "output_fps_equiv": 221.06, "init_cold_s": 0.662, "import_s": 0.014, "reinit_s": [0.245, 0.248, 0.238, 0.239, 0.235], "reinit_mean_s": 0.241, "cpu_cores": 1.87, "vram_base_mib": 1422.0, "vram_peak_mib": 2286.0, "vram_delta_mib": 864.0, "vram_free_min_mib": 21826.0, "gpu_util_mean": 89.5, "gpu_power_mean_w": 315.3, "cmd": "python3 rife-bench.py --model 23 --size 1280x720 --uhd 0 --factor 2 --gpu-thread 2 --synth 480 --requests 16 --reinit 5"}
+[10/30] --model 23 --size 3840x1608 --uhd 1 --factor 2 --gpu-thread 2 --synth 160 --requests 16 --reinit 5
+{"date": "2026-12-16T01:29:33-0500", "engine": "rife-ncnn-vulkan", "model": 23, "model_name": "v4.6", "size": "3840x1608", "depth": 10, "uhd": 1, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 160, "wall_s": 11.266, "synth_fps": 14.2, "output_fps_equiv": 28.4, "init_cold_s": 0.817, "import_s": 0.014, "reinit_s": [0.352, 0.359, 0.348, 0.346, 0.361], "reinit_mean_s": 0.353, "cpu_cores": 1.93, "vram_base_mib": 1422.0, "vram_peak_mib": 4612.0, "vram_delta_mib": 3190.0, "vram_free_min_mib": 19500.0, "gpu_util_mean": 79.1, "gpu_power_mean_w": 315.7, "cmd": "python3 rife-bench.py --model 23 --size 3840x1608 --uhd 1 --factor 2 --gpu-thread 2 --synth 160 --requests 16 --reinit 5"}
+[11/30] --model 65 --size 1280x720 --uhd 0 --factor 2 --gpu-thread 2 --synth 480 --requests 16 --reinit 5
+{"date": "2026-12-16T01:29:42-0500", "engine": "rife-ncnn-vulkan", "model": 65, "model_name": "v4.22-lite", "size": "1280x720", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 480, "wall_s": 5.651, "synth_fps": 84.94, "output_fps_equiv": 169.89, "init_cold_s": 0.646, "import_s": 0.014, "reinit_s": [0.254, 0.245, 0.246, 0.239, 0.244], "reinit_mean_s": 0.246, "cpu_cores": 1.61, "vram_base_mib": 1422.0, "vram_peak_mib": 2599.0, "vram_delta_mib": 1177.0, "vram_free_min_mib": 21514.0, "gpu_util_mean": 91.0, "gpu_power_mean_w": 338.8, "cmd": "python3 rife-bench.py --model 65 --size 1280x720 --uhd 0 --factor 2 --gpu-thread 2 --synth 480 --requests 16 --reinit 5"}
+[12/30] --model 65 --size 3840x1608 --uhd 1 --factor 2 --gpu-thread 2 --synth 160 --requests 16 --reinit 5
+{"date": "2026-12-16T01:29:58-0500", "engine": "rife-ncnn-vulkan", "model": 65, "model_name": "v4.22-lite", "size": "3840x1608", "depth": 10, "uhd": 1, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 160, "wall_s": 13.225, "synth_fps": 12.1, "output_fps_equiv": 24.2, "init_cold_s": 0.857, "import_s": 0.014, "reinit_s": [0.377, 0.374, 0.366, 0.363, 0.376], "reinit_mean_s": 0.371, "cpu_cores": 1.74, "vram_base_mib": 1422.0, "vram_peak_mib": 7521.0, "vram_delta_mib": 6099.0, "vram_free_min_mib": 16591.0, "gpu_util_mean": 81.0, "gpu_power_mean_w": 337.0, "cmd": "python3 rife-bench.py --model 65 --size 3840x1608 --uhd 1 --factor 2 --gpu-thread 2 --synth 160 --requests 16 --reinit 5"}
+[13/30] --model 70 --size 1280x720 --uhd 0 --factor 2 --gpu-thread 2 --synth 480 --requests 16 --reinit 5
+{"date": "2026-12-16T01:30:05-0500", "engine": "rife-ncnn-vulkan", "model": 70, "model_name": "v4.25-lite", "size": "1280x720", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 480, "wall_s": 3.809, "synth_fps": 126.02, "output_fps_equiv": 252.03, "init_cold_s": 0.659, "import_s": 0.014, "reinit_s": [0.261, 0.257, 0.247, 0.245, 0.247], "reinit_mean_s": 0.251, "cpu_cores": 1.91, "vram_base_mib": 1422.0, "vram_peak_mib": 2516.0, "vram_delta_mib": 1094.0, "vram_free_min_mib": 21597.0, "gpu_util_mean": 24.6, "gpu_power_mean_w": 196.8, "cmd": "python3 rife-bench.py --model 70 --size 1280x720 --uhd 0 --factor 2 --gpu-thread 2 --synth 480 --requests 16 --reinit 5"}
+[14/30] --model 70 --size 3840x1608 --uhd 1 --factor 2 --gpu-thread 2 --synth 160 --requests 16 --reinit 5
+{"date": "2026-12-16T01:30:22-0500", "engine": "rife-ncnn-vulkan", "model": 70, "model_name": "v4.25-lite", "size": "3840x1608", "depth": 10, "uhd": 1, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 160, "wall_s": 12.862, "synth_fps": 12.44, "output_fps_equiv": 24.88, "init_cold_s": 0.912, "import_s": 0.014, "reinit_s": [0.404, 0.401, 0.388, 0.39, 0.4], "reinit_mean_s": 0.397, "cpu_cores": 1.66, "vram_base_mib": 1422.0, "vram_peak_mib": 7747.0, "vram_delta_mib": 6325.0, "vram_free_min_mib": 16365.0, "gpu_util_mean": 92.0, "gpu_power_mean_w": 351.2, "cmd": "python3 rife-bench.py --model 70 --size 3840x1608 --uhd 1 --factor 2 --gpu-thread 2 --synth 160 --requests 16 --reinit 5"}
+[15/30] --model 72 --size 1280x720 --uhd 0 --factor 2 --gpu-thread 2 --synth 480 --requests 16 --reinit 5
+{"date": "2026-12-16T01:30:30-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "1280x720", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 480, "wall_s": 5.283, "synth_fps": 90.86, "output_fps_equiv": 181.73, "init_cold_s": 0.659, "import_s": 0.014, "reinit_s": [0.255, 0.25, 0.249, 0.246, 0.246], "reinit_mean_s": 0.249, "cpu_cores": 1.58, "vram_base_mib": 1422.0, "vram_peak_mib": 2659.0, "vram_delta_mib": 1237.0, "vram_free_min_mib": 21454.0, "gpu_util_mean": 49.0, "gpu_power_mean_w": 254.8, "cmd": "python3 rife-bench.py --model 72 --size 1280x720 --uhd 0 --factor 2 --gpu-thread 2 --synth 480 --requests 16 --reinit 5"}
+[16/30] --model 72 --size 3840x1608 --uhd 1 --factor 2 --gpu-thread 2 --synth 160 --requests 16 --reinit 5
+{"date": "2026-12-16T01:30:47-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "3840x1608", "depth": 10, "uhd": 1, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 160, "wall_s": 13.141, "synth_fps": 12.18, "output_fps_equiv": 24.35, "init_cold_s": 0.9, "import_s": 0.015, "reinit_s": [0.406, 0.409, 0.403, 0.398, 0.397], "reinit_mean_s": 0.403, "cpu_cores": 1.58, "vram_base_mib": 1422.0, "vram_peak_mib": 7611.0, "vram_delta_mib": 6189.0, "vram_free_min_mib": 16501.0, "gpu_util_mean": 91.6, "gpu_power_mean_w": 354.4, "cmd": "python3 rife-bench.py --model 72 --size 3840x1608 --uhd 1 --factor 2 --gpu-thread 2 --synth 160 --requests 16 --reinit 5"}
+[17/30] --model 65 --size 3840x2160 --uhd 0 --factor 2 --gpu-thread 2 --synth 160 --requests 16 --reinit 5
+{"date": "2026-12-16T01:31:06-0500", "engine": "rife-ncnn-vulkan", "model": 65, "model_name": "v4.22-lite", "size": "3840x2160", "depth": 10, "uhd": 0, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 160, "wall_s": 15.487, "synth_fps": 10.33, "output_fps_equiv": 20.66, "init_cold_s": 0.883, "import_s": 0.014, "reinit_s": [0.418, 0.419, 0.42, 0.411, 0.429], "reinit_mean_s": 0.419, "cpu_cores": 1.63, "vram_base_mib": 1422.0, "vram_peak_mib": 9439.0, "vram_delta_mib": 8017.0, "vram_free_min_mib": 14673.0, "gpu_util_mean": 89.3, "gpu_power_mean_w": 356.7, "cmd": "python3 rife-bench.py --model 65 --size 3840x2160 --uhd 0 --factor 2 --gpu-thread 2 --synth 160 --requests 16 --reinit 5"}
+[18/30] --model 65 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 1 --synth 480 --requests 16 --reinit 5
+{"date": "2026-12-16T01:31:27-0500", "engine": "rife-ncnn-vulkan", "model": 65, "model_name": "v4.22-lite", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 1, "requests": 16, "threads": 16, "synth_frames": 480, "wall_s": 17.186, "synth_fps": 27.93, "output_fps_equiv": 55.86, "init_cold_s": 0.677, "import_s": 0.014, "reinit_s": [0.272, 0.264, 0.262, 0.264, 0.261], "reinit_mean_s": 0.265, "cpu_cores": 0.82, "vram_base_mib": 1422.0, "vram_peak_mib": 2671.0, "vram_delta_mib": 1249.0, "vram_free_min_mib": 21442.0, "gpu_util_mean": 63.4, "gpu_power_mean_w": 297.1, "cmd": "python3 rife-bench.py --model 65 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 1 --synth 480 --requests 16 --reinit 5"}
+[19/30] --model 65 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 3 --synth 480 --requests 16 --reinit 5
+{"date": "2026-12-16T01:31:35-0500", "engine": "rife-ncnn-vulkan", "model": 65, "model_name": "v4.22-lite", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 3, "requests": 16, "threads": 16, "synth_frames": 480, "wall_s": 5.539, "synth_fps": 86.66, "output_fps_equiv": 173.32, "init_cold_s": 0.703, "import_s": 0.015, "reinit_s": [0.248, 0.25, 0.242, 0.237, 0.243], "reinit_mean_s": 0.244, "cpu_cores": 4.08, "vram_base_mib": 1422.0, "vram_peak_mib": 3556.0, "vram_delta_mib": 2134.0, "vram_free_min_mib": 20556.0, "gpu_util_mean": 14.0, "gpu_power_mean_w": 145.1, "cmd": "python3 rife-bench.py --model 65 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 3 --synth 480 --requests 16 --reinit 5"}
+[20/30] --model 65 --size 3840x2160 --uhd 1 --factor 2 --gpu-thread 1 --synth 160 --requests 16 --reinit 5
+{"date": "2026-12-16T01:32:05-0500", "engine": "rife-ncnn-vulkan", "model": 65, "model_name": "v4.22-lite", "size": "3840x2160", "depth": 10, "uhd": 1, "factor": 2, "gpu_thread": 1, "requests": 16, "threads": 16, "synth_frames": 160, "wall_s": 25.74, "synth_fps": 6.22, "output_fps_equiv": 12.43, "init_cold_s": 0.945, "import_s": 0.014, "reinit_s": [0.426, 0.43, 0.424, 0.421, 0.427], "reinit_mean_s": 0.426, "cpu_cores": 0.92, "vram_base_mib": 1422.0, "vram_peak_mib": 5614.0, "vram_delta_mib": 4192.0, "vram_free_min_mib": 18498.0, "gpu_util_mean": 55.9, "gpu_power_mean_w": 276.7, "cmd": "python3 rife-bench.py --model 65 --size 3840x2160 --uhd 1 --factor 2 --gpu-thread 1 --synth 160 --requests 16 --reinit 5"}
+# stop file results/STOP present: stopping before run 21
+# stop file results/STOP present: stopping before run 22
+# stop file results/STOP present: stopping before run 23
+# stop file results/STOP present: stopping before run 24
+# stop file results/STOP present: stopping before run 25
+# stop file results/STOP present: stopping before run 26
+# stop file results/STOP present: stopping before run 27
+# stop file results/STOP present: stopping before run 28
+# stop file results/STOP present: stopping before run 29
+# stop file results/STOP present: stopping before run 30
+matrix rc=1
+=== end 2026-12-16T01:32:05-05:00
+llm-guard: release(bench) -> restored LLM pair
+llm-guard: power cap -> 300W
+=== released 2026-12-16T01:32:05-05:00
+scope=sudo  units: llama-swap.service comfyui.service
+  llama-swap.service       active
+  comfyui.service          active
+holders(0): 
+restorable=no
+power: game=420W idle=300W via 'sudo -n gpu-powerlimit'
+=== start 2026-12-16T01:33:52-05:00 matrix=followup rel
+llm-guard: acquire(bench) -> stopped LLM pair (restorable)
+llm-guard: power cap -> 420W
+llama-swap: inactive comfyui: inactive
+1422 MiB, 22690 MiB, 420.00 W
+65380, /usr/bin/sunshine, 256 MiB
+568717, gamescope, 103 MiB
+--- matrix followup
+# 8 runs (followup); one subprocess each
+[1/8] --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 2 --synth 480 --requests 16 --reinit 5
+{"date": "2026-12-16T01:34:08-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 480, "wall_s": 12.394, "synth_fps": 38.73, "output_fps_equiv": 77.46, "init_cold_s": 0.763, "import_s": 0.016, "reinit_s": [0.271, 0.27, 0.257, 0.268, 0.256], "reinit_mean_s": 0.264, "cpu_cores": 1.56, "vram_base_mib": 1422.0, "vram_peak_mib": 3651.0, "vram_delta_mib": 2229.0, "vram_free_min_mib": 20461.0, "gpu_util_mean": 71.2, "gpu_power_mean_w": 301.2, "pid": 3378183, "xid_lines": 3, "vk_errors": 337, "valid": false, "cmd": "python3 rife-bench.py --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 2 --synth 480 --requests 16 --reinit 5"}
+[2/8] --model 70 --size 1280x720 --uhd 0 --factor 2 --gpu-thread 2 --synth 480 --requests 16 --reinit 5
+{"date": "2026-12-16T01:34:19-0500", "engine": "rife-ncnn-vulkan", "model": 70, "model_name": "v4.25-lite", "size": "1280x720", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 480, "wall_s": 7.897, "synth_fps": 60.78, "output_fps_equiv": 121.56, "init_cold_s": 0.701, "import_s": 0.014, "reinit_s": [0.27, 0.267, 0.27, 0.26, 0.259], "reinit_mean_s": 0.265, "cpu_cores": 1.25, "vram_base_mib": 1422.0, "vram_peak_mib": 2659.0, "vram_delta_mib": 1237.0, "vram_free_min_mib": 21454.0, "gpu_util_mean": 76.5, "gpu_power_mean_w": 297.7, "pid": 3380864, "xid_lines": 0, "vk_errors": 0, "valid": true, "cmd": "python3 rife-bench.py --model 70 --size 1280x720 --uhd 0 --factor 2 --gpu-thread 2 --synth 480 --requests 16 --reinit 5"}
+[3/8] --model 72 --size 1280x720 --uhd 0 --factor 2 --gpu-thread 2 --synth 480 --requests 16 --reinit 5
+{"date": "2026-12-16T01:34:25-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "1280x720", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 480, "wall_s": 3.466, "synth_fps": 138.5, "output_fps_equiv": 277.0, "init_cold_s": 0.702, "import_s": 0.014, "reinit_s": [0.264, 0.256, 0.249, 0.251, 0.244], "reinit_mean_s": 0.253, "cpu_cores": 2.03, "vram_base_mib": 1422.0, "vram_peak_mib": 2508.0, "vram_delta_mib": 1086.0, "vram_free_min_mib": 21605.0, "gpu_util_mean": 18.4, "gpu_power_mean_w": 169.0, "pid": 3382520, "xid_lines": 3, "vk_errors": 922, "valid": false, "cmd": "python3 rife-bench.py --model 72 --size 1280x720 --uhd 0 --factor 2 --gpu-thread 2 --synth 480 --requests 16 --reinit 5"}
+[4/8] --model 65 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 3 --synth 480 --requests 16 --reinit 5
+{"date": "2026-12-16T01:34:39-0500", "engine": "rife-ncnn-vulkan", "model": 65, "model_name": "v4.22-lite", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 3, "requests": 16, "threads": 16, "synth_frames": 480, "wall_s": 11.419, "synth_fps": 42.03, "output_fps_equiv": 84.07, "init_cold_s": 0.711, "import_s": 0.014, "reinit_s": [0.268, 0.261, 0.258, 0.26, 0.263], "reinit_mean_s": 0.262, "cpu_cores": 1.85, "vram_base_mib": 1422.0, "vram_peak_mib": 4576.0, "vram_delta_mib": 3154.0, "vram_free_min_mib": 19536.0, "gpu_util_mean": 96.5, "gpu_power_mean_w": 353.0, "pid": 3383629, "xid_lines": 0, "vk_errors": 0, "valid": true, "cmd": "python3 rife-bench.py --model 65 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 3 --synth 480 --requests 16 --reinit 5"}
+[5/8] --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 1 --synth 480 --requests 16 --reinit 5
+{"date": "2026-12-16T01:35:00-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 1, "requests": 16, "threads": 16, "synth_frames": 480, "wall_s": 17.851, "synth_fps": 26.89, "output_fps_equiv": 53.78, "init_cold_s": 0.703, "import_s": 0.014, "reinit_s": [0.288, 0.285, 0.284, 0.285, 0.282], "reinit_mean_s": 0.285, "cpu_cores": 0.75, "vram_base_mib": 1422.0, "vram_peak_mib": 2703.0, "vram_delta_mib": 1281.0, "vram_free_min_mib": 21410.0, "gpu_util_mean": 65.2, "gpu_power_mean_w": 297.3, "pid": 3385822, "xid_lines": 0, "vk_errors": 0, "valid": true, "cmd": "python3 rife-bench.py --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 1 --synth 480 --requests 16 --reinit 5"}
+[6/8] --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 3 --synth 480 --requests 16 --reinit 5
+{"date": "2026-12-16T01:35:16-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 3, "requests": 16, "threads": 16, "synth_frames": 480, "wall_s": 13.232, "synth_fps": 36.28, "output_fps_equiv": 72.55, "init_cold_s": 0.766, "import_s": 0.014, "reinit_s": [0.292, 0.296, 0.288, 0.283, 0.281], "reinit_mean_s": 0.288, "cpu_cores": 1.77, "vram_base_mib": 1442.0, "vram_peak_mib": 4680.0, "vram_delta_mib": 3238.0, "vram_free_min_mib": 19432.0, "gpu_util_mean": 95.0, "gpu_power_mean_w": 361.8, "pid": 3389128, "xid_lines": 0, "vk_errors": 0, "valid": true, "cmd": "python3 rife-bench.py --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 3 --synth 480 --requests 16 --reinit 5"}
+[7/8] --model 72 --size 1920x1080 --uhd 0 --factor 3 --gpu-thread 2 --synth 480 --requests 16 --reinit 5
+{"date": "2026-12-16T01:35:34-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 3, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 480, "wall_s": 14.242, "synth_fps": 33.7, "output_fps_equiv": 50.55, "init_cold_s": 0.719, "import_s": 0.014, "reinit_s": [0.293, 0.292, 0.281, 0.285, 0.283], "reinit_mean_s": 0.287, "cpu_cores": 1.29, "vram_base_mib": 1432.0, "vram_peak_mib": 3651.0, "vram_delta_mib": 2219.0, "vram_free_min_mib": 20461.0, "gpu_util_mean": 86.1, "gpu_power_mean_w": 341.9, "pid": 3391902, "xid_lines": 0, "vk_errors": 0, "valid": true, "cmd": "python3 rife-bench.py --model 72 --size 1920x1080 --uhd 0 --factor 3 --gpu-thread 2 --synth 480 --requests 16 --reinit 5"}
+[8/8] --model 72 --size 1920x1080 --uhd 0 --factor 6 --gpu-thread 2 --synth 480 --requests 16 --reinit 5
+{"date": "2026-12-16T01:35:51-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 6, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 480, "wall_s": 14.784, "synth_fps": 32.47, "output_fps_equiv": 38.96, "init_cold_s": 0.755, "import_s": 0.015, "reinit_s": [0.26, 0.255, 0.257, 0.253, 0.254], "reinit_mean_s": 0.256, "cpu_cores": 1.21, "vram_base_mib": 1422.0, "vram_peak_mib": 3651.0, "vram_delta_mib": 2229.0, "vram_free_min_mib": 20461.0, "gpu_util_mean": 78.7, "gpu_power_mean_w": 332.6, "pid": 3394634, "xid_lines": 3, "vk_errors": 93, "valid": false, "cmd": "python3 rife-bench.py --model 72 --size 1920x1080 --uhd 0 --factor 6 --gpu-thread 2 --synth 480 --requests 16 --reinit 5"}
+matrix followup rc=1
+--- matrix rel
+# 16 runs (rel); one subprocess each
+[1/16] --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 1 --synth 96 --requests 16 --reinit 0
+{"date": "2026-12-16T01:35:57-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 1, "requests": 16, "threads": 16, "synth_frames": 96, "wall_s": 4.35, "synth_fps": 22.07, "output_fps_equiv": 44.14, "init_cold_s": 0.746, "import_s": 0.014, "reinit_s": [], "reinit_mean_s": null, "cpu_cores": 0.72, "vram_base_mib": 1422.0, "vram_peak_mib": 2661.0, "vram_delta_mib": 1239.0, "vram_free_min_mib": 21452.0, "gpu_util_mean": 57.4, "gpu_power_mean_w": 275.3, "pid": 3397341, "xid_lines": 0, "vk_errors": 0, "valid": true, "cmd": "python3 rife-bench.py --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 1 --synth 96 --requests 16 --reinit 0"}
+[2/16] --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 2 --synth 96 --requests 16 --reinit 0
+{"date": "2026-12-16T01:36:02-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 96, "wall_s": 3.15, "synth_fps": 30.47, "output_fps_equiv": 60.95, "init_cold_s": 0.721, "import_s": 0.016, "reinit_s": [], "reinit_mean_s": null, "cpu_cores": 1.13, "vram_base_mib": 1422.0, "vram_peak_mib": 3445.0, "vram_delta_mib": 2023.0, "vram_free_min_mib": 20667.0, "gpu_util_mean": 79.9, "gpu_power_mean_w": 304.9, "pid": 3398436, "xid_lines": 0, "vk_errors": 0, "valid": true, "cmd": "python3 rife-bench.py --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 2 --synth 96 --requests 16 --reinit 0"}
+[3/16] --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 1 --synth 96 --requests 16 --reinit 0
+{"date": "2026-12-16T01:36:07-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 1, "requests": 16, "threads": 16, "synth_frames": 96, "wall_s": 3.837, "synth_fps": 25.02, "output_fps_equiv": 50.04, "init_cold_s": 0.715, "import_s": 0.013, "reinit_s": [], "reinit_mean_s": null, "cpu_cores": 0.73, "vram_base_mib": 1422.0, "vram_peak_mib": 2647.0, "vram_delta_mib": 1225.0, "vram_free_min_mib": 21466.0, "gpu_util_mean": 64.7, "gpu_power_mean_w": 284.1, "pid": 3399041, "xid_lines": 0, "vk_errors": 0, "valid": true, "cmd": "python3 rife-bench.py --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 1 --synth 96 --requests 16 --reinit 0"}
+[4/16] --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 2 --synth 96 --requests 16 --reinit 0
+{"date": "2026-12-16T01:36:12-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 96, "wall_s": 2.755, "synth_fps": 34.84, "output_fps_equiv": 69.68, "init_cold_s": 0.714, "import_s": 0.014, "reinit_s": [], "reinit_mean_s": null, "cpu_cores": 1.12, "vram_base_mib": 1422.0, "vram_peak_mib": 3444.0, "vram_delta_mib": 2022.0, "vram_free_min_mib": 20668.0, "gpu_util_mean": 89.9, "gpu_power_mean_w": 322.3, "pid": 3400129, "xid_lines": 0, "vk_errors": 0, "valid": true, "cmd": "python3 rife-bench.py --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 2 --synth 96 --requests 16 --reinit 0"}
+[5/16] --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 1 --synth 96 --requests 16 --reinit 0
+{"date": "2026-12-16T01:36:17-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 1, "requests": 16, "threads": 16, "synth_frames": 96, "wall_s": 3.975, "synth_fps": 24.15, "output_fps_equiv": 48.3, "init_cold_s": 0.712, "import_s": 0.014, "reinit_s": [], "reinit_mean_s": null, "cpu_cores": 0.74, "vram_base_mib": 1422.0, "vram_peak_mib": 2695.0, "vram_delta_mib": 1273.0, "vram_free_min_mib": 21418.0, "gpu_util_mean": 60.0, "gpu_power_mean_w": 274.5, "pid": 3400722, "xid_lines": 0, "vk_errors": 0, "valid": true, "cmd": "python3 rife-bench.py --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 1 --synth 96 --requests 16 --reinit 0"}
+[6/16] --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 2 --synth 96 --requests 16 --reinit 0
+{"date": "2026-12-16T01:36:22-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 96, "wall_s": 3.122, "synth_fps": 30.75, "output_fps_equiv": 61.49, "init_cold_s": 0.712, "import_s": 0.014, "reinit_s": [], "reinit_mean_s": null, "cpu_cores": 1.18, "vram_base_mib": 1422.0, "vram_peak_mib": 3595.0, "vram_delta_mib": 2173.0, "vram_free_min_mib": 20517.0, "gpu_util_mean": 72.6, "gpu_power_mean_w": 297.4, "pid": 3401818, "xid_lines": 0, "vk_errors": 0, "valid": true, "cmd": "python3 rife-bench.py --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 2 --synth 96 --requests 16 --reinit 0"}
+[7/16] --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 1 --synth 96 --requests 16 --reinit 0
+{"date": "2026-12-16T01:36:27-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 1, "requests": 16, "threads": 16, "synth_frames": 96, "wall_s": 3.952, "synth_fps": 24.29, "output_fps_equiv": 48.59, "init_cold_s": 0.726, "import_s": 0.014, "reinit_s": [], "reinit_mean_s": null, "cpu_cores": 0.73, "vram_base_mib": 1422.0, "vram_peak_mib": 2647.0, "vram_delta_mib": 1225.0, "vram_free_min_mib": 21466.0, "gpu_util_mean": 64.8, "gpu_power_mean_w": 282.7, "pid": 3402415, "xid_lines": 0, "vk_errors": 0, "valid": true, "cmd": "python3 rife-bench.py --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 1 --synth 96 --requests 16 --reinit 0"}
+[8/16] --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 2 --synth 96 --requests 16 --reinit 0
+{"date": "2026-12-16T01:36:32-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 96, "wall_s": 2.919, "synth_fps": 32.88, "output_fps_equiv": 65.77, "init_cold_s": 0.716, "import_s": 0.014, "reinit_s": [], "reinit_mean_s": null, "cpu_cores": 1.15, "vram_base_mib": 1422.0, "vram_peak_mib": 3591.0, "vram_delta_mib": 2169.0, "vram_free_min_mib": 20521.0, "gpu_util_mean": 90.0, "gpu_power_mean_w": 319.6, "pid": 3403509, "xid_lines": 0, "vk_errors": 0, "valid": true, "cmd": "python3 rife-bench.py --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 2 --synth 96 --requests 16 --reinit 0"}
+[9/16] --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 1 --synth 96 --requests 16 --reinit 0
+{"date": "2026-12-16T01:36:37-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 1, "requests": 16, "threads": 16, "synth_frames": 96, "wall_s": 3.981, "synth_fps": 24.12, "output_fps_equiv": 48.23, "init_cold_s": 0.704, "import_s": 0.014, "reinit_s": [], "reinit_mean_s": null, "cpu_cores": 0.71, "vram_base_mib": 1422.0, "vram_peak_mib": 2647.0, "vram_delta_mib": 1225.0, "vram_free_min_mib": 21466.0, "gpu_util_mean": 65.2, "gpu_power_mean_w": 279.7, "pid": 3404101, "xid_lines": 0, "vk_errors": 0, "valid": true, "cmd": "python3 rife-bench.py --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 1 --synth 96 --requests 16 --reinit 0"}
+[10/16] --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 2 --synth 96 --requests 16 --reinit 0
+{"date": "2026-12-16T01:36:42-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 96, "wall_s": 2.95, "synth_fps": 32.54, "output_fps_equiv": 65.08, "init_cold_s": 0.715, "import_s": 0.014, "reinit_s": [], "reinit_mean_s": null, "cpu_cores": 1.18, "vram_base_mib": 1422.0, "vram_peak_mib": 3589.0, "vram_delta_mib": 2167.0, "vram_free_min_mib": 20523.0, "gpu_util_mean": 88.1, "gpu_power_mean_w": 314.8, "pid": 3405144, "xid_lines": 0, "vk_errors": 0, "valid": true, "cmd": "python3 rife-bench.py --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 2 --synth 96 --requests 16 --reinit 0"}
+[11/16] --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 1 --synth 96 --requests 16 --reinit 0
+{"date": "2026-12-16T01:36:47-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 1, "requests": 16, "threads": 16, "synth_frames": 96, "wall_s": 3.941, "synth_fps": 24.36, "output_fps_equiv": 48.72, "init_cold_s": 0.695, "import_s": 0.014, "reinit_s": [], "reinit_mean_s": null, "cpu_cores": 0.71, "vram_base_mib": 1422.0, "vram_peak_mib": 2667.0, "vram_delta_mib": 1245.0, "vram_free_min_mib": 21446.0, "gpu_util_mean": 61.0, "gpu_power_mean_w": 279.7, "pid": 3405804, "xid_lines": 0, "vk_errors": 0, "valid": true, "cmd": "python3 rife-bench.py --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 1 --synth 96 --requests 16 --reinit 0"}
+[12/16] --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 2 --synth 96 --requests 16 --reinit 0
+{"date": "2026-12-16T01:36:52-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 96, "wall_s": 2.952, "synth_fps": 32.52, "output_fps_equiv": 65.05, "init_cold_s": 0.715, "import_s": 0.016, "reinit_s": [], "reinit_mean_s": null, "cpu_cores": 1.17, "vram_base_mib": 1422.0, "vram_peak_mib": 3464.0, "vram_delta_mib": 2042.0, "vram_free_min_mib": 20648.0, "gpu_util_mean": 85.6, "gpu_power_mean_w": 318.7, "pid": 3406415, "xid_lines": 0, "vk_errors": 0, "valid": true, "cmd": "python3 rife-bench.py --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 2 --synth 96 --requests 16 --reinit 0"}
+[13/16] --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 1 --synth 96 --requests 16 --reinit 0
+{"date": "2026-12-16T01:36:57-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 1, "requests": 16, "threads": 16, "synth_frames": 96, "wall_s": 3.868, "synth_fps": 24.82, "output_fps_equiv": 49.64, "init_cold_s": 0.715, "import_s": 0.014, "reinit_s": [], "reinit_mean_s": null, "cpu_cores": 0.71, "vram_base_mib": 1422.0, "vram_peak_mib": 2647.0, "vram_delta_mib": 1225.0, "vram_free_min_mib": 21466.0, "gpu_util_mean": 66.5, "gpu_power_mean_w": 286.8, "pid": 3407482, "xid_lines": 0, "vk_errors": 0, "valid": true, "cmd": "python3 rife-bench.py --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 1 --synth 96 --requests 16 --reinit 0"}
+[14/16] --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 2 --synth 96 --requests 16 --reinit 0
+{"date": "2026-12-16T01:37:02-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 96, "wall_s": 3.092, "synth_fps": 31.05, "output_fps_equiv": 62.1, "init_cold_s": 0.723, "import_s": 0.014, "reinit_s": [], "reinit_mean_s": null, "cpu_cores": 1.24, "vram_base_mib": 1422.0, "vram_peak_mib": 3595.0, "vram_delta_mib": 2173.0, "vram_free_min_mib": 20517.0, "gpu_util_mean": 81.5, "gpu_power_mean_w": 310.8, "pid": 3408091, "xid_lines": 0, "vk_errors": 0, "valid": true, "cmd": "python3 rife-bench.py --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 2 --synth 96 --requests 16 --reinit 0"}
+[15/16] --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 1 --synth 96 --requests 16 --reinit 0
+{"date": "2026-12-16T01:37:07-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 1, "requests": 16, "threads": 16, "synth_frames": 96, "wall_s": 3.832, "synth_fps": 25.05, "output_fps_equiv": 50.11, "init_cold_s": 0.707, "import_s": 0.014, "reinit_s": [], "reinit_mean_s": null, "cpu_cores": 0.69, "vram_base_mib": 1422.0, "vram_peak_mib": 2647.0, "vram_delta_mib": 1225.0, "vram_free_min_mib": 21466.0, "gpu_util_mean": 63.1, "gpu_power_mean_w": 280.7, "pid": 3409153, "xid_lines": 0, "vk_errors": 0, "valid": true, "cmd": "python3 rife-bench.py --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 1 --synth 96 --requests 16 --reinit 0"}
+[16/16] --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 2 --synth 96 --requests 16 --reinit 0
+{"date": "2026-12-16T01:37:12-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 2, "requests": 16, "threads": 16, "synth_frames": 96, "wall_s": 2.979, "synth_fps": 32.23, "output_fps_equiv": 64.46, "init_cold_s": 0.712, "import_s": 0.014, "reinit_s": [], "reinit_mean_s": null, "cpu_cores": 1.14, "vram_base_mib": 1422.0, "vram_peak_mib": 3625.0, "vram_delta_mib": 2203.0, "vram_free_min_mib": 20487.0, "gpu_util_mean": 76.8, "gpu_power_mean_w": 297.8, "pid": 3409763, "xid_lines": 0, "vk_errors": 0, "valid": true, "cmd": "python3 rife-bench.py --model 72 --size 1920x1080 --uhd 0 --factor 2 --gpu-thread 2 --synth 96 --requests 16 --reinit 0"}
+matrix rel rc=0
+=== end 2026-12-16T01:37:12-05:00
+llm-guard: release(bench) -> restored LLM pair
+llm-guard: power cap -> 300W
+=== released 2026-12-16T01:37:12-05:00
+scope=sudo  units: llama-swap.service comfyui.service
+  llama-swap.service       active
+  comfyui.service          active
+holders(0): 
+restorable=no
+power: game=420W idle=300W via 'sudo -n gpu-powerlimit'
+=== start 2026-12-16T01:38:02-05:00 matrix=
+llm-guard: acquire(bench) -> stopped LLM pair (restorable)
+llm-guard: power cap -> 420W
+llama-swap: inactive comfyui: inactive
+1422 MiB, 22690 MiB, 420.00 W
+65380, /usr/bin/sunshine, 256 MiB
+568717, gamescope, 103 MiB
+--- long G=1 run
+rc=0 vk_errors=0
+{"date": "2026-12-16T01:40:33-0500", "engine": "rife-ncnn-vulkan", "model": 72, "model_name": "v4.26", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 1, "requests": 16, "threads": 16, "synth_frames": 4300, "wall_s": 148.84, "synth_fps": 28.89, "output_fps_equiv": 57.78, "init_cold_s": 0.742, "import_s": 0.016, "reinit_s": [], "reinit_mean_s": null, "cpu_cores": 0.75, "vram_base_mib": 1422.0, "vram_peak_mib": 2667.0, "vram_delta_mib": 1245.0, "vram_free_min_mib": 21446.0, "gpu_util_mean": 64.3, "gpu_power_mean_w": 305.8, "pid": 3418671, "xid_lines": 0}
+=== end 2026-12-16T01:40:33-05:00
+llm-guard: release(bench) -> restored LLM pair
+llm-guard: power cap -> 300W
+=== released 2026-12-16T01:40:33-05:00
+scope=sudo  units: llama-swap.service comfyui.service
+  llama-swap.service       active
+  comfyui.service          active
+holders(0): 
+restorable=no
+power: game=420W idle=300W via 'sudo -n gpu-powerlimit'
+=== start 2026-12-16T01:41:41-05:00 matrix=
+llm-guard: acquire(bench) -> stopped LLM pair (restorable)
+llm-guard: power cap -> 420W
+llama-swap: inactive comfyui: inactive
+1422 MiB, 22690 MiB, 420.00 W
+65380, /usr/bin/sunshine, 256 MiB
+568717, gamescope, 103 MiB
+--- v4.6 G=1 1920x1080
+rc=0 vk_errors=0
+{"date": "2026-12-16T01:42:27-0500", "engine": "rife-ncnn-vulkan", "model": 23, "model_name": "v4.6", "size": "1920x1080", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 1, "requests": 16, "threads": 16, "synth_frames": 1500, "wall_s": 43.753, "synth_fps": 34.28, "output_fps_equiv": 68.57, "init_cold_s": 0.735, "import_s": 0.015, "reinit_s": [0.269, 0.261, 0.263], "reinit_mean_s": 0.264, "cpu_cores": 0.88, "vram_base_mib": 1422.0, "vram_peak_mib": 2188.0, "vram_delta_mib": 766.0, "vram_free_min_mib": 21924.0, "gpu_util_mean": 58.6, "gpu_power_mean_w": 273.4, "pid": 3452639, "xid_lines": 0}
+--- v4.6 G=1 1280x720
+rc=0 vk_errors=0
+{"date": "2026-12-16T01:42:59-0500", "engine": "rife-ncnn-vulkan", "model": 23, "model_name": "v4.6", "size": "1280x720", "depth": 8, "uhd": 0, "factor": 2, "gpu_thread": 1, "requests": 16, "threads": 16, "synth_frames": 2000, "wall_s": 30.274, "synth_fps": 66.06, "output_fps_equiv": 132.13, "init_cold_s": 0.688, "import_s": 0.014, "reinit_s": [0.249, 0.249, 0.24], "reinit_mean_s": 0.246, "cpu_cores": 0.83, "vram_base_mib": 1422.0, "vram_peak_mib": 2080.0, "vram_delta_mib": 658.0, "vram_free_min_mib": 22032.0, "gpu_util_mean": 53.5, "gpu_power_mean_w": 264.9, "pid": 3459670, "xid_lines": 0}
+=== end 2026-12-16T01:43:00-05:00
+llm-guard: release(bench) -> restored LLM pair
+llm-guard: power cap -> 300W
+=== released 2026-12-16T01:43:00-05:00
+scope=sudo  units: llama-swap.service comfyui.service
+  llama-swap.service       active
+  comfyui.service          active
+holders(0): 
+restorable=no
+power: game=420W idle=300W via 'sudo -n gpu-powerlimit'
