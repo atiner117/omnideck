@@ -63,7 +63,7 @@ settle; every toggle at runtime (gamescopectl convars, SIGSTOP/SIGCONT of the We
 
 | State | Power | P-state / mem clock |
 |---|---|---|
-| Baseline: deck idle, screensaver blank stage engaged | 119.3 W | P0 / 9751 MHz, util 26 % |
+| Baseline: deck idle (Dec 15 build, Waves drifting), blank stage | 119.3 W | P0 / 9751 MHz, util 26 % |
 | Web process frozen (nothing painting), VRR on | 115.1 W | P0 / 9751 MHz, util 0 % |
 | VRR off (`adaptive_sync 0`), deck still animating | 48.7 W | P5 / 810 MHz |
 | Output asleep (`drm_sleep_external_screen 1`), deck animating | 44.1 W | P5 / 810 MHz |
@@ -86,7 +86,15 @@ blank stage on, `ScreensaverOverlay` sets `data-power-save` on `<html>` (every a
 paused) and the backend runs `gamescopectl adaptive_sync 0`; the next input restores VRR.
 Gated on: gamescope session, OmniDeck the presented window, gamescope started with
 `--adaptive-sync` (the convar cannot be read back, so the command line decides what to restore).
-Never during MPRIS playback. After deploying the build to r2d2: see the PR for the after numbers.
+Never during MPRIS playback.
+
+Deployed on r2d2 (same mode and flags, 5 s samples): deck idle before the blank stage 117–120 W
+P0; power save engaged at the 600 s mark (`power save: idle — adaptive sync off`) and the card
+was in **P8 at ~27 W within 5 s**; a keypress logged `adaptive sync restored` and the next sample
+was back in P0. Note that on main a focused game tile conceals (pauses) the Waves wallpaper, so a
+static deck still sits at ~110–120 W with VRR on: at 288 Hz VRR is the cost, not the painting.
+Turning VRR off for the deck as a whole (on only while a game is in front) would cover the
+first 10 idle minutes and any time the deck is just sitting on screen; not done here.
 
 ## Highest leverage: `omnideck://` asset protocol migration
 **Why:** bytes stay on disk (webview holds a URL string, decodes to GPU on paint) instead of
