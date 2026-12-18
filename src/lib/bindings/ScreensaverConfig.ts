@@ -7,4 +7,10 @@
  * `idle_dim_secs`, Ken-Burns pan at `ken_burns_secs`, true black at `blank_secs`) and
  * honors `enabled` — the backend always emits the transitions.
  */
-export type ScreensaverConfig = { enabled: boolean, idle_dim_secs: bigint, ken_burns_secs: bigint, blank_secs: bigint, };
+export type ScreensaverConfig = { enabled: boolean, idle_dim_secs: bigint, ken_burns_secs: bigint, blank_secs: bigint, 
+/**
+ * Idle power save (default true): from `blank_secs` on, pause every UI animation and
+ * turn gamescope's adaptive sync off until the next input, so the GPU can leave its
+ * top power state (power_save.rs). Independent of `enabled`.
+ */
+power_save: boolean, };

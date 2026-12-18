@@ -7,6 +7,13 @@ All notable changes to OmniDeck are documented here. Format follows
 ## [Unreleased] — 0.2.0
 
 ### Added
+- **Idle power save** (`[screensaver] power_save`, on by default): from the screensaver's
+  blank stage on, every animation on the page is paused and gamescope's adaptive sync is
+  turned off until the next input, so the GPU can leave its top power state. On an RTX 3090
+  at 1080p288 with VRR the idle deck held P0 at ~119 W; see NOTES-PERFORMANCE.md "Idle
+  power". Only in a gamescope session started with `--adaptive-sync`, only while OmniDeck is
+  the window in front, never during playback; the display stays on (Sunshine keeps
+  capturing).
 - **Lutris games in the Games rail**: installed Lutris games are imported as real game tiles
   next to Steam (`lutris.rs`), with Lutris's own cover art/banners, not just an "open Lutris"
   app tile. `pga.db` is read through a private temp copy (new dependency: `rusqlite`,
