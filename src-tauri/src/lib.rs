@@ -31,6 +31,7 @@ mod media_server;
 mod mpris;
 mod navpad;
 mod pin;
+mod power_save;
 mod proc;
 mod remote;
 mod session;
@@ -142,6 +143,7 @@ pub fn run() {
             pin::set_pin,
             pin::verify_pin,
             pin::set_locked_categories,
+            power_save::set_power_save,
             commands::check_update,
             commands::set_sleep_timer,
             commands::cancel_sleep_timer,
@@ -184,6 +186,8 @@ pub fn run() {
             // SIGSTOPped process, so exiting without a CONT strands them stopped forever.
             if let tauri::RunEvent::Exit = event {
                 switcher::resume_stopped_groups();
+                // Hand VRR back if idle power save turned it off (a no-op otherwise).
+                power_save::set(false);
             }
         })
 }

@@ -104,13 +104,17 @@ pub struct ScreensaverConfig {
     pub idle_dim_secs: u64,  // stage a: dim the whole UI
     pub ken_burns_secs: u64, // stage b: slow pan/zoom on cover art, hide the rails/clock
     pub blank_secs: u64,     // stage c: true black + small moving clock
+    /// Idle power save (default true): from `blank_secs` on, pause every UI animation and
+    /// turn gamescope's adaptive sync off until the next input, so the GPU can leave its
+    /// top power state (power_save.rs). Independent of `enabled`.
+    pub power_save: bool,
 }
 
 /// Manual impl (not derived): `enabled` must default ON — the derive would pick `false`,
 /// silently disabling burn-in protection for every config that doesn't mention it.
 impl Default for ScreensaverConfig {
     fn default() -> Self {
-        Self { enabled: true, idle_dim_secs: 60, ken_burns_secs: 180, blank_secs: 600 }
+        Self { enabled: true, idle_dim_secs: 60, ken_burns_secs: 180, blank_secs: 600, power_save: true }
     }
 }
 
@@ -1320,6 +1324,10 @@ grid_columns = 0
         let ss: ScreensaverConfig = toml::from_str("").unwrap();
         assert!(ss.enabled);
         assert_eq!(ss.blank_secs, 600);
+        // Power save is on by default too, and an existing table without the key keeps it on.
+        assert!(ss.power_save);
+        let ss: ScreensaverConfig = toml::from_str("enabled = false").unwrap();
+        assert!(ss.power_save);
     }
 
     #[test]
@@ -1339,7 +1347,7 @@ grid_columns = 0
         assert_eq!(ss.blank_secs, 300);
 
         // In-range, ordered values pass through untouched.
-        let mut ss = ScreensaverConfig { idle_dim_secs: 30, ken_burns_secs: 120, blank_secs: 300, enabled: false };
+        let mut ss = ScreensaverConfig { idle_dim_secs: 30, ken_burns_secs: 120, blank_secs: 300, enabled: false, power_save: true };
         ss.normalize();
         assert_eq!((ss.idle_dim_secs, ss.ken_burns_secs, ss.blank_secs), (30, 120, 300));
         assert!(!ss.enabled); // normalize never touches the toggle

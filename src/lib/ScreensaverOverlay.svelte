@@ -8,7 +8,11 @@
   //                          static keeps burning)
   //   blank (default 600 s): true black + a small clock that changes position each
   //                          minute (the classic OLED pixel-shuffle)
-  // Any input instantly restores. Timings/enable come from the `[screensaver]` config
+  // Any input instantly restores. From the blank stage on it also engages idle power save
+  // (`power_save`, independent of `enabled`): every animation on the page is paused and the
+  // backend turns gamescope's adaptive sync off, so the GPU can leave its top power state —
+  // a black veil alone does not, the wallpaper keeps painting underneath it (power_save.rs).
+  // Timings/enable come from the `[screensaver]` config
   // table when the backend ships it (read defensively — this component works with or
   // without that backend: it also runs its own DOM+gamepad idle timer, so keyboard and
   // mouse idle count on desktops where the backend only watches the pad).
@@ -16,8 +20,8 @@
   import { listen } from "@tauri-apps/api/event";
   import * as api from "$lib/backend";
 
-  type SaverConf = { enabled: boolean; idle_dim_secs: number; ken_burns_secs: number; blank_secs: number };
-  const DEFAULTS: SaverConf = { enabled: true, idle_dim_secs: 60, ken_burns_secs: 180, blank_secs: 600 };
+  type SaverConf = { enabled: boolean; idle_dim_secs: number; ken_burns_secs: number; blank_secs: number; power_save: boolean };
+  const DEFAULTS: SaverConf = { enabled: true, idle_dim_secs: 60, ken_burns_secs: 180, blank_secs: 600, power_save: true };
 
   let conf = $state<SaverConf>(DEFAULTS);
   let accent = $state("#4cc2ff");
@@ -30,9 +34,42 @@
   let lastActive = Date.now();
   let lastShuffle = 0;
 
+  // Idle power save. `powerSave` is what the page shows (animations paused); `vrrOff` is the
+  // backend's answer. The backend declines while a launched app is in front (its VRR is not
+  // ours to touch), so an engaged-but-declined state re-asks now and then — the app may
+  // have closed by itself. Calls go through one promise chain: an engage still in flight
+  // must never land after the wake that cancels it.
+  const POWER_SAVE_RETRY_MS = 30_000;
+  let powerSave = false;
+  let vrrOff = false;
+  let lastAsk = 0;
+  let calls: Promise<unknown> = Promise.resolve();
+
+  function askBackend(on: boolean) {
+    lastAsk = Date.now();
+    calls = calls.then(() =>
+      api.setPowerSave(on).then(
+        (off) => (vrrOff = on && off),
+        () => (vrrOff = false), // no backend (browser dev / older build): page-side only
+      ),
+    );
+  }
+
+  function setPowerSave(on: boolean) {
+    if (on === powerSave) {
+      if (on && !vrrOff && Date.now() - lastAsk >= POWER_SAVE_RETRY_MS) askBackend(true);
+      return;
+    }
+    powerSave = on;
+    if (on) document.documentElement.dataset.powerSave = "";
+    else delete document.documentElement.dataset.powerSave;
+    askBackend(on);
+  }
+
   function wake() {
     lastActive = Date.now();
     stage = "off";
+    setPowerSave(false);
   }
 
   function shuffleClock(now: number) {
@@ -43,17 +80,15 @@
   }
 
   function tick() {
-    if (!conf.enabled || playing) {
-      if (stage !== "off") stage = "off";
-      lastActive = Date.now();
-      return;
-    }
     const now = Date.now();
+    if (playing) lastActive = now; // playback is activity: never dim or power-save a movie
     const idle = (now - lastActive) / 1000;
-    const next = idle >= conf.blank_secs ? "blank" : idle >= conf.ken_burns_secs ? "art" : idle >= conf.idle_dim_secs ? "dim" : "off";
+    const next = !conf.enabled ? "off"
+      : idle >= conf.blank_secs ? "blank" : idle >= conf.ken_burns_secs ? "art" : idle >= conf.idle_dim_secs ? "dim" : "off";
     if (next !== stage) stage = next;
     // Refresh + reposition the blank-stage clock once a minute (pixel shuffle).
     if (stage === "blank" && now - lastShuffle >= 60_000) shuffleClock(now);
+    setPowerSave(conf.power_save && idle >= conf.blank_secs);
   }
 
   // While engaged, the waking key/click must only WAKE — swallow it before the page's
@@ -94,7 +129,7 @@
     const unsubs: Array<Promise<() => void>> = [
       // Backend idle detection (gamepad thread) — trust it when present.
       listen("idle", () => {
-        if (!playing && conf.enabled) lastActive = Math.min(lastActive, Date.now() - conf.idle_dim_secs * 1000);
+        if (!playing) lastActive = Math.min(lastActive, Date.now() - conf.idle_dim_secs * 1000);
       }),
       listen("active", () => wake()),
       // Pad input also resets the local timer (desktop keyboards/mice are covered by
@@ -115,6 +150,7 @@
     const timer = setInterval(tick, 1000);
     return () => {
       clearInterval(timer);
+      setPowerSave(false);
       window.removeEventListener("keydown", onWindowKey, true);
       window.removeEventListener("pointerdown", onWindowPointer, true);
       window.removeEventListener("pointermove", onWindowPointer, true);
@@ -182,6 +218,14 @@
     to {
       transform: translate(8%, 6%) scale(1.15);
     }
+  }
+  /* Idle power save: freeze every animation on the page (the Waves wallpaper drifts forever
+     otherwise, repainting every vblank under the veil). The veil itself is exempt so its
+     2 s fade-in still completes, then nothing on screen changes but the minute clock. */
+  :global(:root[data-power-save] *:not(.saver)),
+  :global(:root[data-power-save] *:not(.saver)::before),
+  :global(:root[data-power-save] *:not(.saver)::after) {
+    animation-play-state: paused !important;
   }
   .sv-clock {
     position: fixed;
