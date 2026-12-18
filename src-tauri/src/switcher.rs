@@ -422,6 +422,31 @@ pub fn omnideck_in_front() -> bool {
     v
 }
 
+/// What gamescope is presenting, for the VRR policy (power_save.rs). Anything that cannot be
+/// read — X unreachable, no focus property — comes back as `Game`, which leaves VRR alone.
+pub fn front_kind() -> crate::power_save::Front {
+    let facts = with_x11(|conn, root| {
+        let Some(win) = gamescope_focused_window(conn, root) else {
+            return crate::power_save::FrontFacts::default();
+        };
+        let pid = window_pid(conn, win);
+        let owned_game = pid.and_then(|pid| {
+            let apps = crate::watchdog::live_apps();
+            let groups: Vec<u32> = apps.iter().map(|a| a.group).collect();
+            let group = owning_group(pid, &groups)?;
+            apps.iter().find(|a| a.group == group).map(|a| a.game)
+        });
+        crate::power_save::FrontFacts {
+            focused: true,
+            pid,
+            steam_appid: steam_appid(conn, win, steam_game_atom(conn)),
+            owned_game,
+        }
+    })
+    .unwrap_or_default();
+    crate::power_save::classify(facts, std::process::id())
+}
+
 /// `_NET_WM_PID` of a window, if it carries one.
 fn window_pid(conn: &RustConnection, win: Window) -> Option<u32> {
     let atom = conn.intern_atom(false, b"_NET_WM_PID").ok()?.reply().ok()?.atom;
@@ -1313,11 +1338,18 @@ fn is_steam_window(
     win: Window,
     steam_game: Option<x11rb::protocol::xproto::Atom>,
 ) -> bool {
-    let Some(atom) = steam_game else { return false };
-    conn.get_property(false, win, atom, AtomEnum::CARDINAL, 0, 1)
-        .ok()
-        .and_then(|c| c.reply().ok())
-        .is_some_and(|p| p.value32().and_then(|mut v| v.next()).is_some())
+    steam_appid(conn, win, steam_game).is_some()
+}
+
+/// The STEAM_GAME value on `win` (769 = Big Picture / our own stamp, else a game's appid).
+fn steam_appid(
+    conn: &x11rb::rust_connection::RustConnection,
+    win: Window,
+    steam_game: Option<x11rb::protocol::xproto::Atom>,
+) -> Option<u32> {
+    let atom = steam_game?;
+    let prop = conn.get_property(false, win, atom, AtomEnum::CARDINAL, 0, 1).ok()?.reply().ok()?;
+    prop.value32().and_then(|mut v| v.next())
 }
 
 /// All toplevels (any map state) whose _NET_WM_PID belongs to `group` — used to re-map a

@@ -69,6 +69,10 @@ export type SwitchResult = "home" | "app" | "unchanged";
  *  The result tells the UI whether it actually returned to the dashboard. */
 export const switchApp = (id?: string) => invoke<SwitchResult>("switch_app", { id: id ?? null });
 export const inGamescopeSession = () => invoke<boolean>("in_gamescope_session");
+/** Idle power save (power_save.rs): `true` marks the deck idle, `false` active. With
+ *  `[display] vrr_games_only` (default) VRR is already off whenever no game is in front; without
+ *  it, this is what turns VRR off on an idle deck. Resolves whether VRR is now off because of us. */
+export const setPowerSave = (on: boolean) => invoke<boolean>("set_power_save", { on });
 export const quit = () => invoke<void>("quit");
 /** Check GitHub for a newer release. Cached for the process lifetime; `force` bypasses the
  *  cache (manual "Check now"). Gate the automatic boot-time call on `settings.check_updates`. */

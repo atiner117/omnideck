@@ -104,13 +104,18 @@ pub struct ScreensaverConfig {
     pub idle_dim_secs: u64,  // stage a: dim the whole UI
     pub ken_burns_secs: u64, // stage b: slow pan/zoom on cover art, hide the rails/clock
     pub blank_secs: u64,     // stage c: true black + small moving clock
+    /// Idle power save (default true): from `blank_secs` on, pause every UI animation so the
+    /// GPU can leave its top power state, and — when `[display] vrr_games_only` hasn't already
+    /// — turn gamescope's adaptive sync off until the next input (power_save.rs). Independent
+    /// of `enabled`.
+    pub power_save: bool,
 }
 
 /// Manual impl (not derived): `enabled` must default ON — the derive would pick `false`,
 /// silently disabling burn-in protection for every config that doesn't mention it.
 impl Default for ScreensaverConfig {
     fn default() -> Self {
-        Self { enabled: true, idle_dim_secs: 60, ken_burns_secs: 180, blank_secs: 600 }
+        Self { enabled: true, idle_dim_secs: 60, ken_burns_secs: 180, blank_secs: 600, power_save: true }
     }
 }
 
@@ -123,6 +128,25 @@ impl ScreensaverConfig {
         self.idle_dim_secs = self.idle_dim_secs.clamp(5, MAX_SECS);
         self.ken_burns_secs = self.ken_burns_secs.clamp(self.idle_dim_secs, MAX_SECS);
         self.blank_secs = self.blank_secs.clamp(self.ken_burns_secs, MAX_SECS);
+    }
+}
+
+/// `[display]` — how OmniDeck drives the session's output (power_save.rs).
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[serde(default)]
+pub struct DisplayConfig {
+    /// Adaptive sync only while a game is in front (default true). In a gamescope session
+    /// started with `--adaptive-sync`, VRR is turned off for the deck, Big Picture and
+    /// non-game apps and back on for games: at a high refresh rate VRR alone holds the GPU
+    /// memory clock at max (couch box: ~119 W vs ~49 W on an idle deck). False leaves VRR as
+    /// gamescope was started. Read at startup; a relaunch applies a change.
+    pub vrr_games_only: bool,
+}
+
+impl Default for DisplayConfig {
+    fn default() -> Self {
+        Self { vrr_games_only: true }
     }
 }
 
@@ -317,6 +341,9 @@ pub struct Config {
     /// frontend overlay).
     #[serde(default)]
     pub screensaver: ScreensaverConfig,
+    /// `[display]` — VRR policy (power_save.rs).
+    #[serde(default)]
+    pub display: DisplayConfig,
     /// `[remote]` — phone-as-remote LAN HTTP server (remote.rs). Off by default; the
     /// token is generated on first enable and masked over IPC like media_server.token.
     #[serde(default)]
@@ -354,6 +381,7 @@ impl Default for Config {
             appearance: Default::default(),
             media_server: Default::default(),
             screensaver: Default::default(),
+            display: Default::default(),
             remote: Default::default(),
             launch_overrides: Default::default(),
             input: Default::default(),
@@ -390,6 +418,7 @@ fn defaults() -> Config {
         appearance: Default::default(),
         media_server: Default::default(),
         screensaver: Default::default(),
+        display: Default::default(),
         remote: Default::default(),
         launch_overrides: Default::default(),
         input: Default::default(),
@@ -1320,6 +1349,10 @@ grid_columns = 0
         let ss: ScreensaverConfig = toml::from_str("").unwrap();
         assert!(ss.enabled);
         assert_eq!(ss.blank_secs, 600);
+        // Power save is on by default too, and an existing table without the key keeps it on.
+        assert!(ss.power_save);
+        let ss: ScreensaverConfig = toml::from_str("enabled = false").unwrap();
+        assert!(ss.power_save);
     }
 
     #[test]
@@ -1339,7 +1372,7 @@ grid_columns = 0
         assert_eq!(ss.blank_secs, 300);
 
         // In-range, ordered values pass through untouched.
-        let mut ss = ScreensaverConfig { idle_dim_secs: 30, ken_burns_secs: 120, blank_secs: 300, enabled: false };
+        let mut ss = ScreensaverConfig { idle_dim_secs: 30, ken_burns_secs: 120, blank_secs: 300, enabled: false, power_save: true };
         ss.normalize();
         assert_eq!((ss.idle_dim_secs, ss.ken_burns_secs, ss.blank_secs), (30, 120, 300));
         assert!(!ss.enabled); // normalize never touches the toggle
