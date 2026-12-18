@@ -1,0 +1,17 @@
+[   0.154][d][cplayer] Run command: vf, flags=64, args=[operation="append", value="@tvinterp:vapoursynth=file=~/.config/jellyfin-mpv-shim/tv-profiles/tv-interpolate.vpy:user-data=smooth-1080p288"]
+[   3.377][i][cplayer] DRILL-MARK quick
+[   3.377][d][cplayer] Run command: seek, flags=64, args=[target="10.000000", flags="relative", legacy="unused"]
+[   3.440][d][cplayer] Run command: vf, flags=64, args=[operation="remove", value="@tvinterp"]
+[   3.876][d][cplayer] Run command: vf, flags=64, args=[operation="append", value="@tvinterp:vapoursynth=file=~/.config/jellyfin-mpv-shim/tv-profiles/tv-interpolate.vpy:user-data=smooth-1080p288"]
+[   4.440][d][cplayer] Run command: seek, flags=64, args=[target="10.000000", flags="relative", legacy="unused"]
+[   4.489][d][cplayer] Run command: vf, flags=64, args=[operation="remove", value="@tvinterp"]
+[   4.933][d][cplayer] Run command: vf, flags=64, args=[operation="append", value="@tvinterp:vapoursynth=file=~/.config/jellyfin-mpv-shim/tv-profiles/tv-interpolate.vpy:user-data=smooth-1080p288"]
+[   8.982][i][cplayer] DRILL-MARK paused
+[   8.982][d][cplayer] Run command: seek, flags=64, args=[target="-20.000000", flags="relative", legacy="unused"]
+[  12.030][i][cplayer] DRILL-MARK unpause
+[  12.030][d][cplayer] Run command: vf, flags=64, args=[operation="remove", value="@tvinterp"]
+[  12.090][d][cplayer] Run command: vf, flags=64, args=[operation="append", value="@tvinterp:vapoursynth=file=~/.config/jellyfin-mpv-shim/tv-profiles/tv-interpolate.vpy:user-data=smooth-1080p288"]
+[  15.030][i][cplayer] DRILL-MARK idle
+[  19.037][i][cplayer] DRILL-MARK end
+[  19.118][i][cplayer] Exiting... (Quit)
+[  19.118][d][tv_toggles] Destroying client handle...

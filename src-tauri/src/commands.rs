@@ -190,7 +190,7 @@ fn launch_library_game_now(
             if let Some(ov) = &overrides {
                 exec.extend(ov.args.iter().cloned());
             }
-            spawn_tracked(app, exec, overrides.as_ref(), name, launch_id, handoff)
+            spawn_tracked(app, exec, overrides.as_ref(), name, launch_id, handoff, true)
         }
     }
 }
@@ -677,9 +677,15 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
     // Per-tile `[launch_overrides]` (config.rs): extra argv is appended BEFORE the BROWSER
     // token is processed, so override args on a browser tile go through the same URL-only
     // guard as everything else; env is applied at spawn below.
+    let cfg = id.as_ref().map(|_| config::load_or_create());
     let overrides = id
         .as_deref()
-        .and_then(|i| config::load_or_create().launch_overrides.get(i).cloned());
+        .and_then(|i| cfg.as_ref()?.launch_overrides.get(i).cloned());
+    // A tile in the `games` category keeps VRR while in front (power_save.rs). The id may be
+    // a per-launch key (`<tile id>#<seq>`, src/lib/launchId.ts); the tile id is before the `#`.
+    let game = id.as_deref().and_then(|i| i.split('#').next()).is_some_and(|tile| {
+        cfg.as_ref().is_some_and(|c| c.apps.iter().any(|a| a.id == tile && a.category == "games"))
+    });
     if let Some(ov) = &overrides {
         exec.extend(ov.args.iter().cloned());
         if !ov.args.is_empty() || !ov.env.is_empty() {
@@ -727,7 +733,7 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
             }
         }
     }
-    spawn_tracked(app, exec, overrides.as_ref(), name.unwrap_or_default(), id, None)
+    spawn_tracked(app, exec, overrides.as_ref(), name.unwrap_or_default(), id, None, game)
 }
 
 /// Spawn `exec` as its own process-group leader and hand it to the watchdog — the shared tail
@@ -739,6 +745,7 @@ fn spawn_tracked(
     name: String,
     id: Option<String>,
     handoff: Option<watchdog::GameMarker>,
+    game: bool,
 ) -> Result<(), String> {
     let (cmd, args) = exec.split_first().ok_or("empty command")?;
     use std::os::unix::process::CommandExt;
@@ -770,7 +777,7 @@ fn spawn_tracked(
     }
     let child = command.spawn().map_err(|e| spawn_error(cmd, &e))?;
     let name = if name.is_empty() { cmd.clone() } else { name };
-    watchdog::watch_child(app, child, name, id, handoff);
+    watchdog::watch_child(app, child, name, id, handoff, game);
     Ok(())
 }
 

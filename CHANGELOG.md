@@ -19,6 +19,19 @@ All notable changes to OmniDeck are documented here. Format follows
   `heroic --no-gui heroic://launch?appName=…&runner=…`. A running Heroic that takes the launch
   over is followed by the `HEROIC_APP_NAME` it sets on the game. `omnideck://` now types an
   extensionless file in an allowlisted root by its magic bytes (PNG/JPEG/WebP only).
+- **Idle power save** (`[screensaver] power_save`, on by default): from the screensaver's
+  blank stage on, every animation on the page is paused and gamescope's adaptive sync is
+  turned off until the next input, so the GPU can leave its top power state. On an RTX 3090
+  at 1080p288 with VRR the idle deck held P0 at ~119 W; see NOTES-PERFORMANCE.md "Idle
+  power". Only in a gamescope session started with `--adaptive-sync`, only while OmniDeck is
+  the window in front, never during playback; the display stays on (Sunshine keeps
+  capturing).
+- **Adaptive sync only while a game is in front** (`[display] vrr_games_only`, on by
+  default): in a gamescope session started with `--adaptive-sync`, OmniDeck follows
+  gamescope's focused window and turns VRR off for the deck, Big Picture and non-game apps
+  (PWAs, mpv), and back on for Steam games, imported library games and `games`-category
+  tiles. A window it cannot identify keeps VRR. At 288 Hz, VRR alone held the 3090's memory
+  clock at max on an idle deck; see NOTES-PERFORMANCE.md "Idle power".
 - **Lutris games in the Games rail**: installed Lutris games are imported as real game tiles
   next to Steam (`lutris.rs`), with Lutris's own cover art/banners, not just an "open Lutris"
   app tile. `pga.db` is read through a private temp copy (new dependency: `rusqlite`,

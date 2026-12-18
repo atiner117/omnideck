@@ -112,6 +112,9 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       cancel_sleep_timer: () => false,
       get_sleep_timer: () => null,
 
+      // --- idle power save (no gamescope here: never engages) ---
+      set_power_save: () => false,
+
       // --- the event plugin behind listen()/unlisten() ---
       "plugin:event|listen": (a: { event: string; handler: number }) => {
         const id = nextEvent++;

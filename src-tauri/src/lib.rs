@@ -32,6 +32,7 @@ mod media_server;
 mod mpris;
 mod navpad;
 mod pin;
+mod power_save;
 mod proc;
 mod remote;
 mod session;
@@ -144,6 +145,7 @@ pub fn run() {
             pin::set_pin,
             pin::verify_pin,
             pin::set_locked_categories,
+            power_save::set_power_save,
             commands::check_update,
             commands::set_sleep_timer,
             commands::cancel_sleep_timer,
@@ -166,6 +168,8 @@ pub fn run() {
             // Test-only FIFO control channel — inert without OMNIDECK_TEST_CONTROL.
             testhook::spawn_if_enabled(app.handle().clone());
             watchdog::set_steam_game_atom_if_gamescope();
+            // Session-only: adaptive sync only while a game is in front ([display]).
+            power_save::spawn_if_session();
             // In a gamescope session take the whole output: a windowed (e.g. 1280x720)
             // toplevel gets scaled/letterboxed by gamescope, so request real fullscreen
             // and let the webview render at the monitor's native resolution. On the
@@ -186,6 +190,8 @@ pub fn run() {
             // SIGSTOPped process, so exiting without a CONT strands them stopped forever.
             if let tauri::RunEvent::Exit = event {
                 switcher::resume_stopped_groups();
+                // Hand VRR back if we turned it off (a no-op otherwise).
+                power_save::restore_on_exit();
             }
         })
 }
