@@ -87,21 +87,113 @@ pub async fn box_art(appid: &str, key: &str) -> Option<String> {
     if key.is_empty() {
         return None;
     }
-    let dir = cache_dir()?;
-    let _ = std::fs::create_dir_all(&dir);
-
-    // Already cached?
-    for ext in ["jpg", "png", "webp"] {
-        let p = dir.join(format!("{appid}_box.{ext}"));
-        if p.exists() {
-            return Some(p.to_string_lossy().into_owned());
-        }
-    }
-
     let api = format!(
         "https://www.steamgriddb.com/api/v2/grids/steam/{appid}?dimensions=600x900&types=static&limit=8&nsfw=false"
     );
-    let resp = crate::http::client().get(&api).bearer_auth(key).send().await.ok()?;
+    grid_to_cache(&api, key, appid).await
+}
+
+#[derive(Deserialize)]
+struct SearchResp {
+    #[serde(default)]
+    data: Vec<SearchHit>,
+}
+
+#[derive(Deserialize)]
+struct SearchHit {
+    id: u64,
+    name: String,
+}
+
+/// A title reduced to what a match should hinge on: lowercase letters and digits only. So
+/// "God of War: Ragnarök™" and "god of war ragnarök" agree; punctuation, spacing and ™/®
+/// never decide a match, but different words always do.
+pub(crate) fn normalize_title(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// The first search hit whose normalised name equals the game's. SteamGridDB's autocomplete
+/// ranks fuzzy matches first ("Hades" → "Hades II"), so a near miss is NOT taken: no art is
+/// better than the wrong game's art on the couch.
+pub(crate) fn pick_match(hits: &[(u64, String)], title: &str) -> Option<u64> {
+    let want = normalize_title(title);
+    if want.is_empty() {
+        return None;
+    }
+    hits.iter().find(|(_, n)| normalize_title(n) == want).map(|(id, _)| *id)
+}
+
+/// Percent-encode one URL path segment (RFC 3986 unreserved bytes pass through).
+fn encode_segment(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// How long a "no confident match" answer is remembered before asking SteamGridDB again.
+const MISS_TTL: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
+
+/// Box art for a non-Steam game, found by NAME: SteamGridDB autocomplete → the hit whose
+/// normalised title equals `title` (`pick_match`) → that game's 600x900 grids. `stem` is the
+/// cache file stem (`<source>_<source_id>`), already validated by the caller. A miss is
+/// remembered for a week (`<stem>_box.miss`) so a game SteamGridDB doesn't know is not
+/// searched on every boot.
+pub async fn box_art_by_name(stem: &str, title: &str, key: &str) -> Option<String> {
+    if key.is_empty() || title.trim().is_empty() {
+        return None;
+    }
+    let dir = cache_dir()?;
+    if let Some(hit) = cached_box(&dir, stem) {
+        return Some(hit);
+    }
+    let miss = dir.join(format!("{stem}_box.miss"));
+    let fresh_miss = std::fs::metadata(&miss)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age < MISS_TTL);
+    if fresh_miss {
+        return None;
+    }
+    let search = format!("https://www.steamgriddb.com/api/v2/search/autocomplete/{}", encode_segment(title.trim()));
+    let resp = crate::http::client().get(&search).bearer_auth(key).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None; // auth/rate-limit/outage: not a verdict on the title, so no miss marker
+    }
+    let body: SearchResp = resp.json().await.ok()?;
+    let hits: Vec<(u64, String)> = body.data.into_iter().map(|h| (h.id, h.name)).collect();
+    let Some(id) = pick_match(&hits, title) else {
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(&miss, b"");
+        tracing::info!("steamgriddb: no exact title match for '{title}' ({} hits) — leaving the tile art-less", hits.len());
+        return None;
+    };
+    let api = format!(
+        "https://www.steamgriddb.com/api/v2/grids/game/{id}?dimensions=600x900&types=static&limit=8&nsfw=false"
+    );
+    grid_to_cache(&api, key, stem).await
+}
+
+/// An already-cached `<stem>_box.{jpg,png,webp}`.
+fn cached_box(dir: &Path, stem: &str) -> Option<String> {
+    ["jpg", "png", "webp"]
+        .iter()
+        .map(|ext| dir.join(format!("{stem}_box.{ext}")))
+        .find(|p| p.exists())
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+/// Query a grids endpoint, download the first grid into `<stem>_box.<ext>`, return its path.
+async fn grid_to_cache(api: &str, key: &str, stem: &str) -> Option<String> {
+    let dir = cache_dir()?;
+    let _ = std::fs::create_dir_all(&dir);
+    if let Some(hit) = cached_box(&dir, stem) {
+        return Some(hit);
+    }
+    let resp = crate::http::client().get(api).bearer_auth(key).send().await.ok()?;
     if !resp.status().is_success() {
         return None;
     }
@@ -120,7 +212,7 @@ pub async fn box_art(appid: &str, key: &str) -> Option<String> {
         "jpg"
     };
     let bytes = fetch_capped(&img_url, 16 * 1024 * 1024).await?; // box art is ~KB–low MB; 16 MiB cap
-    let path = dir.join(format!("{appid}_box.{ext}"));
+    let path = dir.join(format!("{stem}_box.{ext}"));
     std::fs::write(&path, &bytes).ok()?;
     prune_cache(&dir, MAX_CACHE_BYTES); // evict oldest art if the cache outgrew its budget
     Some(path.to_string_lossy().into_owned())
@@ -128,7 +220,30 @@ pub async fn box_art(appid: &str, key: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::prune_cache;
+    use super::{encode_segment, normalize_title, pick_match, prune_cache};
+
+    #[test]
+    fn only_an_exact_normalised_title_is_a_match() {
+        let hits = vec![
+            (1, "Hades II".to_string()),
+            (2, "Hades".to_string()),
+            (3, "HADES: Battle Out of Hell".to_string()),
+        ];
+        assert_eq!(pick_match(&hits, "Hades"), Some(2), "not the top fuzzy hit");
+        assert_eq!(pick_match(&hits, "hades™"), Some(2), "case and ™ don't decide");
+        assert_eq!(pick_match(&hits, "Hades 3"), None, "a near miss is no match");
+        assert_eq!(pick_match(&hits, "™"), None, "a title that normalises to nothing matches nothing");
+        assert_eq!(pick_match(&[], "Hades"), None);
+        assert_eq!(normalize_title("God of War: Ragnarök"), normalize_title("god of war ragnarök"));
+        assert_ne!(normalize_title("God of War: Ragnarök"), normalize_title("God of War"));
+    }
+
+    #[test]
+    fn search_terms_are_one_encoded_path_segment() {
+        assert_eq!(encode_segment("Call of Duty: World at War"), "Call%20of%20Duty%3A%20World%20at%20War");
+        assert_eq!(encode_segment("a/b?c#d"), "a%2Fb%3Fc%23d");
+        assert_eq!(encode_segment("Ragnarök"), "Ragnar%C3%B6k");
+    }
 
     #[test]
     fn prunes_oldest_first_until_under_budget() {

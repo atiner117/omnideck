@@ -77,6 +77,10 @@ libc = "0.2"
 # the version is pinned by the lockfile. The DB is copied to a private temp file first and
 # opened read-only — never Lutris's live file (it is locked while Lutris runs).
 rusqlite = { version = "0.44.0", features = ["bundled"] }
+# heroic.rs: Heroic caches cover art as `images-cache/<sha256(url)>`; hashing the same URLs
+# finds the files with no network. Already in the tree (tauri-codegen); this only makes it a
+# direct runtime dependency.
+sha2 = "0.10"
 
 [dev-dependencies]
 ts-rs = "12.0.1"

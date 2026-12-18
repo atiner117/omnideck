@@ -20,6 +20,7 @@ mod commands;
 mod config;
 mod gamepad;
 mod gpu;
+mod heroic;
 mod hotkey;
 mod http;
 mod icons;
@@ -108,6 +109,7 @@ pub fn run() {
             commands::save_appearance,
             commands::launch_command,
             commands::grid_art,
+            commands::grid_art_for,
             commands::get_catalog,
             commands::save_apps,
             commands::save_favorites,

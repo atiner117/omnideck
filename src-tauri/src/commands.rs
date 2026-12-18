@@ -285,7 +285,12 @@ pub fn get_apps() -> Vec<apps::App> {
 
 #[tauri::command]
 pub fn get_config() -> config::Config {
-    let mut cfg = config::load_or_create();
+    for_ipc(config::load_or_create())
+}
+
+/// The config as the webview may see it — every credential masked, presence flags set.
+/// Shared by `get_config` and `restore_config` so the two can't drift.
+fn for_ipc(mut cfg: config::Config) -> config::Config {
     // The media-server token stays out of the webview: the frontend only needs to know
     // whether a server is configured (media_available covers that). Masked, not moved —
     // config.toml keeps the real value. Same for the phone-remote token (its ONE
@@ -296,6 +301,10 @@ pub fn get_config() -> config::Config {
     cfg.has_pin = Some(!cfg.settings.pin_hash.is_empty());
     cfg.settings.pin_hash.clear();
     cfg.remote.token.clear();
+    // And the SteamGridDB key: only the backend talks to SteamGridDB (grid_art*), so the
+    // webview needs presence, not the key.
+    cfg.has_steamgriddb_key = Some(!cfg.settings.steamgriddb_key.is_empty());
+    cfg.settings.steamgriddb_key.clear();
     cfg
 }
 
@@ -319,10 +328,9 @@ pub async fn restore_config(src: String) -> Result<config::Config, String> {
     valid_backup_path(std::path::Path::new(&src))?;
     // blocking: fsync via write_atomic, and SAVE_LOCK can wait behind another saver.
     let cfg: config::Config = blocking(move || {
-        let mut cfg = config::restore_from(std::path::Path::new(&src))?;
-        cfg.media_server.token.clear(); // never hand the real token to the webview
-        cfg.remote.token.clear();
-        Ok::<_, String>(cfg)
+        // Same masking as get_config (this path used to hand the webview the PIN hash and
+        // the SteamGridDB key).
+        config::restore_from(std::path::Path::new(&src)).map(for_ipc)
     })
     .await??;
     if !cfg.settings.fetch_remote_icons {
@@ -868,6 +876,24 @@ pub async fn grid_art(appid: String) -> Option<String> {
     steamgriddb::box_art(&appid, &key).await
 }
 
+/// SteamGridDB box art for an imported NON-Steam game that has no local art, looked up by its
+/// title (exact normalised-title match only — see `steamgriddb::pick_match`). Takes the tile id
+/// and resolves the title from the last library scan, so the webview can't turn this into an
+/// arbitrary search proxy; the key never leaves the backend.
+#[tauri::command]
+pub async fn grid_art_for(id: String) -> Option<String> {
+    let game = crate::sync::lock_or_recover(&LIBRARY, "commands.LIBRARY").iter().find(|g| g.id == id).cloned()?;
+    if game.source == library::GameSource::Steam || game.art_box.is_some() {
+        return None; // Steam has its appid path (grid_art); local art always wins
+    }
+    let stem = format!("{}_{}", game.source.as_str(), game.source_id);
+    if !stem.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) {
+        return None; // the stem becomes a cache file name
+    }
+    let key = config::load_or_create().settings.steamgriddb_key;
+    steamgriddb::box_art_by_name(&stem, &game.name, &key).await
+}
+
 /// Fetch a web/streaming tile's site icon as a data URL (cached). `url` may be a bare
 /// URL or our `--app=<url>` exec token; returns None for non-web entries. Network lookups
 /// only happen when the user opted in (`settings.fetch_remote_icons`); otherwise only the
@@ -906,7 +932,27 @@ pub fn get_sleep_timer() -> Option<crate::sleep_timer::SleepTimerStatus> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_safe_browser_arg, mpv_start_flag, spawn_error, valid_backup_path};
+    use super::{for_ipc, is_safe_browser_arg, mpv_start_flag, spawn_error, valid_backup_path};
+
+    /// Nothing secret crosses IPC: tokens, the PIN hash and the SteamGridDB key are masked,
+    /// and the UI gets presence flags instead.
+    #[test]
+    fn ipc_config_masks_every_credential() {
+        let mut cfg = crate::config::Config::default();
+        cfg.settings.steamgriddb_key = "sgdb-secret".into();
+        cfg.settings.pin_hash = "$argon2id$hash".into();
+        cfg.media_server.token = "jf-secret".into();
+        cfg.remote.token = "remote-secret".into();
+        let out = for_ipc(cfg);
+        assert_eq!(out.settings.steamgriddb_key, "");
+        assert_eq!(out.settings.pin_hash, "");
+        assert_eq!(out.media_server.token, "");
+        assert_eq!(out.remote.token, "");
+        assert_eq!((out.has_steamgriddb_key, out.has_pin), (Some(true), Some(true)));
+        let json = serde_json::to_string(&out).unwrap();
+        assert!(!json.contains("secret") && !json.contains("argon2"), "{json}");
+        assert_eq!(for_ipc(crate::config::Config::default()).has_steamgriddb_key, Some(false));
+    }
 
     /// Regression (review 2026-09-10, finding 2): the gate used to judge only the SPELLING of
     /// the path, while the writer resolved symlinks and wrote through them and restore read

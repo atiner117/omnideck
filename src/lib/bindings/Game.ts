@@ -8,7 +8,8 @@ export type Game = {
  */
 id: string, source: GameSource, 
 /**
- * The launcher's own stable id: Steam appid, Lutris game id (`lutris:rungameid/<id>`).
+ * The launcher's own stable id: Steam appid, Lutris game id (`lutris:rungameid/<id>`),
+ * Epic app name, GOG product id, Amazon product id.
  */
 source_id: string, launch: LaunchSpec, 
 /**

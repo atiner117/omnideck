@@ -65,6 +65,7 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       get_art: (a: { path: string }) => be.art[a.path] ?? null,
       bg_image: () => null,
       grid_art: () => null,
+      grid_art_for: () => null,
       app_icon: (a: { url: string }) => be.appIcons[a.url] ?? null,
       get_artwork: () => null,
       media_poster: () => null,

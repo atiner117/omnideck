@@ -1,0 +1,9 @@
+{
+  "library": [
+    {
+      "app_name": "amzn1.adg.product.0000-test",
+      "title": "Amazon Test Game",
+      "runner": "nile"
+    }
+  ]
+}

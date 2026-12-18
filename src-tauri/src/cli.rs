@@ -229,6 +229,13 @@ fn doctor(clear_art_cache: bool) {
     let count = |src| lib.games.iter().filter(|g| g.source == src).count();
     println!("  steam games:  {}", count(crate::library::GameSource::Steam));
     println!("  lutris games: {}", count(crate::library::GameSource::Lutris));
+    println!(
+        "  heroic games: {} (epic {}, gog {}, amazon {})",
+        count(crate::library::GameSource::Epic) + count(crate::library::GameSource::Gog) + count(crate::library::GameSource::Amazon),
+        count(crate::library::GameSource::Epic),
+        count(crate::library::GameSource::Gog),
+        count(crate::library::GameSource::Amazon)
+    );
     println!();
 
     // Artwork disk cache (artwork_cache.rs): posters served from disk across boots.
