@@ -342,6 +342,12 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional = nullable))] // absent over IPC unless get_config sets it
     pub has_pin: Option<bool>,
+    /// Whether a SteamGridDB API key is set. IPC-only, like `has_pin`: the key itself is
+    /// masked over IPC (only the backend calls SteamGridDB), and `save_settings` keeps the
+    /// stored key when the webview sends its masked copy back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub has_steamgriddb_key: Option<bool>,
 }
 
 /// Manual impl (not derived): the container-level `#[serde(default)]` fills missing fields
@@ -363,6 +369,7 @@ impl Default for Config {
             config_path: String::new(),
             config_error: None,
             has_pin: None,
+            has_steamgriddb_key: None,
         }
     }
 }
@@ -399,6 +406,7 @@ fn defaults() -> Config {
         config_path: String::new(),
         config_error: None,
         has_pin: None,
+        has_steamgriddb_key: None,
     }
 }
 
@@ -617,6 +625,7 @@ fn mutate_and_save(mutate: impl FnOnce(&mut Config)) -> Result<(), String> {
     mutate(&mut cfg);
     cfg.config_path = String::new(); // never written to disk
     cfg.has_pin = None; // IPC-only, never written to disk
+    cfg.has_steamgriddb_key = None;
     let text = toml::to_string_pretty(&cfg).map_err(|e| e.to_string())?;
     // Private: every save tightens a pre-0600 config.toml back to owner-only.
     write_atomic_with(&path, text.as_bytes(), WriteMode::Private).map_err(|e| e.to_string())?;
@@ -640,9 +649,13 @@ pub fn save_settings(settings: Settings) -> Result<(), String> {
     mutate_and_save(|cfg| {
         let pin_hash = std::mem::take(&mut cfg.settings.pin_hash);
         let locked = std::mem::take(&mut cfg.settings.locked_categories);
+        let sgdb_key = std::mem::take(&mut cfg.settings.steamgriddb_key);
         cfg.settings = settings;
         cfg.settings.pin_hash = pin_hash;
         cfg.settings.locked_categories = locked;
+        // The webview only ever holds the MASKED key (commands::for_ipc), so the copy it sends
+        // back is empty — keep the stored one. The key is set by hand-editing config.toml.
+        cfg.settings.steamgriddb_key = sgdb_key;
     })
 }
 

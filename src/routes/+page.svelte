@@ -489,8 +489,14 @@
       const p = g.art_box || g.art_header || g.art_hero;
       if (p) art = { ...art, [k]: artUrl(p) }; // local art: serve the file directly (no IPC)
     }
-    if (g.source === "steam" && !g.art_box && !gridBox[k] && cfg?.settings?.steamgriddb_key) {
-      try { const path = await api.gridArt(g.appid); if (path) { art = { ...art, [k]: artUrl(path) }; gridBox = { ...gridBox, [k]: true }; } } catch { /* SteamGridDB best-effort (no key / network) */ }
+    // SteamGridDB fills a missing box: by appid for Steam, by exact title for other sources.
+    // The key itself never reaches the webview — only whether one is set.
+    if (!g.art_box && !gridBox[k] && cfg?.has_steamgriddb_key) {
+      gridBox = { ...gridBox, [k]: true }; // one attempt per session, hit or miss
+      try {
+        const path = g.source === "steam" ? await api.gridArt(g.appid) : await api.gridArtFor(g.id);
+        if (path) art = { ...art, [k]: artUrl(path) };
+      } catch { /* SteamGridDB best-effort (no key / network) */ }
     }
     if (g.art_hero && !heroes[k]) heroes = { ...heroes, [k]: artUrl(g.art_hero) }; // hero bg: serve directly
   }

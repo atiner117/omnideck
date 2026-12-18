@@ -108,6 +108,7 @@ pub fn run() {
             commands::save_appearance,
             commands::launch_command,
             commands::grid_art,
+            commands::grid_art_for,
             commands::get_catalog,
             commands::save_apps,
             commands::save_favorites,

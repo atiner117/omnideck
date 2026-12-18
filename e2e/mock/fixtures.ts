@@ -291,6 +291,7 @@ export function defaultBackend(): Backend {
       config_path: "/home/deck/.config/omnideck/config.toml",
       config_error: null,
       has_pin: false,
+      has_steamgriddb_key: false,
     },
     library: {
       steam_root: "/home/deck/.local/share/Steam",
