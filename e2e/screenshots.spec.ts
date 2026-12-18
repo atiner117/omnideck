@@ -121,6 +121,11 @@ test("quick taps, category return, and wrap keep the selected game on screen", a
 test("pad release and loss of focus stop repeat", async ({ page }) => {
   await page.clock.install();
   await boot(page);
+  // install() alone leaves the fake clock running at real-time rate, so the Playwright
+  // round-trips between press and release also count. On a slow WebKit runner that pushed
+  // the 380 ms hold past the second repeat (460 ms) and landed one item too far. Pause it:
+  // from here only runFor() moves time.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
   const pad = (kind: string) => emit(page, "gamepad-event", { kind, code: "DPadDown" });
   await pad("button_pressed");
   await page.clock.runFor(380);
