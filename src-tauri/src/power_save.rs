@@ -44,6 +44,12 @@ fn has_adaptive_sync_flag<S: AsRef<str>>(args: &[S]) -> bool {
     args.iter().map(AsRef::as_ref).take_while(|a| *a != "--").any(|a| a == "--adaptive-sync")
 }
 
+/// Is this argv gamescope itself? By argv[0]'s basename: the process `comm` is
+/// `gamescope-wl` on 3.17 (the couch box), and `gamescopereaper` must not match.
+fn is_gamescope<S: AsRef<str>>(args: &[S]) -> bool {
+    args.first().and_then(|a0| std::path::Path::new(a0.as_ref()).file_name()).is_some_and(|n| n == "gamescope")
+}
+
 /// argv of `pid` from /proc, split on NULs.
 fn cmdline(pid: u32) -> Option<Vec<String>> {
     let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
@@ -64,9 +70,8 @@ fn gamescope_cmdline() -> Option<Vec<String>> {
         if pid <= 1 {
             return None;
         }
-        let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
-        if comm.trim() == "gamescope" {
-            return cmdline(pid);
+        if let Some(args) = cmdline(pid).filter(|a| is_gamescope(a)) {
+            return Some(args);
         }
         pid = parent_pid(pid)?;
     }
@@ -111,7 +116,11 @@ pub fn set(on: bool) -> bool {
         return false;
     }
     if !gamescope_cmdline().is_some_and(|args| has_adaptive_sync_flag(&args)) {
-        tracing::debug!("power save: gamescope runs without --adaptive-sync — nothing to turn off");
+        // Once per process: the frontend re-asks every 30 s while idle.
+        static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            tracing::info!("power save: gamescope runs without --adaptive-sync — nothing to turn off");
+        }
         return false;
     }
     if set_adaptive_sync(false) {
@@ -129,7 +138,16 @@ pub async fn set_power_save(on: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::has_adaptive_sync_flag;
+    use super::{has_adaptive_sync_flag, is_gamescope};
+
+    #[test]
+    fn gamescope_is_found_by_argv0_not_comm() {
+        assert!(is_gamescope(&["gamescope", "-f"]));
+        assert!(is_gamescope(&["/usr/bin/gamescope", "-f"]));
+        assert!(!is_gamescope(&["gamescopereaper", "--", "omnideck"]));
+        assert!(!is_gamescope(&["bash", "/usr/local/bin/omnideck-session"]));
+        assert!(!is_gamescope::<&str>(&[]));
+    }
 
     #[test]
     fn adaptive_sync_flag_is_read_from_gamescope_args_only() {
