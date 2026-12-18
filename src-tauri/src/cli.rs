@@ -225,7 +225,10 @@ fn doctor(clear_art_cache: bool) {
     println!();
 
     println!("[library]");
-    println!("  steam games: {}", crate::library::scan().games.len());
+    let lib = crate::library::scan();
+    let count = |src| lib.games.iter().filter(|g| g.source == src).count();
+    println!("  steam games:  {}", count(crate::library::GameSource::Steam));
+    println!("  lutris games: {}", count(crate::library::GameSource::Lutris));
     println!();
 
     // Artwork disk cache (artwork_cache.rs): posters served from disk across boots.
@@ -298,6 +301,19 @@ pub fn handle() -> bool {
         CliCommand::Scan => {
             let lib = crate::library::scan();
             print!("{}", crate::library::report(&lib));
+            // What the UI will actually show: imports a hand-made [[apps]] tile already covers
+            // are dropped (library::dedupe_against_apps).
+            let mut shown = lib.games.clone();
+            crate::library::dedupe_against_apps(&mut shown, &crate::config::load_or_create().apps);
+            let covered: Vec<&str> = lib
+                .games
+                .iter()
+                .filter(|g| !shown.iter().any(|s| s.id == g.id))
+                .map(|g| g.id.as_str())
+                .collect();
+            if !covered.is_empty() {
+                println!("  covered by a launcher tile in config.toml (not shown twice): {}", covered.join(", "));
+            }
         }
         CliCommand::Config => {
             let cfg = crate::config::load_or_create();

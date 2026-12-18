@@ -25,6 +25,7 @@ mod http;
 mod icons;
 mod library;
 mod logging;
+mod lutris;
 mod media_profiles;
 mod media_server;
 mod mpris;
@@ -99,6 +100,7 @@ pub fn run() {
             commands::get_library,
             commands::get_art,
             commands::launch_game,
+            commands::launch_library_game,
             commands::get_apps,
             commands::get_config,
             commands::save_settings,

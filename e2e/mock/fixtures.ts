@@ -67,6 +67,10 @@ const web = (id: string, name: string, icon: string, url: string, accent: string
 // Fixed epoch seconds (Feb 2026) — deterministic "recently played" ordering on Home.
 const T = 1_770_000_000;
 const game = (appid: string, name: string, installdir: string, lastPlayed: number): Wire<Game> => ({
+  id: `steam:${appid}`,
+  source: "steam",
+  source_id: appid,
+  launch: { kind: "steam", appid },
   appid,
   name,
   installdir,
@@ -83,7 +87,19 @@ const game = (appid: string, name: string, installdir: string, lastPlayed: numbe
   art_logo: null,
 });
 
+/** A Lutris import, built the way `lutris::game_from_row` builds one. */
+const lutrisGame = (id: number, name: string, dir: string, lastPlayed: number): Wire<Game> => ({
+  ...game("", name, "", lastPlayed),
+  id: `lutris:${id}`,
+  source: "lutris",
+  source_id: String(id),
+  launch: { kind: "command", argv: ["lutris", `lutris:rungameid/${id}`] },
+  installdir: dir,
+  library_path: "",
+});
+
 const GAMES: Wire<Game>[] = [
+  lutrisGame(6, "Ys VIII: Lacrimosa of DANA", "/home/deck/Games/ys8", T - 7 * 86_400),
   game("1086940", "Baldur's Gate 3", "Baldurs Gate 3", T - 3_600),
   game("1245620", "ELDEN RING", "ELDEN RING", T - 86_400),
   game("1145360", "Hades", "Hades", T - 2 * 86_400),

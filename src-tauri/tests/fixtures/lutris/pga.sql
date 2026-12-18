@@ -1,0 +1,18 @@
+PRAGMA foreign_keys=OFF;
+BEGIN TRANSACTION;
+CREATE TABLE games (id INTEGER PRIMARY KEY, name TEXT, sortname TEXT, slug TEXT, installer_slug TEXT, parent_slug TEXT, platform TEXT, runner TEXT, executable TEXT, directory TEXT, updated DATETIME, lastplayed INTEGER, installed INTEGER, installed_at INTEGER, year INTEGER, configpath TEXT, has_custom_banner INTEGER, has_custom_icon INTEGER, has_custom_coverart_big INTEGER, playtime REAL, service TEXT, service_id TEXT, discord_id TEXT);
+INSERT INTO games VALUES(5,'Horizon Forbidden West',NULL,'horizon-forbidden-west',NULL,NULL,'Windows','wine',NULL,'/games/Horizon Forbidden West',NULL,1790986862,1,1790772798,NULL,'horizon-forbidden-west-setup-1790772798',NULL,NULL,NULL,NULL,NULL,NULL,NULL);
+INSERT INTO games VALUES(6,'Dynasty Warriors 3 Remastered',NULL,'dynasty-warriors-3-remastered',NULL,NULL,'Windows','wine',NULL,'/games/Dynasty Warriors 3 Remastered',NULL,1794697084,1,1791041528,NULL,'dynasty-warriors-3-remastered-setup-1791041528',NULL,NULL,NULL,NULL,NULL,NULL,NULL);
+INSERT INTO games VALUES(11,'Call of Duty: World at War',NULL,'call-of-duty-world-at-war',NULL,NULL,'Windows','linux',NULL,'/games/call-of-duty-world-at-war',NULL,1794101694,1,1793543354,NULL,'call-of-duty-world-at-war-isolated-1793543354',NULL,NULL,NULL,NULL,NULL,NULL,NULL);
+INSERT INTO games VALUES(12,'Uninstalled Game',NULL,'uninstalled-game',NULL,NULL,'Windows','wine',NULL,NULL,NULL,NULL,0,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL);
+INSERT INTO games VALUES(13,'Hidden Game',NULL,'hidden-game',NULL,NULL,'Windows','wine',NULL,'/games/hidden',NULL,0,1,1,NULL,'hidden-game-1',NULL,NULL,NULL,NULL,NULL,NULL,NULL);
+INSERT INTO games VALUES(14,'Steam Runner Game',NULL,'steam-runner-game',NULL,NULL,'Linux','steam',NULL,'',NULL,0,1,1,NULL,'steam-runner-game-1',NULL,NULL,NULL,NULL,NULL,NULL,NULL);
+INSERT INTO games VALUES(15,'Steam Service Game',NULL,'steam-service-game',NULL,NULL,'Windows','wine',NULL,'/games/ssg',NULL,0,1,1,NULL,'ssg-1',NULL,NULL,NULL,NULL,'steam','12345',NULL);
+INSERT INTO games VALUES(16,NULL,NULL,'nameless',NULL,NULL,'Windows','wine',NULL,'/games/x',NULL,0,1,1,NULL,'x-1',NULL,NULL,NULL,NULL,NULL,NULL,NULL);
+CREATE TABLE categories (id INTEGER PRIMARY KEY, name TEXT UNIQUE);
+INSERT INTO categories VALUES(1,'.hidden');
+INSERT INTO categories VALUES(2,'favorite');
+CREATE TABLE games_categories (game_id INTEGER, category_id INTEGER);
+INSERT INTO games_categories VALUES(13,1);
+INSERT INTO games_categories VALUES(5,2);
+COMMIT;

@@ -24,7 +24,7 @@
   import { ambientApply, ambientStop } from "$lib/ambient";
   import { OSK_ROWS, OSK_FLAT, OSK_COLS } from "$lib/osk";
   import { splitArgv } from "$lib/argv";
-  import type { Tile } from "$lib/tiles";
+  import { gameSourceLabel, type Tile } from "$lib/tiles";
   import { SETTING_DEFS, ACCENTS, normalizeNum, type SettingDef, type CycleDef, type NumDef, type TextDef } from "$lib/settings-defs";
   import { applyTheme } from "$lib/themes/themes";
   import GridView from "$lib/components/GridView.svelte";
@@ -156,7 +156,7 @@
   let searchEngineIcon = $state(""); // favicon of the configured web-search provider
   const iconTried = new Set<string>();
   let iconEpoch = $state(0); // bumped when site-icon fetching is enabled → icon effects re-run
-  const artFailed = new Set<string>(); // appids whose local art file 404'd (don't re-request)
+  const artFailed = new Set<string>(); // art keys (tile ids) whose local art file 404'd (don't re-request)
   const iconInflight = new Set<string>(); // ids with an in-flight fetch (avoid duplicate IPC calls)
   // native apps with no launch URL but a known site to pull an icon from
   const ICON_DOMAIN: Record<string, string> = {
@@ -281,7 +281,7 @@
     if (a.id === "jellyfin") return "video";
     return "apps";
   }
-  let gameTiles = $derived<Tile[]>(games.map((g) => ({ kind: "game", id: "steam:" + g.appid, cat: "games", game: g })));
+  let gameTiles = $derived<Tile[]>(games.map((g) => ({ kind: "game", id: g.id, cat: "games", game: g })));
   let appTiles = $derived<Tile[]>(apps.map((a) => ({ kind: "app", id: a.id, cat: catOf(a), app: a })));
   let allTiles = $derived<Tile[]>([...gameTiles, ...appTiles]);
   let catId = $derived(CATEGORIES[catSel].id);
@@ -407,7 +407,7 @@
     if (catId === "settings") return null;
     const t = items[settledFocus];
     if (t?.kind === "game" && (cfg?.settings?.game_backgrounds ?? true)) {
-      const u = heroes[t.game.appid]; return u ? { kind: "art", url: u } : null;
+      const u = heroes[t.game.id]; return u ? { kind: "art", url: u } : null;
     }
     if (t?.kind === "app") {
       const enabled = t.cat === "games"
@@ -428,7 +428,7 @@
 
   function tileName(t: Tile) { return t.kind === "app" ? t.app.name : t.game.name; }
   function tileSource(tile: Tile) {
-    if (tile.kind === "game") return "Steam";
+    if (tile.kind === "game") return gameSourceLabel(tile.game);
     if (tile.id === "media-library") return "Browse library";
     if (tile.id.startsWith("lutris:") || tile.app.exec[0] === "lutris") return "Lutris";
     if (tile.app.exec[0] === "BROWSER") return "Web app";
@@ -475,22 +475,24 @@
   }
   // The manifest's art path can go stale (Steam moved/GC'd its librarycache): drop the 404'd
   // URL so the styled name-tile fallback shows, and tombstone the id so loadArt doesn't loop.
-  function artError(appid: string) {
-    artFailed.add(appid);
+  function artError(key: string) {
+    artFailed.add(key);
     const rest = { ...art };
-    delete rest[appid];
+    delete rest[key];
     art = rest;
   }
 
   async function loadArt(g: Game) {
-    if (!art[g.appid] && !artFailed.has(g.appid)) {
+    // Keyed by the tile id (`steam:<appid>`, `lutris:<id>`): appids are only unique within Steam.
+    const k = g.id;
+    if (!art[k] && !artFailed.has(k)) {
       const p = g.art_box || g.art_header || g.art_hero;
-      if (p) art = { ...art, [g.appid]: artUrl(p) }; // local art: serve the file directly (no IPC)
+      if (p) art = { ...art, [k]: artUrl(p) }; // local art: serve the file directly (no IPC)
     }
-    if (!g.art_box && !gridBox[g.appid] && cfg?.settings?.steamgriddb_key) {
-      try { const path = await api.gridArt(g.appid); if (path) { art = { ...art, [g.appid]: artUrl(path) }; gridBox = { ...gridBox, [g.appid]: true }; } } catch { /* SteamGridDB best-effort (no key / network) */ }
+    if (g.source === "steam" && !g.art_box && !gridBox[k] && cfg?.settings?.steamgriddb_key) {
+      try { const path = await api.gridArt(g.appid); if (path) { art = { ...art, [k]: artUrl(path) }; gridBox = { ...gridBox, [k]: true }; } } catch { /* SteamGridDB best-effort (no key / network) */ }
     }
-    if (g.art_hero && !heroes[g.appid]) heroes = { ...heroes, [g.appid]: artUrl(g.art_hero) }; // hero bg: serve directly
+    if (g.art_hero && !heroes[k]) heroes = { ...heroes, [k]: artUrl(g.art_hero) }; // hero bg: serve directly
   }
 
   // ---- navigation (XMB: left/right = category, up/down = item) ----
@@ -717,7 +719,11 @@
     const id = mintLaunchId(t.id);
     try {
       const category = t.kind === "game" ? "games" : catOf(t.app);
-      if (t.kind === "game") { status = `▶ Launching ${name}…`; await api.launchGame(t.game.appid, name, id); }
+      if (t.kind === "game") {
+        status = `▶ Launching ${name}…`;
+        if (t.game.launch.kind === "steam") await api.launchGame(t.game.appid, name, id);
+        else await api.launchLibraryGame(t.game.id, name, id);
+      }
       else { status = `▶ ${name}…`; await api.launchCommand(t.app.exec, name, id); recordRecentApp(t.app.id); }
       nowList = [{ id, kind: t.kind, name, category }, ...nowList.filter((e) => e.id !== id)].slice(0, 3);
     } catch (e) { status = `launch error: ${e}`; return; }
@@ -737,14 +743,16 @@
   // Pad focus across the sheet's buttons (pad audit D4: they were mouse-only, and Steam
   // properties is the main reason to open info on a game). 0 = Launch, 1 = Steam properties.
   let infoFocus = $state(0);
-  const infoButtons = $derived(infoTile?.kind === "game" ? 2 : 1);
+  // Steam properties exists only for Steam games (Lutris/Heroic imports have no appid in Steam).
+  const infoIsSteam = $derived(infoTile?.kind === "game" && infoTile.game.source === "steam");
+  const infoButtons = $derived(infoIsSteam ? 2 : 1);
   function showInfo() { holdStop(); if (catId === "settings") return; const t = items[focus]; if (t) { infoTile = t; infoFocus = 0; infoOpen = true; } }
   function infoMove(d: number) { infoFocus = clamp(infoFocus + d, 0, infoButtons - 1); }
   function infoLaunch() { const t = infoTile; infoOpen = false; if (t) launchTile(t); }
   function infoProperties() {
-    if (infoTile?.kind === "game") api.gameProperties(infoTile.game.appid).catch((e) => reportError("Couldn't open Steam properties", e));
+    if (infoTile?.kind === "game" && infoTile.game.source === "steam") api.gameProperties(infoTile.game.appid).catch((e) => reportError("Couldn't open Steam properties", e));
   }
-  function infoActivate() { holdStop(); if (infoFocus === 1) infoProperties(); else infoLaunch(); }
+  function infoActivate() { holdStop(); if (infoFocus === 1 && infoIsSteam) infoProperties(); else infoLaunch(); }
   function appSource(a: App): string {
     const e = a.exec;
     if (e[0] === "flatpak") return "Flatpak · " + (e[2] ?? "");
@@ -1473,7 +1481,7 @@
           {#if winLo > 0}<div class="xpad" style="height: calc({winLo} * var(--ih))" aria-hidden="true"></div>{/if}
           {#each winItems as t, wi (t.id)}
             {@const i = wi + winLo}
-            {@const coverId = t.kind === "game" ? t.game.appid : `app:${t.app.id}`}
+            {@const coverId = t.kind === "game" ? t.game.id : `app:${t.app.id}`}
             <button class="xitem" class:focused={i === focus} class:near={Math.abs(i - focus) <= 4}
               aria-current={i === focus ? "true" : undefined}
               onclick={() => { focusRaw = i; launchTile(t); }}>
@@ -1581,18 +1589,29 @@
     <Modal labelledby="dlg-info" backdropLabel="Close info" closeLabel="Close info" onclose={() => (infoOpen = false)}>
       {#if infoTile.kind === "game"}
         <h2 id="dlg-info">{infoTile.game.name}</h2>
+        {@const steam = infoTile.game.source === "steam"}
         <dl class="infogrid">
-          <dt>Type</dt><dd>Steam game</dd>
-          <dt>App ID</dt><dd>{infoTile.game.appid}</dd>
-          <dt>Installed in</dt><dd>{infoTile.game.library_path}/steamapps/common/{infoTile.game.installdir}</dd>
+          <dt>Type</dt><dd>{gameSourceLabel(infoTile.game)} game</dd>
+          <dt>{steam ? "App ID" : "Game ID"}</dt><dd>{infoTile.game.source_id}</dd>
+          {#if steam}
+            <dt>Installed in</dt><dd>{infoTile.game.library_path}/steamapps/common/{infoTile.game.installdir}</dd>
+          {:else if infoTile.game.installdir}
+            <dt>Installed in</dt><dd>{infoTile.game.installdir}</dd>
+          {/if}
           <dt>Last played</dt><dd>{fmtPlayed(infoTile.game.last_played)}</dd>
           <dt>Status</dt><dd>{infoTile.game.installed ? "Installed" : "Not installed"}</dd>
         </dl>
         <div class="confirm-btns">
           <button class="cbtn danger" class:padfocus={infoFocus === 0} onmouseenter={() => (infoFocus = 0)} onclick={infoLaunch}>▶ Launch</button>
-          <button class="cbtn" class:padfocus={infoFocus === 1} onmouseenter={() => (infoFocus = 1)} onclick={infoProperties}>Steam properties</button>
+          {#if steam}
+            <button class="cbtn" class:padfocus={infoFocus === 1} onmouseenter={() => (infoFocus = 1)} onclick={infoProperties}>Steam properties</button>
+          {/if}
         </div>
-        <p class="phint">Steam properties opens Steam (for launch options / verify). ←→ select · ✕ choose · ◯ close</p>
+        {#if steam}
+          <p class="phint">Steam properties opens Steam (for launch options / verify). ←→ select · ✕ choose · ◯ close</p>
+        {:else}
+          <p class="phint">✕ launch · ◯ close</p>
+        {/if}
       {:else}
         <h2 id="dlg-info">{infoTile.app.name}</h2>
         <dl class="infogrid">

@@ -72,6 +72,11 @@ evdev = "0.12"
 # Guide-button path, and errno-accurate results (ESRCH vs EPERM). Already in the tree
 # transitively; this only makes it a direct dependency.
 libc = "0.2"
+# lutris.rs: read Lutris's game library (pga.db is SQLite, and Lutris has no CLI/JSON export
+# of it). `bundled` compiles SQLite in, so no system libsqlite3 is required at runtime and
+# the version is pinned by the lockfile. The DB is copied to a private temp file first and
+# opened read-only — never Lutris's live file (it is locked while Lutris runs).
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 
 [dev-dependencies]
 ts-rs = "12.0.1"

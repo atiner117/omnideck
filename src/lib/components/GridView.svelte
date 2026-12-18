@@ -33,7 +33,7 @@
     iconBg: Record<string, string>;
     favorites: string[];
     onactivate: (i: number) => void;
-    onarterror: (appid: string) => void;
+    onarterror: (key: string) => void;
   } = $props();
 
   let root = $state<HTMLElement | null>(null);
@@ -53,7 +53,7 @@
 <div class="gwrap" class:compact bind:this={root} style="--gcols:{cols}">
   <div class="ggrid">
     {#each items as t, i (t.id)}
-      {@const artId = t.kind === "game" ? t.game.appid : `app:${t.app.id}`}
+      {@const artId = t.kind === "game" ? t.game.id : `app:${t.app.id}`}
       {@const cover = art[artId]}
       {@const hasArt = !!cover || (t.kind === "app" && !!appIcons[t.app.id])}
       <button
