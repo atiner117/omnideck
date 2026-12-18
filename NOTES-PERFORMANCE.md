@@ -91,10 +91,24 @@ Never during MPRIS playback.
 Deployed on r2d2 (same mode and flags, 5 s samples): deck idle before the blank stage 117–120 W
 P0; power save engaged at the 600 s mark (`power save: idle — adaptive sync off`) and the card
 was in **P8 at ~27 W within 5 s**; a keypress logged `adaptive sync restored` and the next sample
-was back in P0. Note that on main a focused game tile conceals (pauses) the Waves wallpaper, so a
-static deck still sits at ~110–120 W with VRR on: at 288 Hz VRR is the cost, not the painting.
-Turning VRR off for the deck as a whole (on only while a game is in front) would cover the
-first 10 idle minutes and any time the deck is just sitting on screen; not done here.
+was back in P0. That still left the first 10 minutes, and any time the deck just sits on screen,
+at ~110–120 W: on main a focused game tile conceals (pauses) the Waves wallpaper, so at 288 Hz
+VRR is the cost, not the painting.
+
+**Fix — adaptive sync only while a game is in front (`[display] vrr_games_only`, default on):**
+a session-only `vrr-focus` thread parks on gamescope's root `GAMESCOPE_FOCUSED_WINDOW` and
+`GAMESCOPE_FOCUSABLE_APPS`, waits 250 ms for focus to settle, and runs `gamescopectl adaptive_sync`
+1 for a game, 0 for the deck, Big Picture (STEAM_GAME 769) and non-game launches (PWAs, mpv). A
+game is a Steam window with its own appid, an imported library game, or a `games`-category tile;
+a window that can't be identified counts as a game. Deployed on r2d2: deck on screen before the
+blank stage **27.5 W, P8 in 44/45 samples over 90 s** (was 117–120 W P0). An unidentified X
+window (glxgears) turned VRR on ~0.3 s after it mapped and off again when it closed; stamping it
+STEAM_GAME 769 turned it off (gamescope 3.17.1 rewrites FOCUSED_WINDOW on the stamp). The thread
+used 0 CPU ticks. Not yet measured: VRR toggle visibility on the TV (every Guide tap over a game
+now flips it), and mpv now presenting at a fixed 288 Hz instead of VRR.
+
+Noise to filter when re-measuring on r2d2: llama-swap retrying a model that fails to start puts
+the card in P0 at ~130 W for ~15 s per attempt; check `journalctl -u llama-swap` for the window.
 
 ## Highest leverage: `omnideck://` asset protocol migration
 **Why:** bytes stay on disk (webview holds a URL string, decodes to GPU on paint) instead of
