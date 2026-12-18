@@ -230,6 +230,24 @@ test.describe("modals", () => {
     await shot(page, "10-modal-info");
   });
 
+  test("item info: keyboard arrows move between actions, quick taps included", async ({ page }) => {
+    await boot(page);
+    await page.keyboard.press("i");
+    const sheet = page.getByRole("dialog");
+    await expect(sheet).toBeVisible();
+    const launch = sheet.getByRole("button", { name: /Launch/ });
+    const props = sheet.getByRole("button", { name: "Steam properties" });
+    await expect(launch).toHaveClass(/padfocus/);
+    // Distinct presses well inside the 100 ms repeat throttle must each land.
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowRight");
+    await expect(props).toHaveClass(/padfocus/);
+    await expect(launch).not.toHaveClass(/padfocus/);
+    await page.keyboard.press("ArrowUp");
+    await expect(launch).toHaveClass(/padfocus/);
+  });
+
   test("11 power menu", async ({ page }) => {
     await boot(page);
     await page.getByRole("button", { name: "Power menu" }).click();
