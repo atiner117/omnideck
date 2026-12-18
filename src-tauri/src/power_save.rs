@@ -243,7 +243,7 @@ pub fn spawn_if_session() {
         tracing::info!("vrr: [display] vrr_games_only = false — VRR left as gamescope was started");
         return;
     }
-    std::thread::spawn(|| {
+    let spawned = std::thread::Builder::new().name("vrr-focus".into()).spawn(|| {
         if !controllable() {
             return;
         }
@@ -252,11 +252,17 @@ pub fn spawn_if_session() {
             tracing::warn!("vrr: focus watcher stopped: {e}");
         }
     });
+    if let Err(e) = spawned {
+        tracing::warn!("vrr: could not start the focus watcher: {e}");
+    }
 }
 
-/// Park on gamescope's root `GAMESCOPE_FOCUSED_WINDOW` changes and reconcile after each one
-/// settles. Its own X connection: it blocks in `wait_for_event`, which would wedge the
-/// switcher's shared one (same reason as hotkey.rs).
+/// Park on gamescope's root focus properties and reconcile after each change settles. Two
+/// atoms: `GAMESCOPE_FOCUSED_WINDOW` (another window in front) and `GAMESCOPE_FOCUSABLE_APPS`
+/// (a window's STEAM_GAME appid changed — Steam can stamp a window after it is focused; on
+/// 3.17.1 gamescope also rewrites FOCUSED_WINDOW then, but nothing promises that). Its own X
+/// connection: it blocks in `wait_for_event`, which would wedge the switcher's shared one
+/// (same reason as hotkey.rs).
 fn watch() -> Result<(), Box<dyn std::error::Error>> {
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::{ChangeWindowAttributesAux, ConnectionExt, EventMask};
@@ -265,9 +271,10 @@ fn watch() -> Result<(), Box<dyn std::error::Error>> {
     let (conn, screen) = x11rb::connect(None)?;
     let root = conn.setup().roots[screen].root;
     let focused = conn.intern_atom(false, b"GAMESCOPE_FOCUSED_WINDOW")?.reply()?.atom;
+    let apps = conn.intern_atom(false, b"GAMESCOPE_FOCUSABLE_APPS")?.reply()?.atom;
     conn.change_window_attributes(root, &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE))?;
     conn.flush()?;
-    let is_focus = |ev: &Event| matches!(ev, Event::PropertyNotify(p) if p.atom == focused);
+    let is_focus = |ev: &Event| matches!(ev, Event::PropertyNotify(p) if p.atom == focused || p.atom == apps);
 
     let reconcile_now = |why: &str| {
         let mut st = crate::sync::lock_or_recover(&STATE, "power_save.state");

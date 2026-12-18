@@ -14,6 +14,12 @@ All notable changes to OmniDeck are documented here. Format follows
   power". Only in a gamescope session started with `--adaptive-sync`, only while OmniDeck is
   the window in front, never during playback; the display stays on (Sunshine keeps
   capturing).
+- **Adaptive sync only while a game is in front** (`[display] vrr_games_only`, on by
+  default): in a gamescope session started with `--adaptive-sync`, OmniDeck follows
+  gamescope's focused window and turns VRR off for the deck, Big Picture and non-game apps
+  (PWAs, mpv), and back on for Steam games, imported library games and `games`-category
+  tiles. A window it cannot identify keeps VRR. At 288 Hz, VRR alone held the 3090's memory
+  clock at max on an idle deck; see NOTES-PERFORMANCE.md "Idle power".
 - **Lutris games in the Games rail**: installed Lutris games are imported as real game tiles
   next to Steam (`lutris.rs`), with Lutris's own cover art/banners, not just an "open Lutris"
   app tile. `pga.db` is read through a private temp copy (new dependency: `rusqlite`,
