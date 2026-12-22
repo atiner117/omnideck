@@ -821,7 +821,9 @@ Decode and playback of the results (interp off, shim config, TV at 1080p288, 60 
 
 Findings:
 - `mv.Analyse` requests frames 0–1 at creation; under mpv that returns black dummies (12 black
-  frames at k=6). Live playback hides it (hr-seek discards them); the pre-render uses a PlaneStats
+  frames at k=6). Live playback was thought to hide it (hr-seek
+  discards them), but arrow keys are keyframe seeks: `ai` showed them after every one, fixed
+  2026-12-22 with blank stand-ins for frames 0-1 in `scene_tagged`; the pre-render uses a PlaneStats
   luma-difference cut detector instead.
 - Creating a resize node inside the `FrameEval` callback deadlocked VapourSynth R81 at 3840×2160
   HDR10 (every model, k=2 and 6, 1 or 2 streams). Fixed by creating every converter up front, in

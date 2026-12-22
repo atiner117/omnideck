@@ -407,6 +407,14 @@ All notable changes to OmniDeck are documented here. Format follows
   Guide button never takes this path (tap switches, hold opens the overview). One switch,
   `watchdog::CLOSE_ALL_ENDS_STEAM_GAMES`, turns it off. The existing watcher then reports the
   exit exactly as it does for a normal quit.
+- **AI interpolation: no black flash after skipping**: every arrow-key seek with F4 `ai` on
+  started with two black source frames (~83 ms on 24p).
+- **F5 shaders respect the GPU budget when F4 changes the frame rate**: a shader picked at 24 fps
+  stayed on when smooth took the output to 288 fps. It now steps down at once, and comes back
+  when the rate drops.
+- **A failed CPU fallback is no longer reported as running**: when AI interpolation failed and its
+  CPU replacement failed too (e.g. no `vapoursynth-plugin-mvtools`), the OSD and F9 kept saying
+  smooth was on. It now says so and returns to native video; the next file tries AI again.
 - **Session teardown no longer strands frozen apps**: gamescope SIGTERMs its client on exit, and
   the default disposition killed the launcher before the `RunEvent::Exit` thaw could run — every
   SIGSTOPped hidden app stayed stopped, invisible, and unable to notice its X display was gone,

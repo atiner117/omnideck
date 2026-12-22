@@ -25,7 +25,7 @@
 --     before the GPU filter starts and `release` when ai stops running or mpv exits. Skipped for
 --     a file with no judder-free RIFE target (that file runs on the CPU anyway).
 --   * a filter error or GPU fault text in mpv's log -> CPU smooth, with the reason on the OSD;
---     any other filter failure -> native video.
+--     any other filter failure, including that CPU smooth failing too -> native video.
 --   * every CPU fallback is for sources up to 1080p only: interpolate-basic.vpy has no size guard,
 --     so a larger source falls back to native video instead (as interpolate-rife.vpy passes
 --     qhd/uhd through).
@@ -41,7 +41,7 @@
 --   FSRCNNX_x2_8-0-4-1.glsl, FSRCNNX_x2_16-0-4-1.glsl, ravu-zoom-ar-r3.hook
 -- into <this dir>/shaders/ or mpv's own ~~/shaders/ (usually ~/.config/mpv/shaders/) and they join
 -- the F5 cycle. Each one is skipped for a cheaper one when it would exceed the GPU budget at the
--- current output frame rate.
+-- current output frame rate; that is re-checked whenever the rate changes (F4, a fallback, a file).
 --
 -- Seek self-heal (2026-07-10 couch find): seeking flushes the CPU optical-flow filter's timing
 -- state and it can come back misaligned WITHOUT the A-V counter noticing. After a seek in smooth
@@ -76,7 +76,7 @@ local INTERP = {
   { name = "ai",     file = RIFE_VPY },
   { name = "ultra",  file = VPY .. "/interpolate-ultra.vpy" },
 }
-local OFF, SMOOTH, AI = 1, 2, 3
+local OFF, SMOOTH, AI, ULTRA = 1, 2, 3, 4
 local interp = OFF -- the SELECTED mode (index into INTERP); F4 cycles from it
 local eff = OFF    -- the RUNNING mode: differs from interp only while a selected ai fell back
 local denoise = false
@@ -99,6 +99,11 @@ local upscale = 1
 -- and dropped frames after ~25 s on the TV). 4K output costs ~4x the pixels (an estimate).
 local BUDGET_US, UHD_COST_FACTOR = 350000, 4
 local scale_eff, scale_note, shader_applied = nil, nil, nil
+-- estimated-vf-fps still averages the old rate for a moment after a chain or file change
+-- (rate_mark); until it settles the rate is taken from the mode. checked_fps = the last rate the
+-- budget was checked at.
+local RATE_SETTLE = 1.5
+local rate_mark, checked_fps = -1e9, 0
 
 -- VRAM need per engine/class (MiB); interpolate-rife.vpy's NEED_MIB_SPEC line overrides these.
 local need = { trt = { sd = 3072, fhd = 4096, uhd = 11264 },
@@ -114,7 +119,8 @@ local drops_ring = {}     -- {time, frame-drop-count} every 2 s, for F9 "drops 1
 local wd = { start = 0, samples = {} }
 local xid_since, xid_tick = nil, 0
 local recovering, guard_held = false, false
-local ignore_vf_errors_until, ignore_option_errors_until = 0, 0
+local ignore_option_errors_until = 0
+local swap_marker, swap_marker_until, swap_count = nil, 0, 0 -- see fall_back
 -- Our last vf change (time and playback position): the refresh seek it causes lands on the same
 -- position, a user's seek does not.
 local self_mark = { t = -1e9, pos = nil }
@@ -160,6 +166,7 @@ end
 local function osd(msg, secs) mp.osd_message(msg, secs or 1.6) end
 local function mark_self()
   self_mark.t, self_mark.pos = mp.get_time(), mp.get_property_number("time-pos")
+  rate_mark = self_mark.t
 end
 -- Was this seek the refresh seek of our own vf change? Same position (+-0.5 s) within 1.5 s.
 local function is_refresh_seek()
@@ -340,13 +347,22 @@ local function upscale_ratio()
   if not dw or not dh or not W or not H or dw <= 0 or dh <= 0 or W <= 0 then return nil end
   return math.min(W / dw, H / dh)
 end
-local function out_fps()
+-- The output rate as reported: the AI target or mpv's settled estimate, else nil.
+local function measured_fps()
   local st = cur.status
   if eff == AI and st and st.target and st.target > 0 then return st.target end
+  if mp.get_time() - rate_mark < RATE_SETTLE then return nil end
   local f = mp.get_property_number("estimated-vf-fps", 0)
-  if f > 1 then return f end
-  return mp.get_property_number("container-fps", 24) or 24
+  return f > 1 and f or nil
 end
+-- The rate the running mode aims for (interpolate-basic/-ultra.vpy; ultra may end up lower).
+local function expected_fps()
+  local src = mp.get_property_number("container-fps", 24) or 24
+  if src > 59 or (eff ~= SMOOTH and eff ~= ULTRA) then return src end
+  local hz = display_hz()
+  return math.max(src, (eff == ULTRA and hz > 100) and hz / 2 or hz)
+end
+local function out_fps() return measured_fps() or expected_fps() end
 -- Replace only OUR entry in glsl-shaders: a user's own shaders from mpv.conf stay.
 local function set_shader(path)
   if shader_applied == path then return end
@@ -364,7 +380,19 @@ local apply_scale
 local function reapply_scale()
   if UPSCALE[upscale].shader or shader_applied then apply_scale(false) end
 end
+-- From the 2 s tick: catches every rate change the mode alone does not tell (a file with another
+-- rate, ultra's pixel budget, a filter that passes the source through).
+local function recheck_scale()
+  if heal_pending or mp.get_property_bool("pause") or mp.get_property_bool("seeking") then return end
+  local fps = measured_fps()
+  if fps and math.abs(fps - checked_fps) > 0.05 * checked_fps then reapply_scale() end
+end
+-- For the OSD line of an interpolation change that made the shader step down.
+local function scale_warning()
+  return scale_eff and scale_eff ~= UPSCALE[upscale] and scale_note and ("\nUpscaling: " .. scale_note) or ""
+end
 function apply_scale(announce)
+  checked_fps = out_fps()
   local want = UPSCALE[upscale]
   local eff_scale, note = want, nil
   local path = want.shader and shader_path(want.shader)
@@ -381,7 +409,7 @@ function apply_scale(announce)
       end
       local W = display_size()
       local factor = (W and W >= 3000) and UHD_COST_FACTOR or 1
-      local fps, budget = out_fps(), BUDGET_US * (1 - load)
+      local fps, budget = checked_fps, BUDGET_US * (1 - load)
       local function fits(s) return s.cost_us * factor * fps <= budget end
       if not fits(want) then
         eff_scale = UPSCALE[1]
@@ -429,10 +457,17 @@ local function fall_back(to, reason, msg)
   end
   last_reason = reason
   xid_since = nil   -- the next AI run polls from its own start, not from this fault's Xid line
-  ignore_vf_errors_until = mp.get_time() + 1.0
   set_eff(to)
+  -- The removed filter's own error lines may still be queued for us; its replacement's errors must
+  -- not be lost with them. mpv delivers the log in order and removing the filter waits for its last
+  -- frame, so a line of our own written in between separates the two exactly.
+  remove("omniinterp")
+  swap_count = swap_count + 1
+  swap_marker = string.format("interpolation fallback #%d", swap_count)
+  swap_marker_until = mp.get_time() + 1.0   -- in case the line is dropped (log buffer overflow)
+  mp.msg.warn(swap_marker .. ": " .. reason)
   rebuild_vf("fallback")
-  osd(msg, 4)
+  osd(msg .. scale_warning(), 4)
 end
 
 -- A status the .vpy wrote for our current entry: at its init, and again after every seek.
@@ -545,6 +580,7 @@ function rebuild_vf(ctx)
     mp.commandv("vf", "append", "@omnidn:vapoursynth=" .. VPY .. "/denoise.vpy")
   end
   append_interp(ctx or "enter")
+  reapply_scale()
 end
 
 -- A GPU fault or filter error while ai runs: CPU smooth for the rest of this file.
@@ -592,6 +628,7 @@ local function poll_xid()
 end
 
 local function watchdog_tick()
+  recheck_scale()
   local now = mp.get_time()
   local drops = mp.get_property_number("frame-drop-count")
   if drops then
@@ -633,7 +670,7 @@ local function set_interp(i)
   local extra = ({ [2] = " (full display rate)", [3] = " (GPU RIFE; checking...)",
                    [4] = " (display/2 — seek-safe)" })[i] or ""
   if eff == i then
-    osd("Interpolation: " .. (i == AI and "AI" or INTERP[i].name:upper()) .. extra)
+    osd("Interpolation: " .. (i == AI and "AI" or INTERP[i].name:upper()) .. extra .. scale_warning())
   end -- else the preflight already showed why ai is running as smooth
 end
 
@@ -758,6 +795,7 @@ end)
 -- carries over between files.
 mp.register_event("file-loaded", function()
   steps_this_file = 0
+  rate_mark = mp.get_time()
   if interp == AI then set_eff(AI); rebuild_vf("enter") end
   reapply_scale()
 end)
@@ -775,6 +813,7 @@ local GPU_FAULT = { "vkQueueSubmit failed", "vkWaitForFences failed", "DEVICE_LO
                     "NVRM: Xid" }
 mp.enable_messages("warn")
 mp.register_event("log-message", function(e)
+  if swap_marker and (e.text or ""):find(swap_marker, 1, true) then swap_marker = nil; return end
   if recovering then return end
   local vfmsg = e.prefix == "vapoursynth" or e.prefix == "vf" or e.prefix == "lavfi"
   if not vfmsg then return end
@@ -783,7 +822,7 @@ mp.register_event("log-message", function(e)
   for _, p in ipairs(GPU_FAULT) do if text:find(p, 1, true) then gpu = true; break end end
   if e.level ~= "error" and e.level ~= "fatal" and not gpu then return end
   local now = mp.get_time()
-  if now < ignore_vf_errors_until then return end
+  if swap_marker and now < swap_marker_until then return end   -- still the removed filter's lines
   -- the user-data retry: the rejected option's lines come from the option parser, not the script
   if now < ignore_option_errors_until and e.prefix ~= "vapoursynth" then return end
   if eff == AI then
@@ -793,14 +832,20 @@ mp.register_event("log-message", function(e)
   if e.level ~= "error" and e.level ~= "fatal" then return end   -- GPU words matter for ai only
   if not INTERP[eff].file and not denoise then return end
   recovering = true
-  interp, denoise = OFF, false
+  -- ai's CPU replacement failed as well: ai stays selected, so the next file tries it again
+  local ai_too = interp == AI
+  if ai_too then last_reason = (last_reason or "AI unavailable") .. "; then: " .. text:gsub("%s+$", ""):sub(1, 60)
+  else interp = OFF end
+  denoise = false
   set_eff(OFF)
   cancel_heal()
   remove("omniinterp")
   remove("omnidn")
   cur.ud, cur.status = nil, nil
+  reapply_scale()
   publish()
-  osd("Playback filter failed; restored native video. Check the player log.", 4)
+  osd(ai_too and "AI interp and its CPU fallback failed -> native video. Check the player log."
+      or "Playback filter failed; restored native video. Check the player log.", 4)
   recovering = false
 end)
 

@@ -48,7 +48,7 @@ local function new_world(opts)
   opts = opts or {}
   local w = {
     now = 100.0, env = opts.env or {}, props = {}, vf = {}, ops = {}, osd = {}, subprocs = {},
-    handlers = {}, keys = {}, msgs = {}, timers = {}, observers = {}, status = nil, inits = 0, removed = {},
+    handlers = {}, keys = {}, msgs = {}, timers = {}, observers = {}, log = {}, status = nil, inits = 0, removed = {},
     init_delay = opts.init_delay or 0.3, seek_init_delay = opts.init_delay or 0.15, guard_status = opts.guard_status or 0,
     files = opts.files or {}, reject_ud = opts.reject_ud or false,
     -- what interpolate-rife.vpy decides for a user-data string
@@ -104,8 +104,14 @@ local function vf_changed()
   timer(function() seek_event(true) end, 0.05, false)
 end
 
+-- mpv's log buffer: lines reach the script in the order they were written, after pending work.
+local function log_line(prefix, level, text)
+  W.log[#W.log + 1] = { prefix = prefix, level = level, text = text }
+  timer(function() fire("log-message", table.remove(W.log, 1)) end, 0, false)
+end
+
 local function install_mock()
-  local mp = {}
+  local mp = { msg = { warn = function(t) log_line("omnideck_toggles", "warn", t .. "\n") end } }
   function mp.get_time() return W.now end
   function mp.get_property_number(k, d) local v = W.props[k]; if type(v) == "number" then return v end; return d end
   function mp.get_property_bool(k) return W.props[k] == true end
@@ -522,6 +528,58 @@ scenario("N7: the Xid poll and F9 refresh run under timeout; nothing runs withou
   W.keys["F9"](); advance(1)
   check(#W.subprocs == 0, "without timeout no subprocess at all, got " .. #W.subprocs)
   check(state().active == "ai", "ai still runs (the .vpy decides)")
+end)
+
+scenario("an ai fallback skips the old filter's late errors but not its replacement's", function()
+  start()
+  W.msgs["omnideck-interp"]("ai"); advance(2)
+  log_line("vapoursynth", "error", "Filter error at frame 60: boom")
+  log_line("vf", "error", "Disabling filter omniinterp.00 because it has failed.")
+  advance(0.1)
+  check(state().active == "smooth" and chain() == "interpolate-basic", "late lines are not the new filter's, got " ..
+        tostring(state().active) .. "/" .. chain())
+  log_line("vapoursynth", "error", "Script evaluation failed: No attribute with the name mv exists")
+  advance(0.1)   -- well inside a second of the fallback
+  check(state().active == "off" and chain() == "none", "smooth failed too -> native, got " ..
+        tostring(state().active) .. "/" .. chain())
+  check(state().interp == "ai", "the selection stays ai")
+  check(state().reason:find("boom", 1, true) and state().reason:find("Script evaluation failed", 1, true),
+        "both reasons kept: " .. tostring(state().reason))
+  fire("file-loaded"); advance(2)
+  check(state().active == "ai" and chain() == "interpolate-rife", "the next file tries ai again")
+end)
+
+scenario("denoise failing under ai ends in native video, not in a dead chain", function()
+  start()
+  W.msgs["omnideck-interp"]("ai"); advance(2)
+  key("F3")
+  for _ = 1, 2 do log_line("vapoursynth", "error", "knlm.KNLMeansCL: no compatible opencl platforms"); advance(0.5) end
+  check(#W.vf == 0, "no filter left, got " .. #W.vf)
+  fire("file-loaded"); advance(2)
+  check(#W.vf == 1 and state().active == "ai", "the next file runs ai without denoise")
+end)
+
+scenario("the shader budget follows the output rate", function()
+  start({ files = { ["/nonexistent/FSRCNNX_x2_16-0-4-1.glsl"] = true, ["/nonexistent/ravu-zoom-ar-r3.hook"] = true },
+          props = { ["display-fps"] = 288, ["estimated-vf-fps"] = 23.976, ["video-params/dw"] = 1280, ["video-params/dh"] = 720 } })
+  local function shaders() return table.concat(W.props["glsl-shaders"] or {}, ",") end
+  W.msgs["omnideck-upscale"]("FSRCNNX 16"); advance(5)
+  check(state().scale == "FSRCNNX 16", "fits at 24 fps, got " .. state().scale)
+  W.keys["F4"]()   -- smooth; mpv's estimate still says 24
+  check(state().scale == "ravu", "steps down at once for 288 fps, got " .. state().scale)
+  check(W.osd[#W.osd]:find("over GPU budget", 1, true) ~= nil, "and says so: " .. W.osd[#W.osd])
+  advance(1); W.props["estimated-vf-fps"] = 288; advance(5)
+  check(shaders() == "/nonexistent/ravu-zoom-ar-r3.hook", "still ravu once measured, got " .. shaders())
+  W.props["estimated-vf-fps"] = 0; user_seek(30); advance(1)
+  check(state().scale == "ravu", "a seek does not re-admit it, got " .. state().scale)
+  fire("file-loaded"); advance(1)
+  check(state().scale == "ravu", "nor does the next file, got " .. state().scale)
+  W.props["estimated-vf-fps"] = 50; advance(4)   -- e.g. a file the filter passes through
+  check(state().scale == "FSRCNNX 16", "a lower measured rate brings it back, got " .. state().scale)
+  W.props["estimated-vf-fps"] = 288; advance(4)
+  check(state().scale == "ravu", "and a higher one drops it, got " .. state().scale)
+  W.msgs["omnideck-interp"]("off")
+  check(state().scale == "FSRCNNX 16", "interpolation off restores the choice, got " .. state().scale)
 end)
 
 print(("%d checks passed, %d failed"):format(passed, failures))
