@@ -1414,7 +1414,7 @@
     style={overlay?.kind === "art" ? `background-image:url(${overlay.url})`
       : overlay?.kind === "wash" ? `background-image:radial-gradient(120% 90% at 75% 25%, rgba(${overlay.color},0.55) 0%, rgba(${overlay.color},0.18) 38%, transparent 72%)`
       : ""}></div>
-  {#if cfg?.settings?.live_wallpaper === "waves"}<Waves {accent} concealed={overlay?.kind === "art"} />{/if}
+  {#if cfg?.settings?.live_wallpaper === "waves"}<Waves {accent} concealed={overlay?.kind === "art"} software={cap?.software_paint} />{/if}
   <div class="xbg-fade" class:dim={!hasImagery}></div>
 
   <header>

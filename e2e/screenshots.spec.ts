@@ -175,6 +175,16 @@ for (const hz of [30, 144]) {
   });
 }
 
+test("software paint gets a still wallpaper", async ({ page }) => {
+  const { capability } = defaultBackend();
+  await boot(page, { capability: { ...capability, software_paint: true } });
+  await expect(page.locator(".waves canvas")).toHaveCount(1);
+  await expect(page.locator(".waves svg")).toHaveCount(0);
+  const running = () => document.getAnimations().filter((a) => a.playState === "running" && a.effect?.getTiming().iterations === Infinity).length;
+  expect(await page.evaluate(running)).toBe(0); // nothing left that repaints forever
+  await shot(page, "waves-software-paint");
+});
+
 for (const height of [1080, 2160]) {
   test(`TV sheets and artwork fit the safe area at ${height}p`, async ({ page }) => {
     const width = height * 16 / 9;

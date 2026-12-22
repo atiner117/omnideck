@@ -52,6 +52,8 @@ pub struct Capability {
     pub has_real_gpu: bool,
     pub nvidia_present: bool,
     pub nvidia_modeset_loaded: bool,
+    /// The webview paints on the CPU, so anything that never stops animating costs whole cores.
+    pub software_paint: bool,
     pub gamescope: bool,
     pub gamescope_session_plus: bool,
     pub cage: bool,
@@ -94,6 +96,8 @@ fn probe_uncached() -> Capability {
     let has_real_gpu = !gpus.is_empty() && !render_nodes.is_empty() && has_non_lavapipe_icd;
     let nvidia_present = gpus.iter().any(|g| g.vendor_id == "0x10de");
     let nvidia_modeset_loaded = Path::new("/sys/module/nvidia_modeset").exists();
+    let software_paint =
+        paints_in_software(&render_nodes, std::env::var("WEBKIT_DISABLE_COMPOSITING_MODE").ok().as_deref());
     let gamescope = in_path("gamescope");
     let gamescope_session_plus = in_path("gamescope-session-plus") || in_path("gamescope-fg");
     let cage = in_path("cage");
@@ -167,11 +171,19 @@ fn probe_uncached() -> Capability {
         has_real_gpu,
         nvidia_present,
         nvidia_modeset_loaded,
+        software_paint,
         gamescope,
         gamescope_session_plus,
         cage,
         diagnostics,
     }
+}
+
+/// WebKitGTK composites on the GPU unless there is none, or `WEBKIT_DISABLE_COMPOSITING_MODE`
+/// is set: gpu.rs does that on NVIDIA unless the user opted in with OMNIDECK_GPU_COMPOSITING.
+/// WebKit reads "0" as unset.
+fn paints_in_software(render_nodes: &[String], disable_compositing: Option<&str>) -> bool {
+    render_nodes.is_empty() || disable_compositing.is_some_and(|v| v != "0")
 }
 
 fn scan_dri() -> (Vec<String>, Vec<String>, Vec<String>) {
@@ -331,8 +343,17 @@ pub fn report(c: &Capability) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::gst_autoaudiosink_present_in;
+    use super::{gst_autoaudiosink_present_in, paints_in_software};
     use std::path::PathBuf;
+
+    #[test]
+    fn software_paint_follows_the_render_node_and_webkits_switch() {
+        let node = ["/dev/dri/renderD128".to_string()];
+        assert!(!paints_in_software(&node, None));
+        assert!(!paints_in_software(&node, Some("0")));
+        assert!(paints_in_software(&node, Some("1")));
+        assert!(paints_in_software(&[], None), "no GPU to composite on");
+    }
 
     fn scratch(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("omnideck-gst-{tag}-{}", std::process::id()));

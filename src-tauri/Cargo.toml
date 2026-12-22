@@ -82,6 +82,12 @@ rusqlite = { version = "0.44.0", features = ["bundled"] }
 # direct runtime dependency.
 sha2 = "0.10"
 
+# 30 MB -> 21.4 MB, no extra build time. Panic messages keep their file:line without symbols.
+# ThinLTO + one codegen unit (18.2 MB) is set by packaging/PKGBUILD only: here it would also
+# apply to `cargo test --release`, where it more than doubles a one-line rebuild (40 s -> 98 s).
+[profile.release]
+strip = "symbols"
+
 [dev-dependencies]
 ts-rs = "12.0.1"
 
