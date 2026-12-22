@@ -138,6 +138,53 @@ test("pad release and loss of focus stop repeat", async ({ page }) => {
   await expect(page.locator(".xitem.focused")).toContainText("Deep Rock Galactic");
 });
 
+test("coming back from a game wakes a blanked deck, and a waking press only wakes", async ({ page }) => {
+  await page.clock.install();
+  const { config } = defaultBackend();
+  Object.assign(config.screensaver, { enabled: true, idle_dim_secs: 1, ken_burns_secs: 2, blank_secs: 3 });
+  await boot(page, { config });
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 5000));
+  const saver = page.getByTestId("screensaver");
+  const press = (code: string) => emit(page, "gamepad-event", { kind: "button_pressed", code });
+  const launches = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c.startsWith("launch_")).length);
+  await press("Select"); // whatever the boot left on screen, start from a live UI...
+  await press("East"); // ...with nothing open
+  await press("South");
+  await expect.poll(launches).toBe(1);
+  // The game owns the pad now: the page hears nothing until it exits.
+  for (const event of ["app-exited", "guide-tap", "guide-hold"]) {
+    await page.clock.runFor(5000);
+    await expect(saver).toHaveClass(/s-blank/);
+    await emit(page, event, event === "app-exited" ? "steam:0" : null);
+    await expect(saver).toHaveCount(0);
+  }
+  await page.keyboard.press("Escape"); // the overview guide-hold opened
+  await page.clock.runFor(5000);
+  await expect(saver).toHaveClass(/s-blank/);
+  await press("South");
+  await expect(saver).toHaveCount(0);
+  expect(await launches()).toBe(1); // woke the screen, launched nothing
+  await press("South");
+  await expect.poll(launches).toBe(2);
+});
+
+test("a double press on Power does not exit", async ({ page }) => {
+  await boot(page, { inSession: true });
+  const press = (code: string) => emit(page, "gamepad-event", { kind: "button_pressed", code });
+  const quits = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c === "quit").length);
+  await page.getByRole("button", { name: "Power menu" }).click();
+  await press("South");
+  await expect(page.getByRole("dialog")).toContainText("Log out?");
+  expect(await quits()).toBe(0);
+  await press("East");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await quits()).toBe(0);
+  await page.getByRole("button", { name: "Power menu" }).click();
+  await press("South");
+  await press("South");
+  await expect.poll(quits).toBe(1);
+});
+
 test("reduced motion disables waves and slides, diagnostics are opt-in", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1280, height: 720 });

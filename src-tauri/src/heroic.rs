@@ -10,6 +10,7 @@
 //   Amazon (nile):      nile_config/nile/installed.json            [{id, path}]
 //                       store_cache/nile_library.json              {library: [{app_name, title, art_*}]}
 //   Hidden:             store/config.json                          {games: {hidden: [{appName}]}}
+//   Last played:        store/timestamp.json                       {appName: {lastPlayed: ISO 8601}}
 // Only INSTALLED games are imported; titles and art URLs come from the library caches.
 //
 // Art: Heroic's renderer loads every cover through its `imagecache://` protocol, which stores
@@ -168,6 +169,17 @@ pub(crate) fn parse_hidden(v: &Value) -> std::collections::HashSet<String> {
         .collect()
 }
 
+/// When Heroic last ran `app_name`, in epoch seconds (0 = never, like the other importers).
+pub(crate) fn last_played(timestamps: &Value, app_name: &str) -> u64 {
+    timestamps
+        .get(app_name)
+        .and_then(|e| e.get("lastPlayed"))
+        .and_then(Value::as_str)
+        .and_then(|s| time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).ok())
+        .and_then(|t| u64::try_from(t.unix_timestamp()).ok())
+        .unwrap_or(0)
+}
+
 /// Heroic's cache file name for `url`: lowercase hex sha256 of the exact URL string.
 pub(crate) fn cache_name(url: &str) -> String {
     use sha2::Digest;
@@ -192,6 +204,7 @@ pub(crate) fn game_from(
     lib: Option<&LibEntry>,
     images: &Path,
     flatpak: bool,
+    last_played: u64,
 ) -> Game {
     let (lib_title, square, cover) = lib.cloned().unwrap_or_default();
     let url = format!("heroic://launch?appName={}&runner={}", inst.app_name, runner(inst.source));
@@ -228,7 +241,7 @@ pub(crate) fn game_from(
         library_path: String::new(),
         installed: true,
         is_tool: false,
-        last_played: 0,
+        last_played,
         art_box: cached(images, &box_urls),
         art_header: None,
         art_hero: cached(images, &hero_urls),
@@ -240,6 +253,7 @@ pub(crate) fn game_from(
 fn scan_install(inst: &Install) -> Vec<Game> {
     let d = &inst.dir;
     let hidden = read_json(&d.join("store/config.json")).map(|v| parse_hidden(&v)).unwrap_or_default();
+    let timestamps = read_json(&d.join("store/timestamp.json")).unwrap_or_default();
     let images = d.join("images-cache");
     let mut epic_installed = read_json(&d.join("legendaryConfig/legendary/installed.json"));
     if epic_installed.is_none() && !inst.flatpak {
@@ -259,7 +273,8 @@ fn scan_install(inst: &Install) -> Vec<Game> {
             if !valid_app_name(&i.app_name) || hidden.contains(&i.app_name) {
                 continue;
             }
-            out.push(game_from(&i, lib.get(&i.app_name), &images, inst.flatpak));
+            let played = last_played(&timestamps, &i.app_name);
+            out.push(game_from(&i, lib.get(&i.app_name), &images, inst.flatpak, played));
         }
     }
     out
@@ -307,6 +322,15 @@ mod tests {
         assert_eq!(gog.name, "The Witcher: Enhanced Edition", "GOG titles come from the library cache");
         let amazon = games.iter().find(|g| g.source == GameSource::Amazon).unwrap();
         assert_eq!(amazon.name, "Amazon Test Game");
+    }
+
+    #[test]
+    fn last_played_comes_from_heroics_timestamps() {
+        let games = scan_install(&fixture());
+        let played = |s| games.iter().find(|g| g.source == s).unwrap().last_played;
+        assert_eq!(played(GameSource::Epic), 1_797_712_245, "2026-12-19T20:30:45.123Z");
+        assert_eq!(played(GameSource::Gog), 0, "an unreadable date is 'never', not an error");
+        assert_eq!(played(GameSource::Amazon), 0, "no entry");
     }
 
     #[test]

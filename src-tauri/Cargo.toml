@@ -72,6 +72,8 @@ evdev = "0.12"
 # Guide-button path, and errno-accurate results (ESRCH vs EPERM). Already in the tree
 # transitively; this only makes it a direct dependency.
 libc = "0.2"
+# heroic.rs: Heroic stores "last played" as ISO 8601. Already in the tree via tracing-appender.
+time = { version = "0.3", default-features = false, features = ["std", "parsing"] }
 # lutris.rs: read Lutris's game library (pga.db is SQLite, and Lutris has no CLI/JSON export
 # of it). `bundled` compiles SQLite in, so no system libsqlite3 is required at runtime and
 # the version is pinned by the lockfile. The DB is copied to a private temp file first and

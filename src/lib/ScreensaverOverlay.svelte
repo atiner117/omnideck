@@ -19,6 +19,7 @@
   import { onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import * as api from "$lib/backend";
+  import { registerPadWake } from "$lib/saver";
 
   type SaverConf = { enabled: boolean; idle_dim_secs: number; ken_burns_secs: number; blank_secs: number; power_save: boolean };
   const DEFAULTS: SaverConf = { enabled: true, idle_dim_secs: 60, ken_burns_secs: 180, blank_secs: 600, power_save: true };
@@ -32,6 +33,9 @@
   let reduced = $state(false);
 
   let lastActive = Date.now();
+  let lastTick = Date.now();
+  // Ticks are 1 s apart; a gap this long means the machine was suspended, not that nobody was here.
+  const RESUME_GAP_MS = 30_000;
   let lastShuffle = 0;
 
   // Idle power save. `powerSave` is what the page shows (animations paused); `vrrOff` is the
@@ -66,10 +70,13 @@
     askBackend(on);
   }
 
-  function wake() {
+  /** Back to the live UI. Returns whether the overlay was covering it. */
+  function wake(): boolean {
+    const covered = stage !== "off";
     lastActive = Date.now();
     stage = "off";
     setPowerSave(false);
+    return covered;
   }
 
   function shuffleClock(now: number) {
@@ -81,7 +88,8 @@
 
   function tick() {
     const now = Date.now();
-    if (playing) lastActive = now; // playback is activity: never dim or power-save a movie
+    if (playing || now - lastTick > RESUME_GAP_MS) lastActive = now; // never dim a movie or a fresh resume
+    lastTick = now;
     const idle = (now - lastActive) / 1000;
     const next = !conf.enabled ? "off"
       : idle >= conf.blank_secs ? "blank" : idle >= conf.ken_burns_secs ? "art" : idle >= conf.idle_dim_secs ? "dim" : "off";
@@ -92,15 +100,13 @@
   }
 
   // While engaged, the waking key/click must only WAKE — swallow it before the page's
-  // input router navigates the XMB or a button underneath gets clicked. (Gamepad wake
-  // goes through the page's own listener, so the first pad press may also navigate —
-  // acceptable v1, the backend idle events land before the UI event either way.)
+  // input router navigates the XMB or a button underneath gets clicked. The pad does the
+  // same through registerPadWake (saver.ts).
   function onWindowKey(e: KeyboardEvent) {
-    if (stage !== "off") {
+    if (wake()) {
       e.preventDefault();
       e.stopPropagation();
     }
-    wake();
   }
   function onWindowPointer() {
     wake();
@@ -131,10 +137,12 @@
       listen("idle", () => {
         if (!playing) lastActive = Math.min(lastActive, Date.now() - conf.idle_dim_secs * 1000);
       }),
-      listen("active", () => wake()),
-      // Pad input also resets the local timer (desktop keyboards/mice are covered by
-      // the window listeners below; this covers the controller path everywhere).
-      api.onGamepad(() => wake()),
+      listen("active", () => void wake()),
+      // While a Steam game is in front the backend forwards no pad input and never goes idle,
+      // so nothing above resets our timer. Coming back to the deck is what does.
+      api.onAppExited(() => void wake()),
+      api.onGuideTap(() => void wake()),
+      api.onGuideHold(() => void wake()),
       // Never dim over a movie: MPRIS pushes state changes, no polling.
       api.onMediaChanged((e) => {
         playing = e.payload?.status === "Playing";
@@ -142,6 +150,9 @@
       }),
     ];
 
+    // Pad input also resets the timer (keyboards/mice are covered by the window listeners).
+    const offPad = registerPadWake(wake);
+    window.addEventListener("focus", wake);
     window.addEventListener("keydown", onWindowKey, true);
     window.addEventListener("pointerdown", onWindowPointer, true);
     window.addEventListener("pointermove", onWindowPointer, true);
@@ -151,6 +162,8 @@
     return () => {
       clearInterval(timer);
       setPowerSave(false);
+      offPad();
+      window.removeEventListener("focus", wake);
       window.removeEventListener("keydown", onWindowKey, true);
       window.removeEventListener("pointerdown", onWindowPointer, true);
       window.removeEventListener("pointermove", onWindowPointer, true);
