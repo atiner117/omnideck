@@ -42,6 +42,8 @@ python3 - "$w" "$h" <<'PY' 2>&1 | tee -a "$log"
 import os, shutil, sys, time
 import vapoursynth as vs, vsmlrt
 core = vs.core
+if not hasattr(core, "mv"):
+    sys.exit("prerender.vpy needs MVTools for scene cuts: install vapoursynth-plugin-mvtools")
 w, h = int(sys.argv[1]), int(sys.argv[2])
 scale = float(os.environ.get("PRERENDER_SCALE") or (0.5 if w > 2560 else 1.0))
 mult = int(64 / scale)

@@ -79,24 +79,19 @@ src = core.std.ModifyFrame(src, clips=src, selector=tag)
 OUT_FMT = vs.YUV420P10
 src10 = src if src.format.id == OUT_FMT else core.resize.Point(src, format=OUT_FMT)
 
-# Scene changes: mean absolute luma difference to the next frame on a small proxy, the metric
-# misc.SCDetect uses (threshold 0.1 default); vsmlrt.RIFE repeats the frame at a cut. Not MVTools:
-# mv.Analyse pulls frames 0 and 1 while the filter is created, mpv answers with black dummies
-# during init, and those get cached, so the render would start with 2 x k black frames.
-SC_TH = float(os.environ.get("PRERENDER_SC", "0.1"))
-pw = min(480, src.width) // 8 * 8
+# Scene changes: MVTools with the live path's proxy and thresholds; vsmlrt.RIFE repeats the frame at
+# a cut. A plain luma difference (PlaneStats > 0.1) missed most cuts between shots of similar
+# brightness: 30 of 43 on three 4K films, every miss confirmed by eye.
+# mv.Analyse fetches frames 0 and 1 while it is created. mpv answers any request during init with a
+# black dummy, VapourSynth caches it, and the render would start with 2 x k black frames. Two blank
+# frames in front take that fetch and are dropped again, so every real frame is analysed.
+pw = min(960, src.width) // 8 * 8
 ph = max(64, round(src.height * pw / src.width / 2) * 2)
 proxy = core.resize.Bilinear(src, width=pw, height=ph, format=vs.GRAY8)
-stats = core.std.PlaneStats(proxy, proxy[1:] + proxy[-1])
-
-
-def mark_sc(n, f):
-    fout = f.copy()
-    fout.props["_SceneChangeNext"] = int(f.props["PlaneStatsDiff"] > SC_TH)
-    return fout
-
-
-sc = core.std.ModifyFrame(stats, clips=stats, selector=mark_sc)
+proxy = core.std.BlankClip(proxy, length=2) + proxy
+sup = core.mv.Super(proxy, pel=1, hpad=16, vpad=16)
+bv = core.mv.Analyse(sup, isb=True, delta=1, blksize=16)
+sc = core.mv.SCDetection(proxy, bv, thscd1=400, thscd2=130)[2:]
 rgb = core.resize.Bicubic(src, format=vs.RGBH)
 rgb = core.std.CopyFrameProps(rgb, sc, props=["_SceneChangeNext"])
 mult = int(64 / scale)

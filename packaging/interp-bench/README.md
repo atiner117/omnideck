@@ -219,6 +219,8 @@ systemd-run --user --collect -p KillMode=mixed \
   needed. hevc_nvenc p7, CQ 16, 10 bit; audio and subtitles are stream-copied from the source.
 - The source's colour tags are re-applied with `hevc_metadata` (mpv's encoder drops transfer and
   primaries). HDR10 mastering/CLL SEI and Dolby Vision are not carried.
-- Scene cuts use a luma-difference metric, not MVTools: `mv.Analyse` pulls frames while mpv is
-  still initialising and mpv returns black dummies, which ended up as 12 black frames at the start.
+- Scene cuts come from MVTools (`vapoursynth-plugin-mvtools`), with the live path's thresholds. An
+  earlier luma-difference metric missed 30 of 43 cuts on three 4K films. `mv.Analyse` pulls frames
+  while mpv is still initialising and gets black dummies, so the analysis clip starts with two blank
+  frames that are dropped again. Very fast motion can still be taken for a cut (a held frame).
 - Engines are built on first use (trtexec, under a minute) into `~/.cache/omnideck-trt/`.
