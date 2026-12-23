@@ -34,6 +34,10 @@ if [[ -x $guard ]]; then "$guard" acquire prerender && held=1; fi
 
 export PRERENDER_K=$k PRERENDER_MODEL=$model PRERENDER_STREAMS=${STREAMS:-2}
 [[ -n ${SCALE:-} ]] && export PRERENDER_SCALE=$SCALE
+# mpv finds VapourSynth through this. Arch sets it in /etc/profile.d, which systemd-run does not read.
+if [[ -z ${VSSCRIPT_PATH:-} ]] && vsscript=$(vapoursynth get-vsscript 2>/dev/null); then
+    export VSSCRIPT_PATH=$vsscript
+fi
 
 # Source geometry for the engine pre-build (same padding rule as prerender.vpy).
 IFS=x read -r w h < <(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0:s=x "$in")
