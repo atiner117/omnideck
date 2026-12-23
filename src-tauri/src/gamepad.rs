@@ -90,7 +90,7 @@ pub fn emit_synthetic_button(handle: &tauri::AppHandle, code: &str) {
 const ALLOW_VIRTUAL_PADS_ENV: &str = "OMNIDECK_ALLOW_VIRTUAL_PADS";
 
 /// One evdev input device as sysfs describes it: the kernel name plus USB-style ids, and
-/// whether it hangs off `/devices/virtual/` (uinput — Steam Input's "Microsoft X-Box 360
+/// whether it hangs off `/devices/virtual/input/` (uinput — Steam Input's "Microsoft X-Box 360
 /// pad 0", InputPlumber, our own harness pad) rather than real hardware.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct InputDev {
@@ -102,9 +102,13 @@ struct InputDev {
 
 /// Does a RESOLVED sysfs path (`realpath /sys/class/input/eventN`) belong to a virtual
 /// device? uinput devices are parented at `/sys/devices/virtual/input/inputN`; real pads sit
-/// under their bus (`/sys/devices/pci…/usb…`, `…/bluetooth/…`, `…/hid…`).
+/// under their bus (`/sys/devices/pci…/usb…`, `…/bluetooth/…`, `…/hid…`). BlueZ's userspace
+/// HID puts real Bluetooth pads under `/sys/devices/virtual/misc/uhid/`, so matching all of
+/// `/devices/virtual/` would drop them.
 fn is_virtual_sysfs_path(resolved: &std::path::Path) -> bool {
-    resolved.to_string_lossy().contains("/devices/virtual/")
+    resolved
+        .to_string_lossy()
+        .contains("/devices/virtual/input/")
 }
 
 /// Every `eventN` under `class_dir` (normally `/sys/class/input`), resolved and identified.
@@ -570,6 +574,10 @@ mod tests {
         // Steam Input's pad on the r2d2 couch box (uinput).
         assert!(is_virtual_sysfs_path(Path::new(
             "/sys/devices/virtual/input/input42/event21"
+        )));
+        // A real Bluetooth DualSense through BlueZ's userspace HID (uhid).
+        assert!(!is_virtual_sysfs_path(Path::new(
+            "/sys/devices/virtual/misc/uhid/0005:054C:0CE6.0009/input/input44/event23"
         )));
         // Real pads: USB and Bluetooth DualSense.
         assert!(!is_virtual_sysfs_path(Path::new(

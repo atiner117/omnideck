@@ -13,7 +13,8 @@ gilrs opens both, so OmniDeck saw every Steam-forwarded press twice (r2d2). A do
 tap is two `guide-tap` events.
 
 ## Change (src-tauri/src/gamepad.rs)
-- `is_virtual_sysfs_path`: realpath of `/sys/class/input/eventN` contains `/devices/virtual/`.
+- `is_virtual_sysfs_path`: realpath of `/sys/class/input/eventN` contains `/devices/virtual/input/`.
+  Not all of `/devices/virtual/`: BlueZ's userspace HID puts real Bluetooth pads under `misc/uhid/`.
 - `scan_input_devices`: name + id/vendor + id/product + virtual flag per eventN.
 - `pad_is_virtual`: gilrs exposes no device path, so a pad (os_name, vendor, product) is
   virtual only if at least one sysfs device matches and every match is virtual.
