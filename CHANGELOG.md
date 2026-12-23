@@ -415,6 +415,14 @@ All notable changes to OmniDeck are documented here. Format follows
 - **A failed CPU fallback is no longer reported as running**: when AI interpolation failed and its
   CPU replacement failed too (e.g. no `vapoursynth-plugin-mvtools`), the OSD and F9 kept saying
   smooth was on. It now says so and returns to native video; the next file tries AI again.
+- **A failing denoise (F3) no longer takes interpolation down with it**: without a working OpenCL,
+  the error was blamed on interpolation. Denoise is now switched off first, and interpolation goes
+  only if the error comes back.
+- **F9 names the AI engine on slow streams**: it stayed blank when the first frame took longer than
+  8 seconds, and could briefly show an engine that was about to be replaced.
+- **`prerender.sh` gives the GPU back when it is stopped**: a stop signal was held until the render
+  ended, so systemd could kill it with `llm-guard` still held. It also no longer starts next to an
+  mpv it cannot ask whether it is playing.
 - **Session teardown no longer strands frozen apps**: gamescope SIGTERMs its client on exit, and
   the default disposition killed the launcher before the `RunEvent::Exit` thaw could run — every
   SIGSTOPped hidden app stayed stopped, invisible, and unable to notice its X display was gone,

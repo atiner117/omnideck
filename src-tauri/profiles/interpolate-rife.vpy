@@ -385,7 +385,7 @@ def ai(clip, orig):
             info.update(gpu_thread=NCNN_GPU_THREAD)
         if k is None:
             reasons.append(f"no-feasible-target({engine} {cls} cap {cap:g})")
-            write_status(**info)
+            status.update(info)   # written with the final engine below: an interim one could be read as final
             break   # ncnn is slower than trt everywhere: if trt cannot, ncnn cannot either
         try:
             node = rife_chain(clip, engine, k, trt)

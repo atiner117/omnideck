@@ -58,10 +58,12 @@ profiles when the hardware can handle it.
   panel's real refresh rate** (read from the session's display, e.g. 165 Hz — not a
   hardcoded 60). During playback the controls are independent **toggles**, one key per
   dimension (they compose — no preset combo-profiles): `F4` interpolation
-  off → smooth (full display rate) → ultra (optical flow; deliberately display/2 above
-  100 Hz + a per-CPU pixel-rate budget — full-rate optical flow starves even fast CPUs
-  and desyncs, and a 4K source can max a modest CPU even at 60 Hz, so ultra declines
-  those rather than drift) · `F5` upscaling high/regular/off · `F6` tone smoothing
+  off → smooth (CPU, full display rate) → ai (RIFE on the GPU, if its VapourSynth plugins
+  are installed; otherwise it says why and runs smooth) → ultra (optical flow; deliberately
+  display/2 above 100 Hz + a per-CPU pixel-rate budget — full-rate optical flow starves even
+  fast CPUs and desyncs, and a 4K source can max a modest CPU even at 60 Hz, so ultra
+  declines those rather than drift) · `F5` upscaling high/regular/off, plus FSRCNNX and
+  ravu shaders if they are installed · `F6` tone smoothing
   (deband, the 8→10-bit gradient reconstruction) · `F3` denoise · `F2` stretch-to-fill ·
   `F1` reset · `F9` status. Seeking while interpolating **self-heals** (the filter is
   rebuilt after every seek — no more audio drift after skipping around on ultra).

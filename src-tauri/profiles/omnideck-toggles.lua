@@ -120,7 +120,7 @@ local wd = { start = 0, samples = {} }
 local xid_since, xid_tick = nil, 0
 local recovering, guard_held = false, false
 local ignore_option_errors_until = 0
-local swap_marker, swap_marker_until, swap_count = nil, 0, 0 -- see fall_back
+local swap_marker, swap_marker_until, swap_count = nil, 0, 0 -- see remove_failed
 -- Our last vf change (time and playback position): the refresh seek it causes lands on the same
 -- position, a user's seek does not.
 local self_mark = { t = -1e9, pos = nil }
@@ -445,6 +445,16 @@ local function cancel_heal()
 end
 
 local rebuild_vf
+-- A failed filter is being replaced. Its own error lines may still be queued for us, and its
+-- replacement's errors must not be lost with them. mpv delivers the log in order and removing the
+-- filter waits for its last frame, so a line of our own written in between separates the two exactly.
+local function remove_failed(label, reason)
+  remove(label)
+  swap_count = swap_count + 1
+  swap_marker = string.format("filter replaced #%d", swap_count)
+  swap_marker_until = mp.get_time() + 1.0   -- in case the line is dropped (log buffer overflow)
+  mp.msg.warn(swap_marker .. ": " .. reason)
+end
 -- ai stops running for this file: `to` is SMOOTH (interpolate-basic.vpy) or OFF (no entry). The
 -- selection stays ai; the next file tries ai again.
 local function fall_back(to, reason, msg)
@@ -458,14 +468,7 @@ local function fall_back(to, reason, msg)
   last_reason = reason
   xid_since = nil   -- the next AI run polls from its own start, not from this fault's Xid line
   set_eff(to)
-  -- The removed filter's own error lines may still be queued for us; its replacement's errors must
-  -- not be lost with them. mpv delivers the log in order and removing the filter waits for its last
-  -- frame, so a line of our own written in between separates the two exactly.
-  remove("omniinterp")
-  swap_count = swap_count + 1
-  swap_marker = string.format("interpolation fallback #%d", swap_count)
-  swap_marker_until = mp.get_time() + 1.0   -- in case the line is dropped (log buffer overflow)
-  mp.msg.warn(swap_marker .. ": " .. reason)
+  remove_failed("omniinterp", reason)
   rebuild_vf("fallback")
   osd(msg .. scale_warning(), 4)
 end
@@ -768,7 +771,11 @@ end)
 mp.register_event("playback-restart", function()
   wd.start, wd.samples = mp.get_time(), {}
   if eff == AI then
-    if seek_epoch and not cur.poll then start_status_poll(seek_epoch, false) end
+    -- Also when no status was ever read: the script runs on the first decoded frame, and a stream
+    -- that stalls before it outlasts the poll started at file-loaded.
+    if (seek_epoch or not cur.status) and not cur.poll then
+      start_status_poll(seek_epoch or cur.epoch, not cur.status)
+    end
     seek_epoch = nil
     return
   end
@@ -825,6 +832,17 @@ mp.register_event("log-message", function(e)
   if swap_marker and now < swap_marker_until then return end   -- still the removed filter's lines
   -- the user-data retry: the rejected option's lines come from the option parser, not the script
   if now < ignore_option_errors_until and e.prefix ~= "vapoursynth" then return end
+  -- mpv's log does not say which of our filters failed. Denoise needs a working OpenCL and is the
+  -- cheaper one to lose, so it goes first; if the error comes back, interpolation goes too.
+  if denoise and not gpu and INTERP[eff].file then
+    recovering = true
+    denoise = false
+    remove_failed("omnidn", "denoise dropped")
+    rebuild_vf("step")
+    osd("Denoise failed -> off. Check the player log.", 4)
+    recovering = false
+    return
+  end
   if eff == AI then
     ai_fault((gpu and "GPU error: " or "filter error: ") .. text:gsub("%s+$", ""):sub(1, 60))
     return
