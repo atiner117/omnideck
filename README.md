@@ -251,7 +251,7 @@ Every network connection OmniDeck can make, with the setting that controls it:
 | **Sites and apps you launch** | When you open a tile (Netflix, YouTube, a SearXNG search, …) | That site, in the browser/app you launched | You choose what to open |
 | **Web-tile icons** | When a web tile without a cached icon is shown | `icons.duckduckgo.com` and the site itself learn the tile's domain | `fetch_remote_icons`, **off by default** (Settings → Privacy → *Fetch site icons*) |
 | **Update check** | Never, in this build: the check exists but nothing in the app runs it yet | `api.github.com` would see your IP and that you run OmniDeck | `check_updates`, **off by default** (Settings → Privacy → *Update checks*), is the opt-in an automatic check must honour |
-| **Box art** (SteamGridDB) | When a Steam game has no box art | `steamgriddb.com` sees the Steam app id and your API key | Off until you set `steamgriddb_key` |
+| **Box art** (SteamGridDB) | When a game has no box art | `steamgriddb.com` sees your API key and the game: its Steam app id, or its title for Lutris, Epic, GOG and Amazon games | Off until you set `steamgriddb_key` |
 
 Notes:
 

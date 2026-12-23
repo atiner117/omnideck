@@ -54,10 +54,9 @@ struct GamepadEvent {
 /// input device.
 static EXTERNAL_ACTIVITY: AtomicBool = AtomicBool::new(false);
 
-/// Non-pad user activity (keyboard/mouse in the webview): the frontend calls this —
-/// throttled — from its DOM keydown/pointermove handlers so desktop-mode use without a
-/// pad doesn't trip the screensaver. See the idle-detection comment in `gamepad_loop`
-/// for what this does and doesn't cover.
+/// Non-pad user activity (keyboard/mouse in the webview). The frontend does not call it: the
+/// screensaver overlay sees its own DOM input and ignores an `idle` that contradicts it. See
+/// the idle-detection comment in `gamepad_loop` for what this does and doesn't cover.
 #[tauri::command]
 pub fn notify_activity() {
     EXTERNAL_ACTIVITY.store(true, Ordering::Relaxed);

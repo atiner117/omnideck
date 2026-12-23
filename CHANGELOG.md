@@ -409,6 +409,19 @@ All notable changes to OmniDeck are documented here. Format follows
   game with the same slug and directory in both is listed once.
 - **Heroic games have a "last played"** (from Heroic's `store/timestamp.json`), so they show up
   in Home recents and sort by recency.
+- **Lutris import**: games hidden in Lutris 0.5.16 and older stay hidden, and a library read while
+  Lutris is writing is rolled back to its last saved state instead of coming up short.
+- **Heroic import**: games installed with standalone legendary are only listed for a Heroic old
+  enough to launch them.
+- **SteamGridDB art by title**: a new Lutris game no longer inherits the cover of a removed one
+  that had the same id, and a title without a box is not looked up again every session. The
+  privacy table in the README now says that these titles are sent.
+- **Boot**: the library scan no longer runs on the window's main thread.
+- **Pad**: a controller that disconnects with a direction held no longer scrolls forever, and
+  opening Now Playing stops a held direction.
+- **Keyboard and mouse**: an idle controller no longer dims the screen under someone typing.
+- **VRR**: a tile without a `category` that shows under Games counts as a game, and if the focus
+  watcher loses its X connection VRR is turned back on while it reconnects.
 - **Explicit close ends a running Steam game**: Steam launches never sat in the launcher's own
   process-group registry (the `steam://rungameid` leader exits at once; the game lives under
   Steam's reaper), so the close-all (`Ctrl+Alt+End`, "Close & return") signalled every owned app
