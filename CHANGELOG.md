@@ -556,6 +556,9 @@ All notable changes to OmniDeck are documented here. Format follows
   refetch loop.
 - Various leaked timers cancelled on unmount; stale async resolves (background image,
   search-engine favicon) are dropped by sequence guards.
+- **`prerender.sh` no longer blends two shots together at a cut**: its scene-change check compared
+  brightness only and missed 30 of 43 cuts in three 4K films. It now uses the player's MVTools
+  check, so it needs `vapoursynth-plugin-mvtools`, and says so at the start if that is missing.
 
 ### Security
 - **The SteamGridDB key no longer reaches the webview**: `get_config` masks it like the

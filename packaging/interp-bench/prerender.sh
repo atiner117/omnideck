@@ -49,6 +49,10 @@ if [[ -x $guard ]]; then "$guard" acquire prerender && held=1; fi
 
 export PRERENDER_K=$k PRERENDER_MODEL=$model PRERENDER_STREAMS=${STREAMS:-2}
 [[ -n ${SCALE:-} ]] && export PRERENDER_SCALE=$SCALE
+# mpv finds VapourSynth through this. Arch sets it in /etc/profile.d, which systemd-run does not read.
+if [[ -z ${VSSCRIPT_PATH:-} ]] && vsscript=$(vapoursynth get-vsscript 2>/dev/null); then
+    export VSSCRIPT_PATH=$vsscript
+fi
 
 # Source geometry for the engine pre-build (same padding rule as prerender.vpy).
 IFS=x read -r w h < <(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0:s=x "$in")
@@ -57,6 +61,8 @@ echo "== $(date -Is) build engine: model $model ${w}x${h} k=$k" | tee "$log"
 import os, shutil, sys, time
 import vapoursynth as vs, vsmlrt
 core = vs.core
+if not hasattr(core, "mv"):
+    sys.exit("prerender.vpy needs MVTools for scene cuts: install vapoursynth-plugin-mvtools")
 w, h = int(sys.argv[1]), int(sys.argv[2])
 scale = float(os.environ.get("PRERENDER_SCALE") or (0.5 if w > 2560 else 1.0))
 mult = int(64 / scale)
