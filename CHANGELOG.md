@@ -400,6 +400,14 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **Guide on Home with no app open** no longer shows the red "Couldn't switch app". It says
+  "No app is open"; the error is left for an open app that would not come forward.
+- **One `[[apps]]` entry without an `id`** no longer makes the whole `config.toml` unreadable (and
+  every setting fall back to its default). The id is made from the name. The README's example
+  lacked one; it has it now, and a test loads the example as written.
+- **`packaging/test-session.sh` no longer types into the desktop**: OmniDeck's virtual keyboard and
+  mouse are real input devices, so while the test's pad drove the stub app their keys went to
+  whichever desktop window had focus. `OMNIDECK_NAVPAD=0` keeps them off, and the test sets it.
 - **Coming back from a Steam game no longer lands on a blanked screen**: the screensaver heard
   nothing while a game was in front and counted the whole session as idle. A game exiting, the
   Guide button, window focus and a resume from suspend now reset it, and a pad press on a dimmed

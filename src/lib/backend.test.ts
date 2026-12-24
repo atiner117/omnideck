@@ -10,9 +10,11 @@ describe("task overview IPC contract", () => {
   beforeEach(() => { invoke.mockReset(); listen.mockReset(); });
 
   it("taps switch Home / last app without a launch id and reports direction", async () => {
-    invoke.mockResolvedValueOnce("home").mockResolvedValueOnce("app").mockResolvedValueOnce("unchanged");
+    invoke.mockResolvedValueOnce("home").mockResolvedValueOnce("app")
+      .mockResolvedValueOnce("nothing").mockResolvedValueOnce("unchanged");
     expect(await api.switchApp()).toBe("home");
     expect(await api.switchApp()).toBe("app");
+    expect(await api.switchApp()).toBe("nothing");
     expect(await api.switchApp()).toBe("unchanged");
     expect(invoke).toHaveBeenCalledWith("switch_app", { id: null });
   });

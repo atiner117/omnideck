@@ -482,6 +482,7 @@ pub fn load_or_create() -> Config {
             ov.normalize();
         }
         cfg.input.normalize();
+        apps::fill_missing_ids(&mut cfg.apps);
         cfg.config_path = path_str;
         return cfg;
     }
@@ -795,6 +796,7 @@ fn parse_backup(text: &str) -> Result<Config, String> {
     cfg.appearance.normalize();
     cfg.media_server.normalize();
     cfg.remote.normalize();
+    apps::fill_missing_ids(&mut cfg.apps);
     cfg.config_path = String::new();
     cfg.config_error = None;
     Ok(cfg)
@@ -1124,6 +1126,24 @@ grid_columns = 0
         assert_eq!(cfg.settings.search_provider, "");
         assert_eq!(cfg.settings.ui_scale_custom, 3.5);
         assert_eq!(cfg.settings.grid_columns, 1);
+    }
+
+    #[test]
+    fn an_app_without_an_id_does_not_reject_the_config() {
+        let text = "[settings]\ngrid_columns = 4\n[[apps]]\nname = \"My App\"\nicon = \"x\"\nexec = [\"true\"]\naccent = \"#fff\"\n";
+        let cfg = parse_backup(text).unwrap();
+        assert_eq!(cfg.settings.grid_columns, 4);
+        assert_eq!(cfg.apps[0].id, "my-app");
+    }
+
+    /// The README's example is what people copy, so it has to load as written.
+    #[test]
+    fn the_readme_example_is_a_valid_config() {
+        let readme = include_str!("../../README.md");
+        let example = readme.split("```toml\n").nth(1).unwrap().split("```").next().unwrap();
+        let cfg: Config = toml::from_str(example).unwrap();
+        assert_eq!(cfg.settings.grid_columns, 6);
+        assert_eq!(cfg.apps[0].id, "big-picture");
     }
 
     #[test]

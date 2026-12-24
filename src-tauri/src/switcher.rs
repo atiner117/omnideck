@@ -862,9 +862,16 @@ fn guard_from_steam(gen: u64, target: Option<u32>) {
 /// Navpad compatibility: keep HEAD's gamescope focus gate and Steam exclusion.
 pub fn owned_app_focused() -> bool { any_app_visible() }
 
-#[derive(Clone, Copy, serde::Serialize)]
+/// `Nothing` is a tap with no app open: a normal press on Home, not a failure. `Unchanged` is
+/// a switch that should have happened and did not, which the UI reports as an error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum SwitchResult { Home, App, Unchanged }
+pub enum SwitchResult { Home, App, Nothing, Unchanged }
+
+/// The result of a tap from Home that brought no app forward, given how many were open.
+fn no_app_shown(open: usize) -> SwitchResult {
+    if open == 0 { SwitchResult::Nothing } else { SwitchResult::Unchanged }
+}
 
 /// Tap from an owned foreground app returns Home; tap from Home returns the most recent
 /// *running* owned app. Never raise an owned window over Steam or another foreign window.
@@ -873,7 +880,7 @@ pub fn home_toggle() -> SwitchResult {
     // racing it (see TRANSITION), and starting it cancels any guard an earlier tap armed.
     let transition = deliberate();
     let gen = transition.gen;
-    if !session_ok() { return SwitchResult::Unchanged; }
+    if !session_ok() { return no_app_shown(crate::watchdog::live_groups().len()); }
     // Finish any re-map an earlier press lost. It puts OUR window back, so like every restore
     // it is skipped once a launch has superseded this tap.
     let _ = if_current(gen, || with_x11(|conn, _| remap_deck(conn)));
@@ -900,13 +907,14 @@ pub fn home_toggle() -> SwitchResult {
         guard_from_steam(gen, None);
         return SwitchResult::Home;
     }
-    for app in recent_apps() {
+    let apps = recent_apps();
+    for app in &apps {
         if show_group_locked(app.group, gen) {
             guard_from_steam(gen, Some(app.group)); // a fresh guard for the app just restored
             return SwitchResult::App;
         }
     }
-    SwitchResult::Unchanged
+    no_app_shown(apps.len())
 }
 
 /// Session gate shared by every window-touching entry point (Home, deck, navpad, hotkey):
@@ -2063,7 +2071,16 @@ mod tests {
     fn guide_tap_result_reports_direction_for_dashboard_reset() {
         assert_eq!(serde_json::to_string(&SwitchResult::Home).unwrap(), "\"home\"");
         assert_eq!(serde_json::to_string(&SwitchResult::App).unwrap(), "\"app\"");
+        assert_eq!(serde_json::to_string(&SwitchResult::Nothing).unwrap(), "\"nothing\"");
         assert_eq!(serde_json::to_string(&SwitchResult::Unchanged).unwrap(), "\"unchanged\"");
+    }
+
+    /// Guide on Home with nothing open showed "Couldn't switch app". Only an open app that
+    /// would not come forward is a failure.
+    #[test]
+    fn guide_tap_with_no_app_open_is_not_a_failure() {
+        assert_eq!(super::no_app_shown(0), SwitchResult::Nothing);
+        assert_eq!(super::no_app_shown(1), SwitchResult::Unchanged);
     }
 
     #[test]

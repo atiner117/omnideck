@@ -65,7 +65,7 @@ export const backupConfig = (dest: string, includeCredentials = false) =>
 export const restoreConfig = (src: string) => invoke<Config>("restore_config", { src });
 export const powerAction = (action: string) => invoke<void>("power_action", { action });
 export const closeCurrentApp = () => invoke<boolean>("close_current_app");
-export type SwitchResult = "home" | "app" | "unchanged";
+export type SwitchResult = "home" | "app" | "nothing" | "unchanged";
 /** Bring a launched app forward without closing it. With a launch id, shows THAT app's
  *  group (deck-card semantics); without one, toggle Home / last foreground owned app.
  *  The result tells the UI whether it actually returned to the dashboard. */
