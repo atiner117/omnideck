@@ -549,14 +549,36 @@ scenario("an ai fallback skips the old filter's late errors but not its replacem
   check(state().active == "ai" and chain() == "interpolate-rife", "the next file tries ai again")
 end)
 
-scenario("denoise failing under ai ends in native video, not in a dead chain", function()
+scenario("a failing denoise is dropped first and interpolation keeps running", function()
+  local ocl = "knlm.KNLMeansCL: no compatible opencl platforms"
+  for _, mode in ipairs({ "ai", "smooth" }) do
+    start()
+    W.msgs["omnideck-interp"](mode); advance(2)
+    key("F3")
+    log_line("vapoursynth", "error", ocl); log_line("vf", "error", "Disabling filter omnidn.00 because it has failed.")
+    advance(2)
+    check(#W.vf == 1 and state().active == mode, mode .. " alone is left, got " .. #W.vf .. " filters, " .. tostring(state().active))
+    check(W.osd[#W.osd]:find("Denoise failed", 1, true) or count_ops("remove @omnidn") > 0, "says so")
+    if mode == "ai" then
+      check(state().engine == "trt", "ai's status is read again")
+      fire("file-loaded"); advance(2)
+      check(#W.vf == 1 and state().active == "ai", "the next file runs ai without denoise")
+    end
+  end
+  -- it was interpolation after all: the error comes back with denoise gone
   start()
-  W.msgs["omnideck-interp"]("ai"); advance(2)
-  key("F3")
-  for _ = 1, 2 do log_line("vapoursynth", "error", "knlm.KNLMeansCL: no compatible opencl platforms"); advance(0.5) end
-  check(#W.vf == 0, "no filter left, got " .. #W.vf)
-  fire("file-loaded"); advance(2)
-  check(#W.vf == 1 and state().active == "ai", "the next file runs ai without denoise")
+  W.msgs["omnideck-interp"]("smooth"); advance(2); key("F3")
+  for _ = 1, 2 do log_line("vapoursynth", "error", "No attribute with the name mv exists"); advance(0.5) end
+  check(#W.vf == 0 and state().active == "off", "then native video, got " .. #W.vf .. " filters")
+end)
+
+scenario("a first frame that takes longer than the status poll is still picked up", function()
+  start({ init_delay = 12 })
+  W.msgs["omnideck-interp"]("ai"); advance(11)
+  check(state().engine == "", "no status yet")
+  advance(1.5)   -- the script has run; playback starts
+  fire("playback-restart"); advance(1)
+  check(state().active == "ai" and state().engine == "trt", "engine known, got '" .. tostring(state().engine) .. "'")
 end)
 
 scenario("the shader budget follows the output rate", function()
