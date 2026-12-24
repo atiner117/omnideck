@@ -8,7 +8,8 @@
 #      script never converts a model, never builds an engine and never runs trtexec.
 #   2. RIFE ncnn/Vulkan (`core.rife`, vapoursynth-plugin-rife-ncnn-vulkan), gpu_thread=1.
 #   3. CPU MVTools BlockFPS (the interpolate-basic.vpy path) for sources up to 1088p.
-#   4. Passthrough (no feasible target, >= 59 fps source, unknown rate, or a 1440p+ source).
+#   4. Passthrough (no feasible target, >= 59 fps source, unknown rate, a 1440p+ source, or no
+#      MVTools for step 3).
 # A missing plugin, engine or infeasible target never fails the filter. The script writes
 # $XDG_RUNTIME_DIR/omnideck-interp-status-<mpv pid>.json at every init (mpv re-creates the script on
 # each seek), which omnideck-toggles.lua reads: on CPU smooth it swaps the chain to
@@ -260,6 +261,11 @@ def scene_tagged(src, rgb):
     pw = min(960, src.width) // 8 * 8
     ph = max(64, round(src.height * pw / src.width / 2) * 2)
     proxy = core.resize.Bilinear(src, width=pw, height=ph, format=vs.GRAY8)
+    # mv.Analyse fetches frames 0 and 1 while it is created. mpv answers any request during init
+    # with a black dummy, VapourSynth caches it, and playback then shows it: 2 x k black frames
+    # after every seek. Blank stand-ins keep that fetch away from the video; the cost is one false
+    # cut (a repeated frame) at frame 1.
+    proxy = core.std.BlankClip(proxy, length=2) + proxy[2:]
     sup = core.mv.Super(proxy, pel=1, hpad=16, vpad=16)
     bv = core.mv.Analyse(sup, isb=True, delta=1, blksize=16)
     fv = core.mv.Analyse(sup, isb=False, delta=1, blksize=16)
@@ -395,6 +401,10 @@ def ai(clip, orig):
         reasons.append("plugin-missing")
     if ncnn_class(w, h) in ("qhd", "uhd"):
         write_status(engine="passthrough", target=None, reason=",".join(reasons))
+        return orig, "passthrough"
+    if not hasattr(core, "mv"):
+        # Not "mvtools": the Lua would swap to interpolate-basic.vpy, which needs it just the same.
+        write_status(engine="passthrough", target=None, reason=",".join(reasons + ["mvtools-missing"]))
         return orig, "passthrough"
     out, target = blockfps(clip)
     write_status(engine="mvtools" if target else "passthrough", target=round(target, 3) if target else None,

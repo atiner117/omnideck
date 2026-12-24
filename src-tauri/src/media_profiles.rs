@@ -538,6 +538,9 @@ sys.exit(1 if bad else 0)
         assert!(!rife.contains("del p") && !rife.contains("range=legacy"));
         assert!(rife.contains("format=src.format.id"), "synthesized frames must return to the source YUV");
         assert!(!rife.contains("get_frame("), "no frame fetch at init (mpv hands a dummy)");
+        let tagged = rife.split("def scene_tagged(").nth(1).unwrap().split("\ndef ").next().unwrap();
+        assert!(tagged.contains("BlankClip(proxy, length=2) + proxy[2:]"), "mv.Analyse fetches frames 0-1 at init");
+        assert!(rife.contains(r#"hasattr(core, "mv")"#), "the CPU path must not raise without MVTools");
         assert!(!rife.contains("transfer="), "no PQ linearization");
         // The Lua preflight parses this line; both sides must agree on the format.
         assert!(rife.contains(r#"NEED_MIB_SPEC = "trt:"#));
