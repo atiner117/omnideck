@@ -116,7 +116,7 @@ struct State {
 static STATE: Mutex<State> = Mutex::new(State { vrr: Vrr::On, idle: false, exiting: false });
 
 /// `[display] vrr_games_only`, read once when the watcher starts (a relaunch applies changes,
-/// like `[input]`). False until then, so outside a session only idle power save acts.
+/// like `[input]`). True only while the watcher runs, so otherwise only idle power save acts.
 static GAMES_ONLY: AtomicBool = AtomicBool::new(false);
 
 /// gamescopectl talks to gamescope over its private Wayland socket; a wedged compositor must
@@ -129,6 +129,9 @@ const SETTLE: Duration = Duration::from_millis(250);
 /// A failed restore would leave a game without VRR until the next focus change: try again.
 const RESTORE_RETRIES: u32 = 3;
 const RETRY_DELAY: Duration = Duration::from_secs(1);
+
+/// Longest pause between attempts to reconnect the focus watcher.
+const MAX_RECONNECT: Duration = Duration::from_secs(60);
 
 /// Does this gamescope command line enable adaptive sync? Pure, so it is unit-testable.
 fn has_adaptive_sync_flag<S: AsRef<str>>(args: &[S]) -> bool {
@@ -277,9 +280,19 @@ pub fn spawn_if_session() {
         if !controllable() {
             return;
         }
-        GAMES_ONLY.store(true, Ordering::Relaxed);
-        if let Err(e) = watch() {
-            tracing::warn!("vrr: focus watcher stopped: {e}");
+        let mut delay = Duration::from_secs(1);
+        loop {
+            let started = Instant::now();
+            GAMES_ONLY.store(true, Ordering::Relaxed);
+            if let Err(e) = watch() {
+                tracing::warn!("vrr: focus watcher stopped: {e}");
+            }
+            // Blind to focus changes, nothing would turn VRR back on for a game: suspend the
+            // policy (which restores VRR) until the watcher is back.
+            GAMES_ONLY.store(false, Ordering::Relaxed);
+            settle("focus watcher stopped");
+            delay = if started.elapsed() > MAX_RECONNECT { Duration::from_secs(1) } else { (delay * 2).min(MAX_RECONNECT) };
+            std::thread::sleep(delay);
         }
     });
     if let Err(e) = spawned {

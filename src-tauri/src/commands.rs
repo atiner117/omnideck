@@ -135,11 +135,15 @@ pub fn get_capability() -> capability::Capability {
 }
 
 #[tauri::command]
-pub fn get_library() -> library::Library {
-    let mut lib = library::scan();
-    library::dedupe_against_apps(&mut lib.games, &config::load_or_create().apps);
-    *crate::sync::lock_or_recover(&LIBRARY, "commands.LIBRARY") = lib.games.clone();
-    lib
+pub async fn get_library() -> Result<library::Library, String> {
+    // blocking: reads every Steam manifest, a copy of Lutris's database and Heroic's JSON caches
+    blocking(|| {
+        let mut lib = library::scan();
+        library::dedupe_against_apps(&mut lib.games, &config::load_or_create().apps);
+        *crate::sync::lock_or_recover(&LIBRARY, "commands.LIBRARY") = lib.games.clone();
+        lib
+    })
+    .await
 }
 
 /// The games the UI was last shown (`get_library`). `launch_library_game` resolves a tile id
@@ -684,7 +688,7 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
     // A tile in the `games` category keeps VRR while in front (power_save.rs). The id may be
     // a per-launch key (`<tile id>#<seq>`, src/lib/launchId.ts); the tile id is before the `#`.
     let game = id.as_deref().and_then(|i| i.split('#').next()).is_some_and(|tile| {
-        cfg.as_ref().is_some_and(|c| c.apps.iter().any(|a| a.id == tile && a.category == "games"))
+        cfg.as_ref().is_some_and(|c| c.apps.iter().any(|a| a.id == tile && apps::is_game_tile(a, apps::catalog)))
     });
     if let Some(ov) = &overrides {
         exec.extend(ov.args.iter().cloned());

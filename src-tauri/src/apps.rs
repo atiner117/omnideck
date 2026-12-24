@@ -187,6 +187,19 @@ fn detected_apps() -> Vec<App> {
     out
 }
 
+/// Is this tile in the Games category? `category` is optional in the config, so an entry without
+/// one falls back like the UI's `catOf` (+page.svelte): the catalog's, then the two ids it knows.
+/// `catalog` is only consulted for such an entry.
+pub fn is_game_tile(a: &App, catalog: impl FnOnce() -> Vec<App>) -> bool {
+    if !a.category.is_empty() {
+        return a.category == "games";
+    }
+    match catalog().into_iter().find(|c| c.id == a.id) {
+        Some(c) => c.category == "games",
+        None => a.id == "steam-bpm" || a.id == "heroic",
+    }
+}
+
 /// Built-in catalog: installed native/flatpak apps first, then browser app-mode entries
 /// for mainstream services (the "BROWSER" token resolves to the host browser at launch).
 pub fn catalog() -> Vec<App> {
@@ -228,6 +241,18 @@ pub fn catalog() -> Vec<App> {
 #[cfg(test)]
 mod artwork_tests {
     use super::App;
+
+    #[test]
+    fn a_tile_without_a_category_is_classed_like_the_ui_does() {
+        let tile = |id: &str, category: &str| super::app(id, id, "", "", category, vec![]);
+        let catalog = || vec![tile("retroarch", "games"), tile("kodi", "video")];
+        assert!(super::is_game_tile(&tile("x", "games"), || panic!("no lookup needed")));
+        assert!(!super::is_game_tile(&tile("retroarch", "apps"), catalog), "an explicit category wins");
+        assert!(super::is_game_tile(&tile("retroarch", ""), catalog));
+        assert!(!super::is_game_tile(&tile("kodi", ""), catalog));
+        assert!(super::is_game_tile(&tile("heroic", ""), catalog));
+        assert!(!super::is_game_tile(&tile("my-app", ""), catalog));
+    }
 
     #[test]
     fn legacy_launchers_and_local_artwork_round_trip() {

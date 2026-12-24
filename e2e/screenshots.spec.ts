@@ -185,6 +185,33 @@ test("a double press on Power does not exit", async ({ page }) => {
   await expect.poll(quits).toBe(1);
 });
 
+test("a pad that disconnects while held, or opens Now Playing, stops the repeat", async ({ page }) => {
+  await page.clock.install();
+  await boot(page, { nowPlaying: PLAYING });
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 5000));
+  const pad = (kind: string, code = "") => emit(page, "gamepad-event", { kind, code });
+  const focused = page.locator(".xitem.focused");
+  for (const stop of [() => pad("disconnected"), () => pad("button_pressed", "LeftTrigger")]) {
+    await pad("button_pressed", "DPadDown");
+    await stop();
+    const at = await focused.innerText();
+    await page.clock.runFor(2000);
+    expect(await focused.innerText()).toBe(at);
+  }
+});
+
+test("a pad left idle does not dim the screen for someone on the keyboard", async ({ page }) => {
+  await page.clock.install();
+  await boot(page);
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 5000));
+  await page.keyboard.press("ArrowDown");
+  await emit(page, "idle");
+  await page.clock.runFor(1500);
+  await expect(page.getByTestId("screensaver")).toHaveCount(0);
+  await page.clock.runFor(61_000);
+  await expect(page.getByTestId("screensaver")).toHaveClass(/s-dim/); // nobody anywhere: still dims
+});
+
 test("reduced motion disables waves and slides, diagnostics are opt-in", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1280, height: 720 });

@@ -33,6 +33,7 @@
   let reduced = $state(false);
 
   let lastActive = Date.now();
+  let lastLocal = -Infinity; // last keyboard/mouse input, which the backend cannot see
   let lastTick = Date.now();
   // Ticks are 1 s apart; a gap this long means the machine was suspended, not that nobody was here.
   const RESUME_GAP_MS = 30_000;
@@ -103,12 +104,14 @@
   // input router navigates the XMB or a button underneath gets clicked. The pad does the
   // same through registerPadWake (saver.ts).
   function onWindowKey(e: KeyboardEvent) {
+    lastLocal = Date.now();
     if (wake()) {
       e.preventDefault();
       e.stopPropagation();
     }
   }
   function onWindowPointer() {
+    lastLocal = Date.now();
     wake();
   }
 
@@ -134,8 +137,10 @@
 
     const unsubs: Array<Promise<() => void>> = [
       // Backend idle detection (gamepad thread) — trust it when present.
+      // It only knows the pad: someone on the keyboard or mouse is not idle.
       listen("idle", () => {
-        if (!playing) lastActive = Math.min(lastActive, Date.now() - conf.idle_dim_secs * 1000);
+        const dimAt = Date.now() - conf.idle_dim_secs * 1000;
+        if (!playing && lastLocal < dimAt) lastActive = Math.min(lastActive, dimAt);
       }),
       listen("active", () => void wake()),
       // While a Steam game is in front the backend forwards no pad input and never goes idle,

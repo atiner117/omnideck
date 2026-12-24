@@ -109,7 +109,7 @@
       after: () => (npOpen = false),
     });
   });
-  function openNowPlaying() { if (nowCards.length) { npFocus = 0; npOpen = true; } }
+  function openNowPlaying() { holdStop(); if (nowCards.length) { npFocus = 0; npOpen = true; } }
   function npMove(d: number) { if (npActions.length) npFocus = clamp(npFocus + d, 0, npActions.length - 1); }
   function npActivate() { npActions[npFocus]?.run(); }
   // If the underlying card set empties (media stopped, app closed) while open, dismiss the overlay.
@@ -1161,9 +1161,6 @@
     },
   ];
   const topOverlay = () => OVERLAYS.find((o) => o.open());
-  // Single source of truth: is any modal/overlay open? Gates base navigation and stops
-  // hold-repeat the instant a modal opens (derives straight from the roster).
-  const anyModal = $derived(OVERLAYS.some((o) => o.open()));
 
   function onKey(e: KeyboardEvent) {
     // F5 retries a failed boot from anywhere (the panel's keyboard twin) — cheap and global,
@@ -1326,6 +1323,7 @@
       const p = e.payload;
       // A press on a blanked screen only wakes it; it must not launch the tile underneath.
       if (padWake() && p.kind !== "button_released") return;
+      if (p.kind === "disconnected") { holdStop(); return; } // no release follows: a held direction would repeat forever
       if (p.kind === "button_pressed") {
         const ov = topOverlay();
         if (ov) { ov.pad(p.code); return; }

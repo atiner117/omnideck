@@ -249,17 +249,23 @@ pub(crate) fn game_from(
     }
 }
 
+/// Where this Heroic keeps its Epic installs. Before it had its own legendary config dir it used
+/// the standalone legendary's; one that has its own never launches games from there.
+fn epic_installed_path(inst: &Install, config_home: Option<PathBuf>) -> PathBuf {
+    let own = inst.dir.join("legendaryConfig");
+    match config_home {
+        Some(c) if !inst.flatpak && !own.exists() => c.join("legendary/installed.json"),
+        _ => own.join("legendary/installed.json"),
+    }
+}
+
 /// Everything installed in one Heroic config dir.
 fn scan_install(inst: &Install) -> Vec<Game> {
     let d = &inst.dir;
     let hidden = read_json(&d.join("store/config.json")).map(|v| parse_hidden(&v)).unwrap_or_default();
     let timestamps = read_json(&d.join("store/timestamp.json")).unwrap_or_default();
     let images = d.join("images-cache");
-    let mut epic_installed = read_json(&d.join("legendaryConfig/legendary/installed.json"));
-    if epic_installed.is_none() && !inst.flatpak {
-        // Heroic before its bundled legendary config dir used the standalone legendary's.
-        epic_installed = config_home().and_then(|c| read_json(&c.join("legendary/installed.json")));
-    }
+    let epic_installed = read_json(&epic_installed_path(inst, config_home()));
     let stores = [
         (GameSource::Epic, epic_installed, "store_cache/legendary_library.json"),
         (GameSource::Gog, read_json(&d.join("gog_store/installed.json")), "store_cache/gog_library.json"),
@@ -322,6 +328,17 @@ mod tests {
         assert_eq!(gog.name, "The Witcher: Enhanced Edition", "GOG titles come from the library cache");
         let amazon = games.iter().find(|g| g.source == GameSource::Amazon).unwrap();
         assert_eq!(amazon.name, "Amazon Test Game");
+    }
+
+    #[test]
+    fn standalone_legendary_games_are_only_for_a_heroic_without_its_own_dir() {
+        let cfg = || Some(PathBuf::from("/cfg"));
+        let own = fixture().dir.join("legendaryConfig/legendary/installed.json");
+        assert_eq!(epic_installed_path(&fixture(), cfg()), own);
+        let old = Install { dir: PathBuf::from("/nonexistent/heroic"), flatpak: false };
+        assert_eq!(epic_installed_path(&old, cfg()), PathBuf::from("/cfg/legendary/installed.json"));
+        let flat = Install { flatpak: true, ..old };
+        assert!(epic_installed_path(&flat, cfg()).starts_with("/nonexistent"), "a Flatpak never sees ~/.config/legendary");
     }
 
     #[test]
