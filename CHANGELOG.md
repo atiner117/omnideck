@@ -395,6 +395,20 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **Coming back from a Steam game no longer lands on a blanked screen**: the screensaver heard
+  nothing while a game was in front and counted the whole session as idle. A game exiting, the
+  Guide button, window focus and a resume from suspend now reset it, and a pad press on a dimmed
+  or blanked screen only wakes it. Before, that press also launched the focused tile.
+- **Exit asks first**: the power menu opens on "Exit OmniDeck" / "Log out", so a double tap on
+  Power ended the session. It now has the same confirm step as Restart and Shut down.
+- **A failed `gamescopectl` call no longer leaves VRR off for a whole game**: the result is
+  tracked as unknown and sent again, with up to three immediate retries when turning VRR back on.
+- **Native and Flatpak Lutris side by side**: games were matched by `games.id`, a row number
+  private to each database, so different games hid each other. Flatpak games are now
+  `lutris:flatpak-<id>` (favorites pinned on a Flatpak Lutris game need re-pinning), and only a
+  game with the same slug and directory in both is listed once.
+- **Heroic games have a "last played"** (from Heroic's `store/timestamp.json`), so they show up
+  in Home recents and sort by recency.
 - **Explicit close ends a running Steam game**: Steam launches never sat in the launcher's own
   process-group registry (the `steam://rungameid` leader exits at once; the game lives under
   Steam's reaper), so the close-all (`Ctrl+Alt+End`, "Close & return") signalled every owned app

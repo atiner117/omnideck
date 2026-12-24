@@ -5,7 +5,9 @@
 // read-only; Lutris's own file is never opened by SQLite. One row per installed game becomes a
 // `Game` with:
 //   - id `lutris:<games.id>` — the numeric id `lutris lutris:rungameid/<id>` takes, and the id
-//     the hand-made `lutris:<N>` launcher tiles already use (see `library::dedupe_against_apps`);
+//     the hand-made `lutris:<N>` launcher tiles already use (see `library::dedupe_against_apps`).
+//     `games.id` is a row number private to each pga.db, so Flatpak games are
+//     `lutris:flatpak-<id>`: row 5 there is not the native install's row 5;
 //   - art from Lutris's own cache: `coverart/<slug>.jpg` (2:3 box) and `banners/<slug>.jpg`;
 //   - a launch argv of `lutris lutris:rungameid/<id>` (or the Flatpak equivalent) plus an env
 //     marker (`GAME_NAME` + `LUTRIS_GAME_UUID`, which Lutris stamps on the game's processes)
@@ -181,8 +183,8 @@ fn find_art(art_dirs: &[PathBuf], kind: &str, slug: &str) -> Option<String> {
 
 /// Build the `Game` for one row of one install.
 pub(crate) fn game_from_row(row: &Row, art_dirs: &[PathBuf], flatpak: bool) -> Game {
-    let source_id = row.id.to_string();
-    let uri = format!("lutris:rungameid/{source_id}");
+    let source_id = if flatpak { format!("flatpak-{}", row.id) } else { row.id.to_string() };
+    let uri = format!("lutris:rungameid/{}", row.id);
     let argv = if flatpak {
         vec!["flatpak".into(), "run".into(), FLATPAK_ID.into(), uri.clone()]
     } else {
@@ -219,24 +221,36 @@ pub struct Scan {
     pub errors: Vec<String>,
 }
 
-/// All installed Lutris games across native and Flatpak installs. A game id seen in an
-/// earlier (native) install is not repeated from a later one.
+/// All installed Lutris games across native and Flatpak installs.
 pub fn scan() -> Scan {
-    let mut out = Scan { games: Vec::new(), errors: Vec::new() };
+    let mut errors = Vec::new();
+    let mut found = Vec::new();
     for inst in installs() {
         match rows_from(&inst.db) {
-            Ok(rows) => {
-                for row in &rows {
-                    let g = game_from_row(row, &inst.art_dirs, inst.flatpak);
-                    if !out.games.iter().any(|x| x.id == g.id) {
-                        out.games.push(g);
-                    }
-                }
-            }
-            Err(e) => out.errors.push(e),
+            Ok(rows) => found.push((inst, rows)),
+            Err(e) => errors.push(e),
         }
     }
-    out
+    Scan { games: merge(&found), errors }
+}
+
+/// Games of every install. One imported into both Lutrises (same slug, same directory) is
+/// listed once, from the native install, which comes first. Row ids say nothing across databases.
+fn merge(found: &[(Install, Vec<Row>)]) -> Vec<Game> {
+    let mut games = Vec::new();
+    let mut native = std::collections::HashSet::new();
+    for (inst, rows) in found {
+        for row in rows {
+            let key = (row.slug.as_str(), row.directory.as_str());
+            if !inst.flatpak {
+                native.insert(key);
+            } else if !row.directory.is_empty() && native.contains(&key) {
+                continue;
+            }
+            games.push(game_from_row(row, &inst.art_dirs, inst.flatpak));
+        }
+    }
+    games
 }
 
 #[cfg(test)]
@@ -291,7 +305,31 @@ mod tests {
         let fp = game_from_row(&row, &[], true);
         let LaunchSpec::Command { argv, .. } = &fp.launch else { panic!() };
         assert_eq!(argv, &["flatpak", "run", "net.lutris.Lutris", "lutris:rungameid/5"]);
-        assert_eq!(fp.id, g.id, "same game, same id, whichever install it came from");
+        assert_eq!(fp.id, "lutris:flatpak-5", "row ids are per database, so the ids must differ");
+    }
+
+    #[test]
+    fn native_and_flatpak_games_sharing_a_row_id_are_both_listed() {
+        let install = |flatpak: bool, rows: &[(i64, &str, &str)]| {
+            let rows = rows.iter().map(|&(id, slug, directory)| Row {
+                id,
+                name: slug.into(),
+                slug: slug.into(),
+                runner: "wine".into(),
+                service: String::new(),
+                directory: directory.into(),
+                lastplayed: 0,
+            });
+            (Install { db: PathBuf::new(), art_dirs: Vec::new(), flatpak }, rows.collect())
+        };
+        let games = merge(&[
+            install(false, &[(1, "hades", "/games/hades"), (2, "celeste", "")]),
+            // Row 1 is another game; row 2 is the native "hades" again; "celeste" has no directory
+            // to prove it is the same install, so it stays.
+            install(true, &[(1, "tunic", "/games/tunic"), (2, "hades", "/games/hades"), (3, "celeste", "")]),
+        ]);
+        let ids: Vec<&str> = games.iter().map(|g| g.id.as_str()).collect();
+        assert_eq!(ids, ["lutris:1", "lutris:2", "lutris:flatpak-1", "lutris:flatpak-3"]);
     }
 
     #[test]

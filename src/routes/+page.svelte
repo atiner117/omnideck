@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import * as api from "$lib/backend";
+  import { padWake } from "$lib/saver";
   import type { App, Game, Config, Capability, MediaInfo, Settings, LiveApp } from "$lib/backend";
   import { clamp, railWindow } from "$lib/nav";
   import { mintLaunchId, baseId } from "$lib/launchId";
@@ -806,19 +807,22 @@
   let powerFocus = $state(0);
   let confirmAct = $state<{ key: string; label: string } | null>(null);
   let formOpen = $state(false); // custom-launcher form ($lib/LauncherForm.svelte owns the fields)
+  const powerLabel = (p: (typeof POWER)[number]) => (p.key === "exit" && inSession ? "Log out" : p.label);
   function openPower() { holdStop(); powerOpen = true; powerFocus = 0; }
   function powerMove(d: number) { powerFocus = clamp(powerFocus + d, 0, POWER.length - 1); }
   function powerActivate() {
     holdStop(); // stop any in-progress hold-repeat when moving to the confirm/exit step
     const key = POWER[powerFocus].key;
     powerOpen = false;
-    if (key === "exit") api.quit().catch((e) => reportError("Couldn't exit", e));
-    else if (key === "suspend") api.powerAction("suspend").catch((e) => reportError("Suspend failed", e));
-    else confirmAct = { key, label: POWER[powerFocus].label };
+    // Exit is the row the menu opens on, so it needs the confirm step too: without it a double
+    // tap on the Power tile ended the session.
+    if (key === "suspend") api.powerAction("suspend").catch((e) => reportError("Suspend failed", e));
+    else confirmAct = { key, label: powerLabel(POWER[powerFocus]) };
   }
   function doConfirm() {
     if (!confirmAct) return;
-    api.powerAction(confirmAct.key).catch((e) => reportError("Power action failed", e));
+    if (confirmAct.key === "exit") api.quit().catch((e) => reportError("Couldn't exit", e));
+    else api.powerAction(confirmAct.key).catch((e) => reportError("Power action failed", e));
     confirmAct = null;
   }
   // LauncherForm hands back the built App; the page owns persistence and the collision toast.
@@ -1320,6 +1324,8 @@
     api.onMediaChanged((e) => applyMedia(e.payload)).then((u) => off.push(u));
     api.onGamepad((e) => {
       const p = e.payload;
+      // A press on a blanked screen only wakes it; it must not launch the tile underneath.
+      if (padWake() && p.kind !== "button_released") return;
       if (p.kind === "button_pressed") {
         const ov = topOverlay();
         if (ov) { ov.pad(p.code); return; }
@@ -1639,7 +1645,7 @@
         {#each POWER as p, i}
           <button type="button" class="crow" class:focused={i === powerFocus} onmouseenter={() => (powerFocus = i)} onclick={() => { powerFocus = i; powerActivate(); }}>
             <span class="cicon" style="background:#22304a"><Icon name={p.icon} /></span>
-            <span class="cname">{p.key === "exit" && inSession ? "Log out" : p.label}</span>
+            <span class="cname">{powerLabel(p)}</span>
           </button>
         {/each}
       </div>
@@ -1650,7 +1656,10 @@
   {#if confirmAct}
     <Modal labelledby="dlg-confirm" backdropLabel="Cancel" showClose={false} onclose={() => (confirmAct = null)}>
       <h2 id="dlg-confirm">{confirmAct.label}?</h2>
-      <p class="wlead">This will {confirmAct.key === "reboot" ? "restart" : "shut down"} the computer.</p>
+      <p class="wlead">
+        {#if confirmAct.key === "exit"}This will close OmniDeck{inSession ? " and end the session" : ""}.
+        {:else}This will {confirmAct.key === "reboot" ? "restart" : "shut down"} the computer.{/if}
+      </p>
       <div class="confirm-btns">
         <button class="cbtn" onclick={() => (confirmAct = null)}>Cancel</button>
         <button class="cbtn danger" onclick={doConfirm}>{confirmAct.label}</button>

@@ -31,7 +31,9 @@
 //     line is the only honest answer to "what do we restore?". No flag → nothing to do;
 //   * a window we cannot identify (no pid, a game a running Lutris took over, a namespaced
 //     pid) counts as a game: VRR is never taken away from something that might need it;
-//   * VRR is restored only if WE turned it off, and on exit (lib.rs RunEvent::Exit).
+//   * VRR is restored only if WE touched it, and on exit (lib.rs RunEvent::Exit). A
+//     gamescopectl call that fails or times out leaves the state unknown, never assumed: the
+//     next reconcile sends the wanted value again, and a failed restore is retried at once.
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -91,16 +93,27 @@ fn want_off(front: Front, idle: bool, games_only: bool) -> bool {
     }
 }
 
+/// gamescope's adaptive sync as far as we know. The convar cannot be read back, so this is what
+/// the last `gamescopectl` call confirmed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Vrr {
+    /// On: as gamescope was started, or restored by us.
+    On,
+    /// Off because of us (so the restore is ours to do).
+    Off,
+    /// The last call failed or timed out; it may or may not have taken effect.
+    Unknown,
+}
+
 struct State {
-    /// VRR is off because of us (so the restore is ours to do).
-    engaged: bool,
+    vrr: Vrr,
     /// The frontend reported the blank stage (idle power save).
     idle: bool,
     /// Exit has run: never turn VRR off again.
     exiting: bool,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { engaged: false, idle: false, exiting: false });
+static STATE: Mutex<State> = Mutex::new(State { vrr: Vrr::On, idle: false, exiting: false });
 
 /// `[display] vrr_games_only`, read once when the watcher starts (a relaunch applies changes,
 /// like `[input]`). False until then, so outside a session only idle power save acts.
@@ -112,6 +125,10 @@ const CTL_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Focus flips several times while the switcher hides/shows windows; act once it settles.
 const SETTLE: Duration = Duration::from_millis(250);
+
+/// A failed restore would leave a game without VRR until the next focus change: try again.
+const RESTORE_RETRIES: u32 = 3;
+const RETRY_DELAY: Duration = Duration::from_secs(1);
 
 /// Does this gamescope command line enable adaptive sync? Pure, so it is unit-testable.
 fn has_adaptive_sync_flag<S: AsRef<str>>(args: &[S]) -> bool {
@@ -183,47 +200,60 @@ fn set_adaptive_sync(on: bool) -> bool {
     }
 }
 
-/// Bring gamescope's VRR in line with the front window and the idle state. Returns whether
-/// VRR is now off because of us.
+/// Send the wanted VRR state unless gamescope already confirmed it. Returns whether a call was
+/// made and succeeded. `send` is `set_adaptive_sync`, injected so the state logic is testable.
+fn apply(st: &mut State, off: bool, send: impl FnOnce(bool) -> bool) -> bool {
+    let want = if off { Vrr::Off } else { Vrr::On };
+    if st.vrr == want {
+        return false;
+    }
+    let ok = send(!off);
+    st.vrr = if ok { want } else { Vrr::Unknown };
+    ok
+}
+
+/// Bring gamescope's VRR in line with the front window and the idle state. Returns false when
+/// VRR should be on but gamescope did not confirm it, i.e. the caller should try again.
 fn reconcile(st: &mut State, why: &str) -> bool {
     if st.exiting || !controllable() {
-        return st.engaged;
+        return true;
     }
     let front = crate::switcher::front_kind();
     let off = want_off(front, st.idle, GAMES_ONLY.load(Ordering::Relaxed));
-    if off && !st.engaged {
-        if set_adaptive_sync(false) {
-            st.engaged = true;
-            tracing::info!("vrr: off ({front:?} in front, {why})");
+    if apply(st, off, set_adaptive_sync) {
+        tracing::info!("vrr: {} ({front:?} in front, {why})", if off { "off" } else { "on" });
+    }
+    off || st.vrr == Vrr::On
+}
+
+/// Reconcile, retrying a failed restore. The lock is dropped between tries and the front window
+/// is read afresh each time, so a retry follows whatever is in front by then.
+fn settle(why: &str) {
+    for attempt in 0..=RESTORE_RETRIES {
+        if attempt > 0 {
+            std::thread::sleep(RETRY_DELAY);
         }
-    } else if !off && st.engaged {
-        // Clear the flag even if the restore fails: a later retry has nothing better to go
-        // on, and gamescope exits with the session anyway.
-        st.engaged = false;
-        if set_adaptive_sync(true) {
-            tracing::info!("vrr: on ({front:?} in front, {why})");
+        if reconcile(&mut crate::sync::lock_or_recover(&STATE, "power_save.state"), why) {
+            return;
         }
     }
-    st.engaged
+    tracing::warn!("vrr: could not turn adaptive sync back on; trying again at the next focus change");
 }
 
 /// Idle power save from the frontend: `on` at the blank stage, `off` on input. Idempotent:
 /// the frontend may repeat either call. Returns whether VRR is now off because of us.
 pub fn set(on: bool) -> bool {
-    let mut st = crate::sync::lock_or_recover(&STATE, "power_save.state");
-    st.idle = on;
-    reconcile(&mut st, if on { "idle" } else { "input" })
+    crate::sync::lock_or_recover(&STATE, "power_save.state").idle = on;
+    settle(if on { "idle" } else { "input" });
+    crate::sync::lock_or_recover(&STATE, "power_save.state").vrr == Vrr::Off
 }
 
-/// Exit: hand VRR back if we took it, and never take it again.
+/// Exit: hand VRR back if we took it (or may have), and never take it again.
 pub fn restore_on_exit() {
     let mut st = crate::sync::lock_or_recover(&STATE, "power_save.state");
     st.exiting = true;
-    if st.engaged {
-        st.engaged = false;
-        if set_adaptive_sync(true) {
-            tracing::info!("vrr: on (exit)");
-        }
+    if apply(&mut st, false, set_adaptive_sync) {
+        tracing::info!("vrr: on (exit)");
     }
 }
 
@@ -276,11 +306,7 @@ fn watch() -> Result<(), Box<dyn std::error::Error>> {
     conn.flush()?;
     let is_focus = |ev: &Event| matches!(ev, Event::PropertyNotify(p) if p.atom == focused || p.atom == apps);
 
-    let reconcile_now = |why: &str| {
-        let mut st = crate::sync::lock_or_recover(&STATE, "power_save.state");
-        reconcile(&mut st, why);
-    };
-    reconcile_now("start");
+    settle("start");
     tracing::info!("vrr: following the focused window (adaptive sync only while a game is in front)");
     loop {
         if !is_focus(&conn.wait_for_event()?) {
@@ -295,13 +321,13 @@ fn watch() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        reconcile_now("focus");
+        settle("focus");
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{classify, has_adaptive_sync_flag, is_gamescope, want_off, Front, FrontFacts};
+    use super::{apply, classify, has_adaptive_sync_flag, is_gamescope, want_off, Front, FrontFacts, State, Vrr};
 
     #[test]
     fn gamescope_is_found_by_argv0_not_comm() {
@@ -355,6 +381,24 @@ mod tests {
         assert!(!want_off(Front::Deck, false, false));
         assert!(want_off(Front::Deck, true, false));
         assert!(!want_off(Front::App, true, false));
+    }
+
+    #[test]
+    fn a_failed_call_is_sent_again_instead_of_being_assumed_done() {
+        let mut st = State { vrr: Vrr::On, idle: false, exiting: false };
+        assert!(!apply(&mut st, false, |_| panic!("already on: nothing to send")));
+        assert!(apply(&mut st, true, |on| !on));
+        assert_eq!(st.vrr, Vrr::Off);
+        assert!(!apply(&mut st, true, |_| panic!("already off: nothing to send")));
+        // The restore fails: unknown, so the next try sends it again.
+        assert!(!apply(&mut st, false, |_| false));
+        assert_eq!(st.vrr, Vrr::Unknown);
+        assert!(apply(&mut st, false, |on| on));
+        assert_eq!(st.vrr, Vrr::On);
+        // An "off" that timed out may still have landed: a game must get an explicit "on".
+        assert!(!apply(&mut st, true, |_| false));
+        assert!(apply(&mut st, false, |on| on));
+        assert_eq!(st.vrr, Vrr::On);
     }
 
     #[test]
