@@ -9,7 +9,7 @@ pkgdesc="10-foot, controller-first media & game launcher for Linux"
 arch=('x86_64')
 url="https://github.com/atiner117/omnideck"
 license=('GPL-3.0-or-later')
-# Cargo manages LTO via its release profile; layering makepkg's C-level -flto on top is
+# build() turns on Rust's own ThinLTO; layering makepkg's C-level -flto on top is
 # redundant for a Rust package and breaks `ring`'s separately-compiled asm at link time on
 # LTO-forcing distros (CachyOS, etc.). No-op on stock Arch (LTO off by default).
 # !debug: no -debug split package (release cargo builds carry no useful symbols, and the
@@ -39,6 +39,8 @@ b2sums=('SKIP')
 build() {
   cd "$pkgname-$pkgver"
   bun install --frozen-lockfile
+  # Smaller binary for the package only: too slow to rebuild for src-tauri/Cargo.toml's profile.
+  export CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
   bun run tauri build --no-bundle
 }
 

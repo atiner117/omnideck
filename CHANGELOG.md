@@ -304,6 +304,11 @@ All notable changes to OmniDeck are documented here. Format follows
   real Steam launch/return, suspend, SDDM login (see `M2-SESSION-TEST.md` §0.5).
 
 ### Changed
+- **The Waves wallpaper is a still image where the webview paints on the CPU** (NVIDIA without
+  `OMNIDECK_GPU_COMPOSITING=1`, or no GPU). Drifting there cost 1-3 CPU cores for as long as the
+  deck was on screen. With GPU compositing it still drifts.
+- **Smaller binary**: release builds are stripped (30 MB -> 21.4 MB), and the AUR package also
+  uses ThinLTO (18.2 MB).
 - **Privacy: no network call you didn't ask for.** Web-tile icon fetching is now opt-in
   (`settings.fetch_remote_icons`, default off; Settings → Privacy → *Fetch site icons*) and
   the Google s2 favicon fallback is gone — with it on, only DuckDuckGo's icon service and the

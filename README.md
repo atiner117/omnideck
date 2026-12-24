@@ -136,7 +136,8 @@ profiles when the hardware can handle it.
   `GAMESCOPE_FLAGS="-W 3840 -H 2160 -r 144 -O HDMI-A-1"` instead. If `session.conf`
   hands off to a custom wrapper, set the mode there. Check `session display mode:` in the
   startup log for the actual session rate. `F3` or clicking the clock shows webview frame
-  timing, not panel Hz. Waves follow compositor timing and stop under reduced motion.
+  timing, not panel Hz. Waves follow compositor timing and stop under reduced motion,
+  and are a still image where the webview paints on the CPU (NVIDIA by default, or no GPU).
   On NVIDIA, software compositing can limit UI cadence. If WebKitGTK supports shared-memory
   rendering, test these three variables together in a temporary launch before persisting them.
   Do not enable the DMA-BUF path alone: some drivers show a blank window. Keep a second login

@@ -2,4 +2,8 @@
 import type { Gpu } from "./Gpu";
 import type { Tier } from "./Tier";
 
-export type Capability = { tier: Tier, gpus: Array<Gpu>, render_nodes: Array<string>, drm_cards: Array<string>, kms_connectors: Array<string>, kms_active: boolean, vulkan_icds: Array<string>, has_real_gpu: boolean, nvidia_present: boolean, nvidia_modeset_loaded: boolean, gamescope: boolean, gamescope_session_plus: boolean, cage: boolean, diagnostics: Array<string>, };
+export type Capability = { tier: Tier, gpus: Array<Gpu>, render_nodes: Array<string>, drm_cards: Array<string>, kms_connectors: Array<string>, kms_active: boolean, vulkan_icds: Array<string>, has_real_gpu: boolean, nvidia_present: boolean, nvidia_modeset_loaded: boolean, 
+/**
+ * The webview paints on the CPU, so anything that never stops animating costs whole cores.
+ */
+software_paint: boolean, gamescope: boolean, gamescope_session_plus: boolean, cage: boolean, diagnostics: Array<string>, };

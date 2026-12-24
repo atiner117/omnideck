@@ -229,6 +229,7 @@ export function defaultBackend(): Backend {
       vulkan_icds: ["/usr/share/vulkan/icd.d/nvidia_icd.json"],
       has_real_gpu: true,
       nvidia_present: true,
+      software_paint: false,
       nvidia_modeset_loaded: true,
       gamescope: true,
       gamescope_session_plus: false,

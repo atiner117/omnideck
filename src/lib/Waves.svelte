@@ -1,8 +1,9 @@
 <!-- Live wallpaper: the PSP/XMB-style wave — two accent-tinted silk ribbons drifting across
      the lower half. The motion is a pure CSS transform on static SVGs (no per-frame JS), so
-     it follows the compositor's cadence. A short startup probe watches requestAnimationFrame:
-     if most frames take >24 ms (software paint at 4K on NVIDIA), it swaps the SVGs for one
-     canvas snapshot so the wallpaper stops repainting on every input. Paused while hidden;
+     it follows the compositor's cadence. Where the webview paints on the CPU (`software`) the
+     drift would keep whole cores busy for as long as the deck is on screen, so it is one canvas
+     snapshot instead. A short startup probe watches requestAnimationFrame and does the same if
+     most frames take >24 ms. Paused while hidden;
      static under prefers-reduced-motion. Sits between the base color/image and the fade. -->
 <script lang="ts">
   import { onMount } from "svelte";
@@ -12,9 +13,10 @@
   // `concealed`: fade the wave out (and stop its drift) while a game's hero art is the
   // background, so the ribbons never paint over the artwork. Kept mounted so the startup
   // frame probe and the canvas fallback are not redone on every focus change.
-  let { accent, concealed = false }: { accent: string; concealed?: boolean } = $props();
+  let { accent, concealed = false, software = false }: { accent: string; concealed?: boolean; software?: boolean } = $props();
   let paused = $state(false);
-  let limited = $state(false);
+  let slowFrames = $state(false);
+  const limited = $derived(software || slowFrames);
   let cache: HTMLCanvasElement | undefined = $state();
 
   $effect(() => {
@@ -48,13 +50,13 @@
       if (last && time - last > 24) slow++;
       last = time;
       if (++samples < 13) frame = requestAnimationFrame(sample);
-      else limited = slow >= 8;
+      else slowFrames = slow >= 8;
     };
     const sync = () => {
       paused = document.hidden;
       cancelAnimationFrame(frame);
       last = 0;
-      if (!paused && samples < 13 && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      if (!paused && !software && samples < 13 && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
         frame = requestAnimationFrame(sample);
       }
     };
