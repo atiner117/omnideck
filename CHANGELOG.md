@@ -452,6 +452,15 @@ All notable changes to OmniDeck are documented here. Format follows
 - **Boot**: the library scan no longer runs on the window's main thread.
 - **Pad**: a controller that disconnects with a direction held no longer scrolls forever, and
   opening Now Playing stops a held direction.
+- **Guide works in every app and game**: in Flatpak apps, in Lutris games run through umu, in
+  windows that state no process id, and in apps opened by a script that then ends, Guide did
+  nothing and there was no way Home without a keyboard. A window's app is now looked up at the X
+  server instead of taken from the window. Over a window OmniDeck did not open, Guide goes Home
+  and the next tap goes back; a running Steam game is still left in front. An app counts as
+  running for as long as it has a window, so its card and "Close" stay too.
+- **The controller no longer types into games**: in `games` tiles and imported games, which read
+  the controller themselves, the sticks and buttons also arrived as arrow keys and mouse. The
+  windows of Lutris and Heroic themselves and web tiles still get them.
 - **Keyboard and mouse**: an idle controller no longer dims the screen under someone typing.
 - **VRR**: a tile without a `category` that shows under Games counts as a game, and if the focus
   watcher loses its X connection VRR is turned back on while it reconnects.

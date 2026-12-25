@@ -26,6 +26,11 @@ pub struct LiveApp {
     #[serde(skip)]
     #[cfg_attr(test, ts(skip))]
     pub game: bool,
+    /// Empty while the launched process lives. Once it has exited: the group's surviving
+    /// processes with their start times, which then prove the group is still ours.
+    #[serde(skip)]
+    #[cfg_attr(test, ts(skip))]
+    pub survivors: Vec<(u32, u64)>,
 }
 
 /// ALL still-running launched apps. The switcher matches session windows to these groups
@@ -129,13 +134,19 @@ fn group_verified(group: u32) -> bool {
     if group == 0 {
         return false; // pgid 0 means "our own group" to kill(2) — never a valid target
     }
-    let Some(recorded) = crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS")
+    let Some((recorded, survivors)) = crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS")
         .iter()
         .find(|a| a.group == group)
-        .map(|a| a.starttime)
+        .map(|a| (a.starttime, a.survivors.clone()))
     else {
         return false;
     };
+    // The leader has exited and others carry on (`follow_survivors`). The kernel does not hand
+    // out a number that is still in use as a group id, so one recorded process that is alive
+    // and still in the group proves that the group is the one we launched.
+    if survivors.iter().any(|&(p, st)| proc_start_time(p) == Some(st) && crate::switcher::pgid_of(p) == group) {
+        return true;
+    }
     match proc_start_time(group) {
         // 0 = start time was unreadable at launch (the leader raced away between spawn and the
         // /proc read). This one case degrades to a liveness check, so it is NOT recycle-proof;
@@ -199,6 +210,7 @@ pub(crate) fn track_group_for_test(group: u32) {
         id: None,
         starttime: proc_start_time(group).unwrap_or(0),
         game: false,
+        survivors: Vec::new(),
     });
 }
 
@@ -245,21 +257,97 @@ pub fn watch_child(
         // STOP/CONT/TERM is checked against (group_verified).
         starttime: proc_start_time(pid).unwrap_or(0),
         game,
+        survivors: Vec::new(),
     });
     // The frontend correlates Now Playing entries by this launch id (the tile id), falling back
     // to the name for any legacy caller, so two same-named launchables don't clobber on exit.
     let exit_key = id.unwrap_or_else(|| name.clone());
     let _ = app.emit("app-launched", name);
     std::thread::spawn(move || {
-        let _ = child.wait();
+        // Windows only tell us something where OmniDeck manages them.
+        let watch_windows = crate::switcher::session_ok();
+        let had_window = if watch_windows { wait_noting_window(&mut child, spawned) } else { let _ = child.wait(); false };
+        let quick = spawned.elapsed() < HANDOFF_WINDOW;
+        let carried_on = watch_windows
+            && follow_survivors(pid, had_window, STARTER_GRACE, std::time::Duration::from_millis(500), crate::switcher::has_window);
         // Clear only if a newer launch hasn't already replaced us as the current app.
         crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS").retain(|a| a.group != pid);
         crate::switcher::forget_recent(pid);
-        if let Some(marker) = handoff.filter(|_| spawned.elapsed() < HANDOFF_WINDOW) {
+        if let Some(marker) = handoff.filter(|_| quick && !carried_on) {
             follow_handoff(&marker, &exit_key);
         }
         let _ = app.emit("app-exited", exit_key);
     });
+}
+
+/// How long the program behind a starter may take to show its window once the starter is gone.
+const STARTER_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Wait for `child` to exit. Returns whether its group ever had a window.
+fn wait_noting_window(child: &mut std::process::Child, spawned: std::time::Instant) -> bool {
+    while matches!(child.try_wait(), Ok(None)) {
+        if crate::switcher::has_window(child.id()) {
+            let _ = child.wait();
+            return true;
+        }
+        let early = spawned.elapsed() < HANDOFF_WINDOW;
+        std::thread::sleep(std::time::Duration::from_millis(if early { 250 } else { 1000 }));
+    }
+    false
+}
+
+/// The launched process has exited. If it was only a starter (a wrapper script, a launcher that
+/// forks), the real program is still in its group: return once THAT is over, and whether it had
+/// a window. Dropping the app at the starter's exit left its window owned by nobody: Guide and
+/// the pad did nothing in it, and close-all could not reach it.
+///
+/// The window decides, not the processes: many apps leave helpers behind when they quit
+/// (wineserver, a crash reporter), and those must not keep a card on Home for good. `grace` is
+/// for a first window; the gap between two (splash screen, launcher, game) gets a third of it.
+fn follow_survivors(
+    group: u32,
+    mut had_window: bool,
+    grace: std::time::Duration,
+    tick: std::time::Duration,
+    has_window: impl Fn(u32) -> bool,
+) -> bool {
+    let (mut carried_on, mut since) = (false, std::time::Instant::now());
+    loop {
+        let survivors = crate::switcher::group_members(group);
+        if survivors.is_empty() {
+            return carried_on;
+        }
+        if let Some(app) = crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS")
+            .iter_mut()
+            .find(|a| a.group == group)
+        {
+            app.survivors = survivors;
+        }
+        if has_window(group) {
+            if !carried_on {
+                tracing::info!("watchdog: the starter of group {group} exited, its app carries on");
+            }
+            (carried_on, had_window, since) = (true, true, std::time::Instant::now());
+        } else if since.elapsed() >= if had_window { grace / 3 } else { grace } {
+            return carried_on;
+        }
+        std::thread::sleep(tick);
+    }
+}
+
+/// Does a game tile's window need the navpad's mouse and keys after all? A game reads the
+/// controller itself, but these are made for a mouse: Lutris and Heroic themselves, as opposed
+/// to a game they run, and web pages (a cloud gaming site).
+pub(crate) fn needs_mouse(pid: u32) -> bool {
+    std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|c| cmdline_needs_mouse(&c))
+}
+
+fn cmdline_needs_mouse(cmdline: &[u8]) -> bool {
+    static LAUNCHERS: std::sync::LazyLock<GameMarker> = std::sync::LazyLock::new(|| {
+        GameMarker::new(&["lutris", "heroic", "heroic-games-launcher/app.asar"], Vec::new())
+    });
+    let web = |arg: &[u8]| arg.strip_prefix(b"--app=").unwrap_or(arg).starts_with(b"http");
+    LAUNCHERS.is_launcher_cmdline(cmdline) || cmdline.split(|&b| b == 0).any(web)
 }
 
 /// A launcher child that exits sooner than this after spawn may have handed its game off.
@@ -855,6 +943,67 @@ mod tests {
             signal_pid_verified(p, st, libc::SIGKILL); // test cleanup only
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A tile whose command starts the real program and then ends. The group used to be dropped
+    /// with the starter, although its app was on screen: Guide and close-all lost it.
+    #[test]
+    fn an_app_outlives_the_starter_that_launched_it() {
+        use super::{follow_survivors, group_verified, live_groups, signal_group_verified};
+        use std::os::unix::process::CommandExt;
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        use std::time::{Duration, Instant};
+        let _serial = crate::sync::lock_or_recover(&TEST_REGISTRIES, "watchdog.TEST_REGISTRIES");
+        let start = |script: &str| {
+            let mut c = std::process::Command::new("sh")
+                .args(["-c", script]).process_group(0).stdin(std::process::Stdio::null()).spawn().expect("spawn sh");
+            super::track_group_for_test(c.id());
+            c.wait().expect("starter exit"); // reaped: only the survivors can vouch for the group
+            c.id()
+        };
+        let tick = Duration::from_millis(5);
+
+        let group = start("sleep 30 & exit 0");
+        assert!(!group_verified(group), "control: without its leader the group is unknown");
+        let window = std::sync::Arc::new(AtomicBool::new(true));
+        let w = window.clone();
+        let follower = std::thread::spawn(move || {
+            follow_survivors(group, false, Duration::from_secs(20), tick, |_| w.load(SeqCst))
+        });
+        assert!(wait_for(|| group_verified(group)), "the surviving app is not recognized");
+        assert!(live_groups().contains(&group) && !follower.is_finished());
+        assert!(signal_group_verified(group, libc::SIGTERM), "close must reach it");
+        assert!(follower.join().unwrap(), "it had a window");
+        assert!(!group_verified(group));
+        super::forget_group_for_test(group);
+
+        // Helpers that stay behind without a window do not keep the app alive.
+        let group = start("sleep 30 & exit 0");
+        let began = Instant::now();
+        assert!(!follow_survivors(group, true, Duration::from_millis(300), tick, |_| false));
+        assert!(began.elapsed() < Duration::from_millis(280), "a closed app gets a third of the grace");
+        assert!(signal_group_verified(group, libc::SIGKILL));
+        super::forget_group_for_test(group);
+
+        // The usual exit, with nobody left, is reported at once.
+        let group = start("exit 0");
+        let began = Instant::now();
+        assert!(!follow_survivors(group, true, Duration::from_secs(20), tick, |_| true));
+        assert!(began.elapsed() < Duration::from_secs(2));
+        super::forget_group_for_test(group);
+    }
+
+    #[test]
+    fn only_launchers_and_web_pages_need_the_mouse_in_a_game_tile() {
+        use super::cmdline_needs_mouse;
+        assert!(cmdline_needs_mouse(b"/usr/bin/python3\0/usr/bin/lutris\0"));
+        assert!(cmdline_needs_mouse(b"/opt/Heroic/heroic\0--no-gui\0"));
+        assert!(cmdline_needs_mouse(b"/opt/brave/brave\0--app=https://www.xbox.com/play\0"));
+        assert!(cmdline_needs_mouse(b"/usr/lib/firefox/firefox\0--kiosk\0https://play.geforcenow.com\0"));
+        assert!(!cmdline_needs_mouse(b"Z:\\games\\lutris\\Game.exe\0-windowed\0"));
+        assert!(!cmdline_needs_mouse(b"/usr/bin/retroarch\0--fullscreen\0"));
+        assert!(!cmdline_needs_mouse(b""));
+        assert!(!super::needs_mouse(std::process::id()));
     }
 
     fn lutris_marker(name: &str) -> GameMarker {
