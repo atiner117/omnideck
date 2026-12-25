@@ -84,6 +84,254 @@ pub fn emit_synthetic_button(handle: &tauri::AppHandle, code: &str) {
     }
 }
 
+/// Set to `1` to accept virtual (uinput) pads even while a physical pad is connected — the
+/// nested-session harness drives OmniDeck with its own uinput pad (examples/virtual-pad.rs).
+const ALLOW_VIRTUAL_PADS_ENV: &str = "OMNIDECK_ALLOW_VIRTUAL_PADS";
+
+/// One evdev input device as sysfs describes it: the kernel name plus USB-style ids, and
+/// whether it hangs off `/devices/virtual/input/` (uinput — Steam Input's "Microsoft X-Box 360
+/// pad 0", InputPlumber, our own harness pad) rather than real hardware.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct InputDev {
+    name: String,
+    vendor: Option<u16>,
+    product: Option<u16>,
+    is_virtual: bool,
+}
+
+/// Does a RESOLVED sysfs path (`realpath /sys/class/input/eventN`) belong to a virtual
+/// device? uinput devices are parented at `/sys/devices/virtual/input/inputN`; real pads sit
+/// under their bus (`/sys/devices/pci…/usb…`, `…/bluetooth/…`, `…/hid…`). BlueZ's userspace
+/// HID puts real Bluetooth pads under `/sys/devices/virtual/misc/uhid/`, so matching all of
+/// `/devices/virtual/` would drop them.
+fn is_virtual_sysfs_path(resolved: &std::path::Path) -> bool {
+    resolved
+        .to_string_lossy()
+        .contains("/devices/virtual/input/")
+}
+
+/// Every `eventN` under `class_dir` (normally `/sys/class/input`), resolved and identified.
+/// Unreadable entries are skipped — this only ever narrows what we filter, never widens it.
+fn scan_input_devices(class_dir: &std::path::Path) -> Vec<InputDev> {
+    let Ok(rd) = std::fs::read_dir(class_dir) else {
+        return Vec::new();
+    };
+    let hex_id = |dev: &std::path::Path, f: &str| -> Option<u16> {
+        let s = std::fs::read_to_string(dev.join("id").join(f)).ok()?;
+        u16::from_str_radix(s.trim(), 16).ok()
+    };
+    let mut out = Vec::new();
+    for e in rd.flatten() {
+        if !e.file_name().to_string_lossy().starts_with("event") {
+            continue;
+        }
+        let Ok(resolved) = std::fs::canonicalize(e.path()) else {
+            continue;
+        };
+        // eventN/device -> the parent inputN node, which carries name and id/.
+        let dev = e.path().join("device");
+        let Ok(name) = std::fs::read_to_string(dev.join("name")) else {
+            continue;
+        };
+        out.push(InputDev {
+            name: name.trim_end_matches('\n').to_string(),
+            vendor: hex_id(&dev, "vendor"),
+            product: hex_id(&dev, "product"),
+            is_virtual: is_virtual_sysfs_path(&resolved),
+        });
+    }
+    out
+}
+
+/// Is the gilrs pad `(os_name, vendor, product)` ONLY backed by virtual evdev devices?
+/// gilrs does not expose the device path, so match by kernel name + ids. Ambiguity resolves
+/// toward "physical": a pad is virtual only when at least one device matches and every
+/// match is virtual, so a real pad that happens to share a name is never dropped.
+fn pad_is_virtual(
+    name: &str,
+    vendor: Option<u16>,
+    product: Option<u16>,
+    devs: &[InputDev],
+) -> bool {
+    let id_ok =
+        |want: Option<u16>, got: Option<u16>| want.is_none() || got.is_none() || want == got;
+    let mut matches = devs
+        .iter()
+        .filter(|d| d.name == name && id_ok(vendor, d.vendor) && id_ok(product, d.product))
+        .peekable();
+    matches.peek().is_some() && matches.all(|d| d.is_virtual)
+}
+
+/// Drop events from a virtual pad while a physical one is connected. Steam Input re-emits
+/// the physical pad it is reading through a uinput "Microsoft X-Box 360 pad 0"; gilrs opens
+/// both, so every Steam-forwarded press arrived twice (r2d2 couch box) — and a doubled Guide
+/// tap is two `guide-tap`s, i.e. the deck opening and closing again. A virtual pad that is
+/// the ONLY pad (InputPlumber on a handheld hides the real device behind one) still works,
+/// and `OMNIDECK_ALLOW_VIRTUAL_PADS=1` keeps them all.
+fn ignore_virtual_pad(is_virtual: bool, any_physical: bool, allow_virtual: bool) -> bool {
+    is_virtual && any_physical && !allow_virtual
+}
+
+/// Below this an axis (or analog button) counts as centred. Under every downstream deadzone
+/// (navpad pointer 0.15, navpad stick release 0.35, frontend stick 0.6), so the event that
+/// brings an axis under it reads as "neutral" everywhere it lands.
+const AXIS_REST: f32 = 0.1;
+
+/// One control on a pad whose press/deflection was delivered downstream and has not yet been
+/// released/centred.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Control {
+    Button(gilrs::Button),
+    Analog(gilrs::Button),
+    Axis(gilrs::Axis),
+}
+
+/// The part of a gilrs event the source filter needs. gilrs events carry an `ev::Code` with
+/// no public constructor, so the filter works on this instead and stays unit-testable.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum PadInput {
+    Press(gilrs::Button),
+    Release(gilrs::Button),
+    Value(gilrs::Button, f32),
+    Axis(gilrs::Axis, f32),
+    Other,
+}
+
+impl PadInput {
+    fn of(event: &gilrs::EventType) -> Self {
+        use gilrs::EventType as G;
+        match *event {
+            G::ButtonPressed(b, _) => PadInput::Press(b),
+            G::ButtonReleased(b, _) => PadInput::Release(b),
+            G::ButtonChanged(b, v, _) => PadInput::Value(b, v),
+            G::AxisChanged(a, v, _) => PadInput::Axis(a, v),
+            _ => PadInput::Other,
+        }
+    }
+}
+
+struct PadSlot {
+    is_virtual: bool,
+    /// Controls delivered downstream and still down. A pad that becomes ignored (a physical
+    /// pad hot-plugged next to it) keeps delivering the closing event for each of these.
+    held: Vec<Control>,
+}
+
+impl PadSlot {
+    fn latch(&mut self, c: Control) {
+        if !self.held.contains(&c) {
+            self.held.push(c);
+        }
+    }
+
+    fn unlatch(&mut self, c: Control) -> bool {
+        let before = self.held.len();
+        self.held.retain(|&h| h != c);
+        self.held.len() != before
+    }
+
+    /// An analog value (stick, trigger) latches while off-centre and unlatches on the event
+    /// that brings it back under `AXIS_REST`; on an ignored pad only a latched control gets
+    /// through, up to and including that centring event.
+    fn analog(&mut self, c: Control, v: f32, ignored: bool) -> bool {
+        let off_centre = v.abs() >= AXIS_REST;
+        if ignored {
+            if !self.held.contains(&c) {
+                return false;
+            }
+            if !off_centre {
+                self.unlatch(c);
+            }
+        } else if off_centre {
+            self.latch(c);
+        } else {
+            self.unlatch(c);
+        }
+        true
+    }
+}
+
+/// Which pads' events reach Guide handling, the navpad bridge and the webview (policy in
+/// `ignore_virtual_pad`). Eligibility can flip while a control is down: Steam Input's virtual
+/// pad is the only pad, the user presses Guide (or holds a D-pad direction, deflects a stick),
+/// and the physical pad connects before the release. Dropping that release would leave
+/// Guide pressed until the hold threshold fires `guide-hold`, the frontend D-pad/stick
+/// auto-repeat running, and the navpad pointer drifting. So a control delivered while its
+/// pad was accepted keeps delivering until it is released or centred, whatever happens to
+/// the pad's eligibility in between; everything else from an ignored pad is dropped.
+struct PadFilter<Id> {
+    allow_virtual: bool,
+    pads: HashMap<Id, PadSlot>,
+}
+
+impl<Id: Eq + Hash> PadFilter<Id> {
+    fn new(allow_virtual: bool) -> Self {
+        Self {
+            allow_virtual,
+            pads: HashMap::new(),
+        }
+    }
+
+    fn any_physical(&self) -> bool {
+        self.pads.values().any(|p| !p.is_virtual)
+    }
+
+    /// A pad appeared (or reappeared under a reused id): nothing on it is down yet.
+    fn connect(&mut self, id: Id, is_virtual: bool) {
+        self.pads.insert(
+            id,
+            PadSlot {
+                is_virtual,
+                held: Vec::new(),
+            },
+        );
+    }
+
+    /// A pad went away. Its Disconnected is delivered when the pad was accepted, or when it
+    /// still had controls down, so Guide handling can drop that pad's pending press.
+    fn disconnect(&mut self, id: &Id) -> bool {
+        let Some(slot) = self.pads.remove(id) else {
+            return true;
+        };
+        !slot.held.is_empty()
+            || !ignore_virtual_pad(slot.is_virtual, self.any_physical(), self.allow_virtual)
+    }
+
+    /// Should this event from pad `id` be delivered? Unknown pads count as physical.
+    fn accept(&mut self, id: &Id, input: PadInput) -> bool {
+        let any_physical = self.any_physical();
+        let Some(slot) = self.pads.get_mut(id) else {
+            return true;
+        };
+        let ignored = ignore_virtual_pad(slot.is_virtual, any_physical, self.allow_virtual);
+        match input {
+            PadInput::Press(b) => {
+                if !ignored {
+                    slot.latch(Control::Button(b));
+                }
+                !ignored
+            }
+            PadInput::Release(b) => slot.unlatch(Control::Button(b)) || !ignored,
+            PadInput::Value(b, v) => slot.analog(Control::Analog(b), v, ignored),
+            PadInput::Axis(a, v) => slot.analog(Control::Axis(a), v, ignored),
+            PadInput::Other => !ignored,
+        }
+    }
+}
+
+/// Classify one connected gilrs pad against a fresh sysfs scan.
+fn classify_pad(gilrs: &gilrs::Gilrs, id: gilrs::GamepadId) -> bool {
+    let pad = gilrs.gamepad(id);
+    let devs = scan_input_devices(std::path::Path::new("/sys/class/input"));
+    let virt = pad_is_virtual(pad.os_name(), pad.vendor_id(), pad.product_id(), &devs);
+    tracing::info!(
+        "gamepad: {id:?} '{}' is {}",
+        pad.os_name(),
+        if virt { "virtual (uinput)" } else { "physical" }
+    );
+    virt
+}
+
 pub fn gamepad_loop(handle: tauri::AppHandle) {
     let mut gilrs = match gilrs::Gilrs::new() {
         Ok(g) => g,
@@ -104,6 +352,15 @@ pub fn gamepad_loop(handle: tauri::AppHandle) {
         format!("gilrs ready — {} pad(s) connected: {pads:?}", pads.len()),
     );
 
+    // Virtual-pad filter (see ignore_virtual_pad): which connected pads are uinput-backed.
+    // Re-classified on Connected (sysfs read), dropped on Disconnected — never per event.
+    // PadFilter also carries each pad's held controls across an eligibility change.
+    let allow_virtual = std::env::var(ALLOW_VIRTUAL_PADS_ENV).is_ok_and(|v| v == "1");
+    let mut pad_filter = PadFilter::<gilrs::GamepadId>::new(allow_virtual);
+    for (id, _) in gilrs.gamepads() {
+        pad_filter.connect(id, classify_pad(&gilrs, id));
+    }
+
     // Coalesce noisy AxisChanged: a jittery resting stick streams ~125 events/s/axis; the
     // frontend only needs coarse values for its 0.6 deadband. Emit only when an axis has moved
     // at least AXIS_EPS from its last EMITTED value (cuts IPC volume ~10x on drifty sticks).
@@ -123,11 +380,14 @@ pub fn gamepad_loop(handle: tauri::AppHandle) {
     // isn't writable; everything else works without it. Only built where it can ever fire —
     // on a plain desktop the activation gate never passes, so constructing it just left a
     // phantom kernel input device registered for the whole run.
-    let mut navpad = if crate::switcher::session_ok() {
-        crate::navpad::NavPad::new()
-    } else {
+    let mut navpad = if !crate::switcher::session_ok() {
         tracing::info!("navpad: not in a gamescope session — virtual input bridge not created");
         None
+    } else if crate::navpad::turned_off() {
+        tracing::info!("navpad: OMNIDECK_NAVPAD=0 — virtual input bridge not created");
+        None
+    } else {
+        crate::navpad::NavPad::new()
     };
 
     // Screensaver idle detection ([screensaver] in config.rs, roadmap Appendix C #1): a
@@ -154,6 +414,18 @@ pub fn gamepad_loop(handle: tauri::AppHandle) {
         // Any button/axis event this tick (post-epsilon) counts as screensaver activity.
         let mut saw_input = false;
         while let Some(gilrs::Event { id, event, .. }) = gilrs.next_event() {
+            // FIRST, before Guide handling: a duplicated Guide press would toggle twice.
+            let deliver = match &event {
+                gilrs::EventType::Connected => {
+                    pad_filter.connect(id, classify_pad(&gilrs, id));
+                    pad_filter.accept(&id, PadInput::Other)
+                }
+                gilrs::EventType::Disconnected => pad_filter.disconnect(&id),
+                ev => pad_filter.accept(&id, PadInput::of(ev)),
+            };
+            if !deliver {
+                continue;
+            }
             let name = gilrs.gamepad(id).name().to_string();
             match &event {
                 gilrs::EventType::ButtonPressed(gilrs::Button::Mode, _) => {
@@ -291,8 +563,142 @@ pub fn gamepad_loop(handle: tauri::AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::GuideGesture;
+    use super::{
+        ignore_virtual_pad, is_virtual_sysfs_path, pad_is_virtual, scan_input_devices,
+        GuideGesture, InputDev, PadFilter, PadInput,
+    };
+    use gilrs::{Axis, Button};
+    use std::path::Path;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn virtual_sysfs_path_predicate() {
+        // Steam Input's pad on the r2d2 couch box (uinput).
+        assert!(is_virtual_sysfs_path(Path::new(
+            "/sys/devices/virtual/input/input42/event21"
+        )));
+        // A real Bluetooth DualSense through BlueZ's userspace HID (uhid).
+        assert!(!is_virtual_sysfs_path(Path::new(
+            "/sys/devices/virtual/misc/uhid/0005:054C:0CE6.0009/input/input44/event23"
+        )));
+        // Real pads: USB and Bluetooth DualSense.
+        assert!(!is_virtual_sysfs_path(Path::new(
+            "/sys/devices/pci0000:00/0000:00:14.0/usb1/1-4/1-4:1.3/0003:054C:0CE6.0007/input/input30/event18"
+        )));
+        assert!(!is_virtual_sysfs_path(Path::new(
+            "/sys/devices/pci0000:00/0000:00:14.0/usb1/1-9/1-9:1.0/bluetooth/hci0/hci0:256/0005:054C:0CE6.000A/input/input35/event19"
+        )));
+        // An unresolved class link must not count: callers pass the realpath.
+        assert!(!is_virtual_sysfs_path(Path::new(
+            "/sys/class/input/event21"
+        )));
+    }
+
+    fn dev(name: &str, vendor: u16, product: u16, is_virtual: bool) -> InputDev {
+        InputDev {
+            name: name.into(),
+            vendor: Some(vendor),
+            product: Some(product),
+            is_virtual,
+        }
+    }
+
+    #[test]
+    fn pad_matching_resolves_ambiguity_toward_physical() {
+        let devs = [
+            dev(
+                "Sony Interactive Entertainment DualSense Wireless Controller",
+                0x054c,
+                0x0ce6,
+                false,
+            ),
+            dev("Microsoft X-Box 360 pad 0", 0x045e, 0x028e, true),
+        ];
+        assert!(pad_is_virtual(
+            "Microsoft X-Box 360 pad 0",
+            Some(0x045e),
+            Some(0x028e),
+            &devs
+        ));
+        assert!(!pad_is_virtual(
+            "Sony Interactive Entertainment DualSense Wireless Controller",
+            Some(0x054c),
+            Some(0x0ce6),
+            &devs
+        ));
+        // Unknown to sysfs -> treated as physical (never filter what we can't identify).
+        assert!(!pad_is_virtual("Mystery Pad", None, None, &devs));
+        // Same name on a real device and a virtual one -> physical.
+        let both = [dev("Pad", 1, 2, true), dev("Pad", 1, 2, false)];
+        assert!(!pad_is_virtual("Pad", Some(1), Some(2), &both));
+        // Ids disambiguate same-named devices.
+        let split = [dev("Pad", 1, 2, true), dev("Pad", 3, 4, false)];
+        assert!(pad_is_virtual("Pad", Some(1), Some(2), &split));
+        assert!(!pad_is_virtual("Pad", Some(3), Some(4), &split));
+    }
+
+    #[test]
+    fn ignore_policy() {
+        // Steam's duplicate next to the real pad: dropped.
+        assert!(ignore_virtual_pad(true, true, false));
+        // Only pad is virtual (InputPlumber handheld, harness): kept.
+        assert!(!ignore_virtual_pad(true, false, false));
+        // Override keeps everything; physical pads are never dropped.
+        assert!(!ignore_virtual_pad(true, true, true));
+        assert!(!ignore_virtual_pad(false, true, false));
+    }
+
+    #[test]
+    fn scan_reads_a_fake_sysfs_tree() {
+        let root = std::env::temp_dir().join(format!("omnideck-sysfs-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mk =
+            |parent: &str, input: &str, event: &str, name: &str, vendor: &str, product: &str| {
+                let node = root.join(parent).join(input);
+                std::fs::create_dir_all(node.join("id")).unwrap();
+                std::fs::create_dir_all(node.join(event)).unwrap();
+                std::fs::write(node.join("name"), format!("{name}\n")).unwrap();
+                std::fs::write(node.join("id/vendor"), format!("{vendor}\n")).unwrap();
+                std::fs::write(node.join("id/product"), format!("{product}\n")).unwrap();
+                // eventN/device -> ../ (the inputN node), as in real sysfs.
+                std::os::unix::fs::symlink("..", node.join(event).join("device")).unwrap();
+                let class = root.join("class/input");
+                std::fs::create_dir_all(&class).unwrap();
+                std::os::unix::fs::symlink(node.join(event), class.join(event)).unwrap();
+            };
+        mk(
+            "devices/virtual/input",
+            "input42",
+            "event21",
+            "Microsoft X-Box 360 pad 0",
+            "045e",
+            "028e",
+        );
+        mk(
+            "devices/pci0000:00/usb1/1-4/input",
+            "input30",
+            "event18",
+            "DualSense",
+            "054c",
+            "0ce6",
+        );
+        let mut devs = scan_input_devices(&root.join("class/input"));
+        devs.sort_by(|a, b| a.name.cmp(&b.name));
+        assert_eq!(
+            devs,
+            vec![
+                dev("DualSense", 0x054c, 0x0ce6, false),
+                dev("Microsoft X-Box 360 pad 0", 0x045e, 0x028e, true),
+            ]
+        );
+        assert!(pad_is_virtual(
+            "Microsoft X-Box 360 pad 0",
+            Some(0x045e),
+            Some(0x028e),
+            &devs
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn tap_and_hold_are_exclusive_and_hold_fires_before_release() {
@@ -319,5 +725,154 @@ mod tests {
         assert!(!guide.release(&1));
         guide.press(2, start + Duration::from_secs(1));
         assert!(guide.release(&2));
+    }
+
+    // PadFilter: pad 1 is Steam Input's virtual pad, pad 2 the physical pad behind it.
+    const VIRT: u8 = 1;
+    const PHYS: u8 = 2;
+
+    /// Route one event the way `gamepad_loop` does: filter first, then Guide handling.
+    /// Returns (delivered, guide-tap emitted).
+    fn route(
+        f: &mut PadFilter<u8>,
+        g: &mut GuideGesture<u8>,
+        id: u8,
+        input: PadInput,
+        now: Instant,
+    ) -> (bool, bool) {
+        if !f.accept(&id, input) {
+            return (false, false);
+        }
+        match input {
+            PadInput::Press(Button::Mode) => g.press(id, now),
+            PadInput::Release(Button::Mode) => return (true, g.release(&id)),
+            _ => {}
+        }
+        (true, false)
+    }
+
+    #[test]
+    fn virtual_guide_release_survives_a_physical_hotplug() {
+        // Review finding on PR #106: virtual-only Guide press, physical pad connects, the
+        // virtual release was dropped, so the press stayed down and `guide-hold` fired.
+        let hold = Duration::from_millis(800);
+        let t0 = Instant::now();
+        let mut f = PadFilter::new(false);
+        let mut g = GuideGesture::new();
+        f.connect(VIRT, true);
+        assert_eq!(
+            route(&mut f, &mut g, VIRT, PadInput::Press(Button::Mode), t0),
+            (true, false)
+        );
+        f.connect(PHYS, false);
+        let at = t0 + Duration::from_millis(200);
+        assert_eq!(
+            route(&mut f, &mut g, VIRT, PadInput::Release(Button::Mode), at),
+            (true, true),
+            "the release of an accepted press is delivered and completes the tap"
+        );
+        assert!(!g.tick(t0 + hold, hold), "no hold after the user let go");
+        // From here on the virtual pad is Steam's duplicate: its next Guide press is dropped,
+        // so the physical press alone makes one tap.
+        let t1 = t0 + Duration::from_secs(2);
+        assert_eq!(
+            route(&mut f, &mut g, VIRT, PadInput::Press(Button::Mode), t1),
+            (false, false)
+        );
+        assert_eq!(
+            route(&mut f, &mut g, PHYS, PadInput::Press(Button::Mode), t1),
+            (true, false)
+        );
+        assert_eq!(
+            route(&mut f, &mut g, VIRT, PadInput::Release(Button::Mode), t1),
+            (false, false)
+        );
+        assert_eq!(
+            route(&mut f, &mut g, PHYS, PadInput::Release(Button::Mode), t1),
+            (true, true)
+        );
+    }
+
+    #[test]
+    fn virtual_guide_held_then_pad_vanishes_cancels_the_hold() {
+        // Same transition, but the virtual pad disappears before the release arrives: its
+        // Disconnected must still reach Guide handling so the pending press is dropped.
+        let hold = Duration::from_millis(800);
+        let t0 = Instant::now();
+        let mut f = PadFilter::new(false);
+        let mut g = GuideGesture::new();
+        f.connect(VIRT, true);
+        route(&mut f, &mut g, VIRT, PadInput::Press(Button::Mode), t0);
+        f.connect(PHYS, false);
+        assert!(
+            f.disconnect(&VIRT),
+            "a pad with a control down delivers its Disconnected"
+        );
+        g.disconnect(&VIRT);
+        assert!(!g.tick(t0 + hold, hold));
+    }
+
+    #[test]
+    fn every_control_held_across_the_hotplug_gets_its_closing_event() {
+        let mut f = PadFilter::new(false);
+        f.connect(VIRT, true);
+        // Virtual-only: everything is delivered, and these are down at the transition.
+        for input in [
+            PadInput::Press(Button::DPadUp),
+            PadInput::Press(Button::South),
+            PadInput::Value(Button::RightTrigger2, 0.7),
+            PadInput::Axis(Axis::RightStickX, 0.9),
+            PadInput::Axis(Axis::LeftStickY, -0.8),
+        ] {
+            assert!(f.accept(&VIRT, input), "{input:?}");
+        }
+        f.connect(PHYS, false);
+        // Fresh input from the now-duplicate pad is dropped straight away.
+        assert!(!f.accept(&VIRT, PadInput::Press(Button::East)));
+        assert!(!f.accept(&VIRT, PadInput::Axis(Axis::LeftStickX, 0.9)));
+        // Held controls keep delivering until released or centred...
+        assert!(f.accept(&VIRT, PadInput::Axis(Axis::RightStickX, 0.5)));
+        assert!(f.accept(&VIRT, PadInput::Axis(Axis::RightStickX, 0.02)));
+        assert!(f.accept(&VIRT, PadInput::Release(Button::DPadUp)));
+        assert!(f.accept(&VIRT, PadInput::Release(Button::South)));
+        assert!(f.accept(&VIRT, PadInput::Value(Button::RightTrigger2, 0.0)));
+        assert!(f.accept(&VIRT, PadInput::Axis(Axis::LeftStickY, 0.0)));
+        // ...and are dropped like the rest after that.
+        assert!(!f.accept(&VIRT, PadInput::Axis(Axis::RightStickX, 0.6)));
+        assert!(!f.accept(&VIRT, PadInput::Release(Button::DPadUp)));
+        assert!(!f.accept(&VIRT, PadInput::Press(Button::South)));
+        assert!(!f.accept(&VIRT, PadInput::Value(Button::RightTrigger2, 0.5)));
+        assert!(!f.accept(&VIRT, PadInput::Other));
+        // The physical pad is never filtered.
+        assert!(f.accept(&PHYS, PadInput::Press(Button::South)));
+        assert!(f.accept(&PHYS, PadInput::Axis(Axis::RightStickX, 0.6)));
+    }
+
+    #[test]
+    fn filter_connect_disconnect_and_override() {
+        let mut f = PadFilter::new(false);
+        f.connect(PHYS, false);
+        f.connect(VIRT, true);
+        // A virtual pad appearing next to a physical one is invisible, including its
+        // Connected/Disconnected.
+        assert!(!f.accept(&VIRT, PadInput::Other));
+        assert!(!f.accept(&VIRT, PadInput::Press(Button::South)));
+        assert!(!f.disconnect(&VIRT));
+        // Once the physical pad leaves, a lone virtual pad drives the UI again.
+        f.connect(VIRT, true);
+        assert!(f.disconnect(&PHYS));
+        assert!(f.accept(&VIRT, PadInput::Press(Button::South)));
+        // A reconnect under a reused id starts with nothing held.
+        f.connect(PHYS, false);
+        f.connect(VIRT, true);
+        assert!(!f.accept(&VIRT, PadInput::Release(Button::South)));
+        // Unknown ids count as physical.
+        assert!(f.accept(&9, PadInput::Press(Button::South)));
+        // OMNIDECK_ALLOW_VIRTUAL_PADS=1 keeps every pad.
+        let mut all = PadFilter::new(true);
+        all.connect(PHYS, false);
+        all.connect(VIRT, true);
+        assert!(all.accept(&VIRT, PadInput::Press(Button::South)));
+        assert!(all.disconnect(&VIRT));
     }
 }

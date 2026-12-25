@@ -47,12 +47,16 @@ CI fails if committed bindings drift from the Rust structs. Events flow the othe
 ## Config is king
 
 `~/.config/omnideck/config.toml` (config.rs) is hand-editable and owns all curated state:
-settings, app tiles, favorites, recents, the media-server pairing. Two invariants:
+settings, app tiles, favorites, recents, the media-server pairing. Three invariants:
 
 - **Never clobber.** A parse error falls back to defaults *in memory* and flags
   `config_error` for the UI; every save path refuses to write while that flag is set, so an
   automatic save (recents fire on every launch) can never replace a user's broken-but-
   fixable file with defaults.
+- **A save carries one change.** The page sends "star this", never its copy of a section,
+  because the file may have been edited since it was read. `config_edit.rs` writes only the
+  changed keys into the file's own text: comments, unknown keys and values that `normalize`
+  rejected stay as the user wrote them. Restoring a backup is the one exception.
 - **Normalize on load.** Every table gets a `normalize()` pass — numerics clamped, colors/
   URLs/enums pattern-checked — so a hand-edited (or maliciously crafted/imported) value
   can't reach CSS, a browser launch, or a spawn without passing the same gates.
@@ -83,7 +87,10 @@ commands.rs spawns tiles (argv-only, `Command::new` — never a shell) in their 
 group; watchdog.rs tracks children (and Steam games via Steam's registry, since
 `steam://rungameid` returns immediately) and emits launch/exit events the UI turns into
 Now Playing cards. switcher.rs hides/shows launched app windows through X11
-(`_NET_WM_PID`-based grouping) for the deck switcher. Browser tiles go through a `BROWSER`
+for the deck switcher. Which app a window belongs to is the X server's answer (XRes) plus
+process ancestry, not the window's own `_NET_WM_PID`: that one is wrong for an app in a
+container and missing for some. An app counts as running while its group has a window, even
+if the process OmniDeck started has ended. Browser tiles go through a `BROWSER`
 token that resolves to the host browser in PWA mode; only http(s) URLs may follow it
 (flag-injection guard). Helper shell-outs on paths that must not hang (the deck-flow
 freeze policy's `pactl`, the first-play mpv capability probe) go through proc.rs, which

@@ -8,11 +8,14 @@
 //                      so the watchdog owns its process group and the switcher/hotkeys treat
 //                      it exactly like a user-launched app — that ownership chain is the thing
 //                      the harness exists to test. argv is whitespace-split, no shell.
+//   tap | hold         what a Guide tap or hold does, without a pad or a key grab
+//   close              what Ctrl+Alt+End does
 //   quit               exit OmniDeck (same as the power-menu Exit).
 //
 // Same-user trust domain only: the harness creates the FIFO 0600 in $XDG_RUNTIME_DIR and
 // sets the env var for the one process it spawns. Never set in a real session.
 use std::io::BufRead;
+use tauri::Emitter;
 
 pub fn spawn_if_enabled(app: tauri::AppHandle) {
     let Some(path) = std::env::var_os("OMNIDECK_TEST_CONTROL") else { return };
@@ -39,6 +42,9 @@ pub fn spawn_if_enabled(app: tauri::AppHandle) {
                         Err(e) => tracing::error!("testhook: launch failed: {e}"),
                     }
                 }
+                Some("tap") => drop(app.emit("guide-tap", ())),
+                Some("hold") => drop(app.emit("guide-hold", ())),
+                Some("close") => if crate::watchdog::return_home() { drop(app.emit("app-closed", ())) },
                 Some("quit") => crate::commands::quit(app.clone()),
                 Some(other) => tracing::warn!("testhook: unknown command {other:?}"),
                 None => {}

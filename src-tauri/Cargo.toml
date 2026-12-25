@@ -41,6 +41,8 @@ base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 # config: hand-editable ~/.config/omnideck/config.toml
 toml = "0.8"
+# saves edit the file's own text, so comments stay (config_edit.rs); the version `toml` 0.8 uses
+toml_edit = { version = "0.20", features = ["serde"] }
 # SteamGridDB: fetch missing box art over HTTPS
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 # headless CLI surface (omnideck probe|scan|gridart|catalog|config + --version/--help)
@@ -55,7 +57,8 @@ futures-util = { version = "0.3", default-features = false }
 tokio = { version = "1", default-features = false, features = ["time", "macros", "sync"] }
 # global Ctrl+Alt+Home grab inside the gamescope session (keyboard path back to OmniDeck
 # while a launched app holds focus — the keyboard twin of the gamepad Guide button)
-x11rb = { version = "0.13", features = ["randr"] }
+# "res": the X server's own answer to "whose window is this" (switcher.rs, window_pid)
+x11rb = { version = "0.13", features = ["randr", "res"] }
 # structured logging: stderr + a rotating file under XDG_STATE_HOME, so a broken gamescope
 # session can be debugged after logging back into the desktop (RUST_LOG filters both)
 tracing = "0.1"

@@ -10,6 +10,35 @@ import type { IconName } from "./icons";
  * MPRIS metadata when it's a media app (or the standalone unlaunched-media card). */
 export type NowCard = { id: string; kind: string; name: string; category: string; media: MediaInfo | null };
 
+/** The card for a player OmniDeck didn't launch (a phone via KDE Connect, a desktop player). */
+const playerCard = (media: MediaInfo): NowCard => ({ id: "media", kind: "media", name: media.player || "Media", category: "music", media });
+
+/** The corner cards: one per launch entry, a media app's card with its song, plus one for media
+ * we didn't launch. That one only while it plays, so a paused player leaves no card lingering. */
+export function nowPlayingCards(list: Omit<NowCard, "media">[], media: MediaInfo | null): NowCard[] {
+  const out: NowCard[] = [];
+  let mediaShown = false;
+  for (const e of list) {
+    const isMedia = e.category === "music" || e.category === "video";
+    if (isMedia && media) mediaShown = true;
+    out.push({ ...e, media: isMedia ? media : null });
+  }
+  if (media?.status === "Playing" && !mediaShown) out.push(playerCard(media));
+  return out.slice(0, 3);
+}
+
+/** The card the pad overlay controls. Closed (`opened` null): the one it would open on, also a
+ * paused player, or the pad could never resume it. Open: always the card it was opened on, and
+ * its transport stays when playback stops, so a button never changes under the user's thumb.
+ * Null then means that the app has exited. */
+export function overlayCard(cards: NowCard[], media: MediaInfo | null, opened: NowCard | null): NowCard | null {
+  if (!opened) return cards[0] ?? (media ? playerCard(media) : null);
+  const stopped = opened.media && { ...opened.media, status: "Stopped" };
+  if (opened.kind === "media") return { ...opened, media: media ?? stopped };
+  const card = cards.find((c) => c.id === opened.id);
+  return card ? { ...card, media: card.media ?? stopped } : null;
+}
+
 export type NpAction = {
   /** media = transport group; app = switch/close; dismiss = the ✕ (styled apart on the card) */
   kind: "media" | "app" | "dismiss";

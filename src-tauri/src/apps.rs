@@ -4,9 +4,11 @@
 // user-editable ~/.config/omnideck/config.toml is the source of truth at runtime.
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct App {
+    // Optional in a hand-written entry: `fill_missing_ids` derives it from `name` on load.
+    #[serde(default)]
     pub id: String,
     pub name: String,
     pub icon: String,
@@ -27,6 +29,31 @@ pub struct App {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional = nullable))]
     pub enhancement: Option<crate::enhance::Enhancement>,
+}
+
+/// Give every entry without an `id` one made from its name ("Big Picture" → "big-picture"), so
+/// one forgotten line does not make the whole config unreadable. The same name always gets the
+/// same id, because favorites and recents refer to it. Ids that are already set never change.
+pub fn fill_missing_ids(apps: &mut [App]) {
+    for i in 0..apps.len() {
+        if !apps[i].id.trim().is_empty() {
+            continue;
+        }
+        let words: Vec<String> = apps[i]
+            .name
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+            .collect();
+        let base = if words.is_empty() { "app".to_string() } else { words.join("-") };
+        let mut id = base.clone();
+        let mut n = 2;
+        while apps.iter().any(|a| a.id == id) {
+            id = format!("{base}-{n}");
+            n += 1;
+        }
+        apps[i].id = id;
+    }
 }
 
 fn app(id: &str, name: &str, icon: &str, accent: &str, category: &str, exec: Vec<String>) -> App {
@@ -261,6 +288,22 @@ mod artwork_tests {
         assert!(!super::is_game_tile(&tile("kodi", ""), catalog));
         assert!(super::is_game_tile(&tile("heroic", ""), catalog));
         assert!(!super::is_game_tile(&tile("my-app", ""), catalog));
+    }
+
+    #[test]
+    fn entries_without_an_id_get_a_stable_unique_one() {
+        let mut apps: Vec<App> = [
+            ("", "Big Picture"), ("kodi", "Kodi"), ("", "Big  Picture!"), ("", "🎮"), ("", "Kodi"), ("  ", "Größe"),
+        ]
+        .into_iter()
+        .map(|(id, name)| super::app(id, name, "", "", "", vec![]))
+        .collect();
+        super::fill_missing_ids(&mut apps);
+        let ids = |apps: &[App]| apps.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&apps), ["big-picture", "kodi", "big-picture-2", "app", "kodi-2", "größe"]);
+        let before = ids(&apps);
+        super::fill_missing_ids(&mut apps);
+        assert_eq!(ids(&apps), before, "a second load must not rename anything");
     }
 
     #[test]

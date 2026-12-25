@@ -191,7 +191,8 @@ bun run tauri build --no-bundle    # release binary -> src-tauri/target/release/
 Power (Exit / Suspend / Restart / Shut down) is in the **⏻** menu in the top bar.
 For **OmniDeck-launched** apps, Guide reads controller hardware directly and the keyboard
 chords are session-wide X grabs. The switcher hides apps instead of killing them: audible apps
-(music) keep playing, and a card restores that app. A Steam game is not yet an owned app card;
+(music) keep playing, and a card restores that app. Over a window OmniDeck did not open, Guide
+still goes Home, and the next tap goes back. A Steam game is not yet an owned app card;
 its gamescope focus path differs and is being validated separately.
 
 On a controller, **Select** opens search with an **on-screen keyboard** (D-pad to move,
@@ -219,6 +220,7 @@ fetch_remote_icons = false              # optional: fetch web-tile icons (DuckDu
 check_updates = false                   # optional: opt in to update checks (none run automatically yet); see Privacy
 
 [[apps]]                                # reorder / remove / add your own tiles
+id = "big-picture"                      # unique; made from the name when left out
 name = "Big Picture"
 icon = "🎮"
 exec = ["steam", "steam://open/bigpicture"]
@@ -228,7 +230,8 @@ category = "games"                      # games | video | music | apps
 ```
 
 Most of these are also editable in-app (**Settings**), including an **Add custom launcher**
-form for your own commands.
+form for your own commands. OmniDeck writes only the keys it changes, so your comments, your
+own keys and edits you make while it runs stay. It reads the file when it starts.
 
 Custom launchers can also have local `art_icon`, `art_box` (portrait cover), and
 `art_hero` (wide wallpaper) paths in their `[[apps]]` entry. Store the images under
@@ -236,6 +239,20 @@ Custom launchers can also have local `art_icon`, `art_box` (portrait cover), and
 paths in the config. Covers appear in the rail, list, and poster grid; icons are
 used in search and as a cover fallback. Game wallpapers follow **Game backgrounds**; other launcher
 wallpapers follow **App backgrounds**. No network lookup is needed for local art.
+
+**Jellyfin.** A machine paired with `jellyfin-mpv-shim` needs nothing here. Otherwise, for
+Jellyfin 10.10 or newer (12 included):
+
+```toml
+[media_server]
+kind = "jellyfin"
+url = "http://jellyfin.home:8096"       # a redirect to https on the same host is followed
+token = ""                              # a user's access token, or an API key (Dashboard → API Keys)
+user_id = ""                            # only with an API key: whose library to show, the userId=
+                                        # in the address bar under Dashboard → Users → (user)
+```
+
+`omnideck mediasrv` tells you whether the login works.
 
 Debug helpers (headless, no window): `omnideck probe`, `scan`, `config`,
 `catalog`, `gridart <appid>`, `media`, `mediasrv`, `watched <id> [--un]`, `mpvprofiles`,
@@ -303,18 +320,22 @@ searches and the display mode are unaffected. You need:
 - a Chromium-family browser (Firefox has no app mode)
 - a display larger than 1920x1080 in both directions
 
-If something is missing, the tile opens normally and OmniDeck says why.
+If something is missing, the tile opens normally. The info sheet says so, and why, as soon as you
+pick a choice. If gamescope gives up after the launch, the tile reopens normally by itself and the
+reason is waiting on Home.
 
 Good to know:
 
 - **You sign in again.** Each enhanced tile has its own browser profile in
   `~/.local/share/omnideck/pwa-profiles/`, because a browser that is already running would
   otherwise open the page in its existing window. Your extensions and logins don't carry over,
-  and some browsers (Brave) may ask to enable Widevine again. Delete the tile's folder to reset it.
+  and some browsers (Brave) may ask to enable Widevine again. A profile takes about 140 MB.
+  Delete the tile's folder to reset it.
 - It sharpens the picture; it does **not** unlock a higher-resolution stream. The whole page is
   scaled, text included.
-- A new choice applies the next time the app starts. Opening a tile that is already running
-  brings it forward in a session; on the desktop, switch to its window yourself.
+- A new choice applies the next time the app starts. Until you close it, opening the tile brings
+  the running one forward in a session, enhanced or not; on the desktop, switch to its window
+  yourself.
 - On the desktop an enhanced tile opens fullscreen.
 - Cloud-gaming tiles (GeForce NOW, Xbox Cloud) are excluded, to avoid adding latency.
 

@@ -19,6 +19,7 @@
 // Security: this module fetches whatever URL it's given; the URL-trust decision lives at
 // the boundary (`url_within_base` — commands::get_artwork only accepts URLs under the
 // configured media server's base, so the webview can't turn the cache into an open proxy).
+use reqwest::header::{HeaderMap, HeaderValue, IF_MODIFIED_SINCE, IF_NONE_MATCH};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -186,11 +187,11 @@ fn sweep(dir: &Path, max_bytes: u64) {
     }
 }
 
-/// The cached local file for `url`, fetching/revalidating as needed. `auth` is an extra
-/// request header (Jellyfin's `X-Emby-Token`); None for unauthenticated art.
+/// The cached local file for `url`, fetching/revalidating as needed. `auth` is the login
+/// for art on the user's media server (its `Authorization` value); None for any other art.
 ///
 /// Callers are trusted to have validated `url` (see module comment / `url_within_base`).
-pub async fn get(url: &str, auth: Option<(&str, &str)>) -> Option<PathBuf> {
+pub async fn get(url: &str, auth: Option<&HeaderValue>) -> Option<PathBuf> {
     let dir = cache_dir()?;
     let _ = std::fs::create_dir_all(&dir);
     remove_legacy_dir_once();
@@ -199,7 +200,7 @@ pub async fn get(url: &str, auth: Option<(&str, &str)>) -> Option<PathBuf> {
 
 /// `get` against an explicit cache dir — the seam the loopback end-to-end test drives
 /// without touching the real $XDG_CACHE_HOME (env mutation races parallel tests).
-async fn get_in(dir: &Path, url: &str, auth: Option<(&str, &str)>) -> Option<PathBuf> {
+async fn get_in(dir: &Path, url: &str, auth: Option<&HeaderValue>) -> Option<PathBuf> {
     let dir = dir.to_path_buf();
     let key = hash_url(url);
     let data = find_data(&dir, &key);
@@ -251,23 +252,20 @@ enum FetchResult {
     Failed,
 }
 
-async fn fetch(url: &str, auth: Option<(&str, &str)>, validators: Option<&Meta>) -> FetchResult {
-    let mut req = crate::http::client().get(url);
-    if let Some((name, value)) = auth {
-        req = req.header(name, value);
-    }
+async fn fetch(url: &str, auth: Option<&HeaderValue>, validators: Option<&Meta>) -> FetchResult {
+    let mut headers = HeaderMap::new();
     if let Some(m) = validators {
-        if let Some(etag) = &m.etag {
-            req = req.header("If-None-Match", etag);
-        }
-        if let Some(lm) = &m.last_modified {
-            req = req.header("If-Modified-Since", lm);
+        for (name, value) in [(IF_NONE_MATCH, &m.etag), (IF_MODIFIED_SINCE, &m.last_modified)] {
+            if let Some(v) = value.as_deref().and_then(|v| HeaderValue::from_str(v).ok()) {
+                headers.insert(name, v);
+            }
         }
     }
-    let resp = match req.send().await {
-        Ok(r) => r,
-        Err(_) => return FetchResult::Failed,
+    let resp = match auth {
+        Some(auth) => crate::http::server_send(reqwest::Method::GET, url, auth, headers).await.ok(),
+        None => crate::http::client().get(url).headers(headers).send().await.ok(),
     };
+    let Some(resp) = resp else { return FetchResult::Failed };
     if resp.status() == reqwest::StatusCode::NOT_MODIFIED {
         return FetchResult::NotModified;
     }
@@ -309,21 +307,19 @@ async fn read_body_capped(mut resp: reqwest::Response, cap: u64) -> Option<Vec<u
 /// Warm the cache for `urls` in the background with `concurrency` parallel workers.
 /// Fire-and-forget: fresh entries cost a stat(), stale ones a conditional GET. Bounded
 /// so a big rail can't fire dozens of simultaneous fetches at the server.
-pub fn prefetch(urls: Vec<String>, auth: Option<(String, String)>, concurrency: usize) {
+pub fn prefetch(urls: Vec<String>, auth: Option<HeaderValue>, concurrency: usize) {
     if urls.is_empty() {
         return;
     }
     let next = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let urls = std::sync::Arc::new(urls);
-    let auth = std::sync::Arc::new(auth);
     for _ in 0..concurrency.clamp(1, 8).min(urls.len()) {
         let (next, urls, auth) = (next.clone(), urls.clone(), auth.clone());
         tauri::async_runtime::spawn(async move {
             loop {
                 let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(url) = urls.get(i) else { break };
-                let hdr = auth.as_ref().as_ref().map(|(n, v)| (n.as_str(), v.as_str()));
-                let _ = get(url, hdr).await;
+                let _ = get(url, auth.as_ref()).await;
             }
         });
     }

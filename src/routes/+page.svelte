@@ -6,7 +6,7 @@
   import { clamp, railWindow } from "$lib/nav";
   import { mintLaunchId, baseId } from "$lib/launchId";
   import { artUrl } from "$lib/art";
-  import { cardActions, type NpAction } from "$lib/npActions";
+  import { cardActions, nowPlayingCards, overlayCard, type NowCard, type NpAction } from "$lib/npActions";
   import Modal from "$lib/Modal.svelte";
   import NowPlaying from "$lib/NowPlaying.svelte";
   import Wizard from "$lib/Wizard.svelte";
@@ -27,7 +27,7 @@
   import { OSK_ROWS, OSK_FLAT, OSK_COLS } from "$lib/osk";
   import { splitArgv } from "$lib/argv";
   import { gameSourceLabel, type Tile } from "$lib/tiles";
-  import { SETTING_DEFS, ACCENTS, normalizeNum, type SettingDef, type CycleDef, type NumDef, type TextDef } from "$lib/settings-defs";
+  import { SETTING_DEFS, ACCENTS, normalizeNum, wavesConcealed, type SettingDef, type CycleDef, type NumDef, type TextDef } from "$lib/settings-defs";
   import { applyTheme } from "$lib/themes/themes";
   import GridView from "$lib/components/GridView.svelte";
   import ListView from "$lib/components/ListView.svelte";
@@ -74,21 +74,7 @@
   type NowEntry = { id: string; kind: string; name: string; category: string };
   let nowList = $state<NowEntry[]>([]);
   let media = $state<MediaInfo | null>(null);
-  // One card per launch entry; a media app's card shows its song. If something is playing
-  // that we didn't launch (e.g. music already open), show a standalone media card too.
-  let nowCards = $derived.by(() => {
-    const out: Array<NowEntry & { media: MediaInfo | null }> = [];
-    let mediaShown = false;
-    for (const e of nowList) {
-      const isMedia = e.category === "music" || e.category === "video";
-      if (isMedia && media) { out.push({ ...e, media }); mediaShown = true; }
-      else out.push({ ...e, media: null });
-    }
-    // standalone card for media we didn't launch (phone via KDE Connect, etc.): only while
-    // actively playing, so a paused background player doesn't leave a card lingering.
-    if (media && media.status === "Playing" && !mediaShown) out.push({ id: "media", kind: "media", name: media.player || "Media", category: "music", media });
-    return out.slice(0, 3);
-  });
+  let nowCards = $derived(nowPlayingCards(nowList, media));
 
   // Now Playing transport overlay: the bottom-right card stack is pointer/navpad-clickable, but
   // a controller on the dashboard had no way to reach its prev/play-pause/next/switch/close
@@ -97,24 +83,32 @@
   // `N` key when something's playing), never a global chord — while a launched app is in front
   // the pad drives the app, not this, so common buttons aren't consumed there.
   let npOpen = $state(false);
-  let npFocus = $state(0);
+  let npOpened = $state<NowCard | null>(null); // the card it was opened on
+  const npCard = $derived(overlayCard(nowCards, media, npOpen ? npOpened : null));
+  let npSel = $state(""); // the focused action's label: a position could turn into another action
   const npActions = $derived.by<NpAction[]>(() => {
-    const c = nowCards[0];
-    if (!c) return [];
+    if (!npCard) return [];
     // The same builder the corner card stack renders (NowPlaying.svelte) — one control
     // set, two surfaces. `after` closes the overlay on the terminal actions.
-    return cardActions(c, {
+    return cardActions(npCard, {
       inSession,
       onerror: reportError,
       ondismiss: (id) => (nowList = nowList.filter((x) => x.id !== id)),
       after: () => (npOpen = false),
     });
   });
-  function openNowPlaying() { holdStop(); if (nowCards.length) { npFocus = 0; npOpen = true; } }
-  function npMove(d: number) { if (npActions.length) npFocus = clamp(npFocus + d, 0, npActions.length - 1); }
-  function npActivate() { npActions[npFocus]?.run(); }
-  // If the underlying card set empties (media stopped, app closed) while open, dismiss the overlay.
-  $effect(() => { if (npOpen && npActions.length === 0) npOpen = false; else if (npOpen) npFocus = clamp(npFocus, 0, Math.max(0, npActions.length - 1)); });
+  const npFocus = $derived(npActions.findIndex((a) => a.label === npSel));
+  function openNowPlaying() {
+    if (!npCard) return;
+    holdStop();
+    npOpened = npCard;
+    npSel = npActions[0]?.label ?? "";
+    npOpen = true;
+  }
+  function npMove(d: number) { if (npActions.length) npSel = npActions[clamp(npFocus + d, 0, npActions.length - 1)].label; }
+  // Never closes by itself: the press meant for it would reach the tile behind. When its app has
+  // exited it says so, and the next press closes it.
+  function npActivate() { if (npActions.length) npActions[npFocus]?.run(); else npOpen = false; }
 
   let allGames = $state<Game[]>([]);
   let favorites = $state<string[]>([]);
@@ -131,6 +125,17 @@
   // user-facing error channel (separate from the transient `status` launch toast)
   let toastErr = $state("");
   let toastErrTimer: ReturnType<typeof setTimeout> | undefined;
+  // The app covers this within a second or two, so it waits until the user is back on Home:
+  // 7 s from the first press or Guide tap that reaches us, not from the launch.
+  let launchNote = $state("");
+  let noteCount = 0; // the same words can come twice; an old timer must not clear the new note
+  let noteSeen = false;
+  function seeNote() {
+    if (!launchNote || noteSeen) return;
+    noteSeen = true;
+    const mine = noteCount;
+    later(() => { if (mine === noteCount) launchNote = ""; }, 7000);
+  }
   function reportError(ctx: string, e: unknown) {
     console.warn(`[omnideck] ${ctx}:`, e);
     toastErr = ctx;
@@ -424,6 +429,7 @@
   });
   let baseImageShown = $derived(bgDefault === "image" && !!bgImageUrl);
   let hasImagery = $derived(!!overlay || baseImageShown);
+  let liveWallpaper = $derived(cfg?.settings?.live_wallpaper);
 
   // ---- synthesized navigation sounds (moved to $lib/sfx — reads the live settings) ----
   initSfx(() => ({ on: !!cfg?.settings?.sound, volume: cfg?.settings?.sound_volume ?? 0.6 }));
@@ -544,12 +550,12 @@
   // Apply a partial settings change by MUTATING the reactive cfg.settings in place. Svelte 5
   // $state is fine-grained, so only the touched keys signal — this avoids the old cfg={...cfg}
   // full-rebuild that re-ran every derived (games re-sort, etc.) and re-fetched the background
-  // image on every nudge. Snapshot before sending so Tauri serializes a plain object, not a proxy.
+  // image on every nudge. Only the patch is sent, so a save cannot undo a hand edit of another key.
   // Resolves once the save has landed (callers that need the backend to see the new value).
   function patchSettings(patch: Partial<Settings>): Promise<void> {
     if (!cfg) return Promise.resolve();
     Object.assign(cfg.settings, patch);
-    return api.saveSettings($state.snapshot(cfg.settings)).catch((e) => reportError("Couldn't save settings", e));
+    return api.saveSettings(patch).catch((e) => reportError("Couldn't save settings", e));
   }
   // D-pad ◀▶ nudge on a numeric row: step by the row's meta, then its side effect (volume blip).
   function adjustSetting(d: NumDef, dir: number) {
@@ -724,8 +730,7 @@
     // A UNIQUE per-launch id (not the tile id) — see $lib/launchId for the format contract.
     // The backend passes this straight back as the exit key; the tile id stays the
     // favorites/recents key.
-    let id = mintLaunchId(t.id);
-    let note: string | null | undefined;
+    const id = mintLaunchId(t.id);
     try {
       const category = t.kind === "game" ? "games" : catOf(t.app);
       if (t.kind === "game") {
@@ -735,20 +740,16 @@
       }
       else {
         status = `▶ ${name}…`;
-        await enhancementSaved; // the backend reads the choice from the saved config
-        const out = await api.launchCommand(t.app.exec, name, id);
-        id = out.live_id ?? id; // already running: keep the card its exit event will clear
-        note = out.note;
+        await api.launchCommand(t.app.exec, name, id);
         recordRecentApp(t.app.id);
       }
       nowList = [{ id, kind: t.kind, name, category }, ...nowList.filter((e) => e.id !== id)].slice(0, 3);
     } catch (e) { status = `launch error: ${e}`; return; }
-    if (note) status = note;
-    later(() => (status = ""), note ? 7000 : 3500);
+    later(() => (status = ""), 3500);
   }
   function recordRecentApp(id: string) {
     recentApps = [id, ...recentApps.filter((x) => x !== id)].slice(0, 20);
-    api.saveRecentApps(recentApps).catch((e) => reportError("Couldn't save recents", e));
+    api.addRecentApp(id).catch((e) => reportError("Couldn't save recents", e));
   }
   function gotoSettings() { selectCategory(CATEGORIES.findIndex((c) => c.id === "settings"), true); }
   function goHome() { selectCategory(CATEGORIES.findIndex((c) => c.id === "dashboard"), true); }
@@ -766,17 +767,22 @@
   const infoCanEnhance = $derived(infoTile?.kind === "app" && canEnhance(infoTile.app, infoTile.cat));
   const infoEnhancement = $derived(apps.find((a) => a.id === infoTile?.id)?.enhancement ?? "off");
   const infoButtons = $derived(infoIsSteam || infoCanEnhance ? 2 : 1);
-  // Saves run one after another: each writes the whole apps list, so they must land in order.
-  let enhancementSaved: Promise<void> = Promise.resolve();
   function cycleEnhancement() {
-    const entry = cfg?.apps.find((a) => a.id === infoTile?.id);
-    if (!cfg || !entry) return;
-    entry.enhancement = nextEnhancement(entry.enhancement ?? "off");
-    const next = $state.snapshot(cfg.apps);
-    enhancementSaved = enhancementSaved
-      .then(() => api.saveApps(next))
-      .catch((e) => reportError("Couldn't save the enhancement", e));
+    const id = infoTile?.id;
+    if (!id) return;
+    const mode = nextEnhancement(infoEnhancement);
+    saveApps(apps.map((a) => (a.id === id ? { ...a, enhancement: mode } : a)), () => api.setEnhancement(id, mode));
   }
+  // Would the choice do anything on this display and machine? Said here, before the launch.
+  let infoBlocker = $state<string | null>(null);
+  $effect(() => {
+    if (!infoOpen || !infoCanEnhance || infoEnhancement === "off") return;
+    let current = true;
+    api.enhancementBlocker(infoEnhancement)
+      .then((why) => { if (current) infoBlocker = why; })
+      .catch((e) => console.debug("[omnideck] enhancementBlocker failed", e));
+    return () => { current = false; };
+  });
   function showInfo() { holdStop(); if (catId === "settings") return; const t = items[focus]; if (t) { infoTile = t; infoFocus = 0; infoOpen = true; } }
   function infoMove(d: number) { infoFocus = clamp(infoFocus + d, 0, infoButtons - 1); }
   function infoLaunch() { const t = infoTile; infoOpen = false; if (t) launchTile(t); }
@@ -821,8 +827,9 @@
   function favCurrent() {
     if (catId === "settings") return;
     const t = items[focus]; if (!t) return;
-    favorites = isFav(t.id) ? favorites.filter((x) => x !== t.id) : [...favorites, t.id];
-    api.saveFavorites(favorites).catch((e) => reportError("Couldn't save favorites", e));
+    const on = !isFav(t.id);
+    favorites = on ? [...favorites, t.id] : favorites.filter((x) => x !== t.id);
+    api.setFavorite(t.id, on).catch((e) => reportError("Couldn't save favorites", e));
   }
 
   // ---- add-apps catalog ----
@@ -849,16 +856,26 @@
     else api.powerAction(confirmAct.key).catch((e) => reportError("Power action failed", e));
     confirmAct = null;
   }
-  // LauncherForm hands back the built App; the page owns persistence and the collision toast.
-  function addLauncher(app: App, collided: boolean) {
-    if (!cfg) { formOpen = false; return; }
-    const next = [...apps, app];
+  // Show the change at once, then what the file really holds after it: tiles added by hand, or
+  // another id for this one. Only the last of several quick changes may do that.
+  let appsSave = 0;
+  async function saveApps(shown: App[], save: () => Promise<App[]>) {
+    if (!cfg) return;
     // Mutate in place like every other cfg writer (patchSettings, setLayout): replacing the
     // whole object makes a FRESH $state proxy, so any in-flight closure holding the old
     // cfg.settings (a pending patchSettings .catch) would write to a detached object and
     // silently lose the setting — and the wholesale swap re-runs every cfg-derived.
-    cfg.apps = next;
-    api.saveApps(next).catch((e) => reportError("Couldn't save apps", e));
+    cfg.apps = shown;
+    const mine = ++appsSave;
+    try {
+      const saved = await save();
+      if (mine === appsSave) cfg.apps = saved;
+    } catch (e) { reportError("Couldn't save apps", e); }
+  }
+  // LauncherForm hands back the built App; the page owns persistence and the collision toast.
+  function addLauncher(app: App, collided: boolean) {
+    if (!cfg) { formOpen = false; return; }
+    saveApps([...apps, app], () => api.addApp(app));
     if (collided) { status = `Added "${app.name}" (a similar name already existed)`; later(() => (status = ""), 3000); }
     formOpen = false;
   }
@@ -928,11 +945,10 @@
   function toggleCatalog() { holdStop(); catalogOpen = !catalogOpen; catFocusRaw = 0; }
   function catMove(d: number) { catFocusRaw = clamp(catFocus + d, 0, displayedCatalog.length - 1); queueMicrotask(() => document.querySelector(`[data-cat="${catFocus}"]`)?.scrollIntoView({ block: "nearest" })); }
   function isAdded(id: string) { return apps.some((a) => a.id === id); }
-  async function catToggle(i: number) {
-    const e = displayedCatalog[i]; if (!e || !cfg) return;
-    const next = isAdded(e.id) ? apps.filter((a) => a.id !== e.id) : [...apps, e];
-    cfg.apps = next; // in place — see addLauncher for why cfg is never wholesale-replaced
-    try { await api.saveApps(next); } catch (e) { reportError("Couldn't save apps", e); }
+  function catToggle(i: number) {
+    const e = displayedCatalog[i]; if (!e) return;
+    if (isAdded(e.id)) saveApps(apps.filter((a) => a.id !== e.id), () => api.removeApp(e.id));
+    else saveApps([...apps, e], () => api.addApp(e));
   }
 
   // ---- first-run wizard ----
@@ -1187,6 +1203,7 @@
   const topOverlay = () => OVERLAYS.find((o) => o.open());
 
   function onKey(e: KeyboardEvent) {
+    seeNote();
     // F5 retries a failed boot from anywhere (the panel's keyboard twin) — cheap and global,
     // independent of the XMB nav state.
     if (e.key === "F5" && Object.keys(bootErrors).length) { e.preventDefault(); retryBoot(); return; }
@@ -1218,7 +1235,7 @@
     if (e.key === "h" || e.key === "H") { goHome(); return; }
     if (e.key === "f" || e.key === "F") { favCurrent(); return; }
     if (e.key === "i" || e.key === "I") { showInfo(); return; }
-    if ((e.key === "n" || e.key === "N") && nowCards.length) { openNowPlaying(); return; }
+    if ((e.key === "n" || e.key === "N") && npCard) { openNowPlaying(); return; }
     if (e.key === "Escape") { settingsEditing = false; return; }
     if (e.key === "ArrowLeft") horiz(-1);
     else if (e.key === "ArrowRight") horiz(1);
@@ -1328,11 +1345,15 @@
       // dismissal remains explicit and can restore a leaderless stopped survivor if needed.
       if (deckOpen) api.deckList().then((a) => { deckApps = a; deckFocus = clamp(deckFocus, 0, a.length); }).catch(() => {});
     }).then((u) => off.push(u));
+    api.onLaunchNote((e) => { launchNote = e.payload; noteCount++; noteSeen = false; }).then((u) => off.push(u));
     // A tap dismisses an open overview, otherwise toggles Home / last owned app.
     api.onGuideTap(() => {
       if (deckOpen) closeDeck();
       else if (!deckBusy) api.switchApp().then((target) => {
+        if (target !== "app") seeNote();
         if (target === "home") goHome();
+        // Nothing to go back to is a normal press on Home, not an error. Don't cover a launch toast.
+        else if (target === "nothing") { if (!status) { status = "No app is open"; later(() => (status = ""), 2500); } }
         else if (target === "unchanged") reportError("Couldn't switch app", "No supported app could be brought to the foreground.");
       }).catch((e) => reportError("Couldn't switch app", e));
     }).then((u) => off.push(u));
@@ -1340,7 +1361,10 @@
     // MPRIS Now Playing is event-driven (backend zbus watcher). One initial fetch covers the
     // window between mount and the listener attaching; after that, `media-changed` pushes
     // every track/status change in ms (works for native players + browser PWAs).
-    const applyMedia = (m: MediaInfo | null) => { media = m && m.status !== "Stopped" ? m : null; };
+    const applyMedia = (m: MediaInfo | null) => {
+      media = m && m.status !== "Stopped" ? m : null;
+      if (media && npOpened?.media) npOpened = { ...npOpened, media }; // its last known song
+    };
     api.mediaNowPlaying().then(applyMedia).catch((e) => console.debug("[omnideck] media fetch failed", e));
     api.onMediaChanged((e) => applyMedia(e.payload)).then((u) => off.push(u));
     api.onGamepad((e) => {
@@ -1349,6 +1373,7 @@
       if (padWake() && p.kind !== "button_released") return;
       if (p.kind === "disconnected") { holdStop(); return; } // no release follows: a held direction would repeat forever
       if (p.kind === "button_pressed") {
+        seeNote();
         const ov = topOverlay();
         if (ov) { ov.pad(p.code); return; }
         if (p.code === "North") { toggleCatalog(); return; }
@@ -1358,7 +1383,7 @@
         if (p.code === "Start") { if (Object.keys(bootErrors).length) retryBoot(); goHome(); return; }
         if (p.code === "West") { favCurrent(); return; }
         if (p.code === "RightTrigger") { showInfo(); return; }
-        if (p.code === "LeftTrigger" && nowCards.length) { openNowPlaying(); return; } // L1 → Now Playing transport
+        if (p.code === "LeftTrigger" && npCard) { openNowPlaying(); return; } // L1 → Now Playing transport
         if (p.code === "East") { settingsEditing = false; return; }
         if (p.code === "DPadLeft") holdStart(p.code, () => horiz(-1));
         else if (p.code === "DPadRight") holdStart(p.code, () => horiz(1));
@@ -1442,7 +1467,7 @@
     style={overlay?.kind === "art" ? `background-image:url(${overlay.url})`
       : overlay?.kind === "wash" ? `background-image:radial-gradient(120% 90% at 75% 25%, rgba(${overlay.color},0.55) 0%, rgba(${overlay.color},0.18) 38%, transparent 72%)`
       : ""}></div>
-  {#if cfg?.settings?.live_wallpaper === "waves"}<Waves {accent} concealed={overlay?.kind === "art"} software={cap?.software_paint} />{/if}
+  {#if liveWallpaper === "waves" || liveWallpaper === "waves-plain"}<Waves {accent} concealed={wavesConcealed(liveWallpaper, { art: overlay?.kind === "art", imagery: hasImagery })} software={cap?.software_paint} />{/if}
   <div class="xbg-fade" class:dim={!hasImagery}></div>
 
   <header>
@@ -1604,18 +1629,17 @@
     <div class="np-scrim" role="button" tabindex="-1" aria-label="Close Now Playing"
          onclick={() => (npOpen = false)} onkeydown={(e) => { if (e.key === "Escape") npOpen = false; }}></div>
     <section class="np-transport" aria-label="Now Playing controls">
-      {#if nowCards[0]}
-        <div class="np-t-title">
-          {nowCards[0].media?.title ?? nowCards[0].name}{#if nowCards[0].media?.artist}<span class="np-t-sub"> — {nowCards[0].media.artist}</span>{/if}
-        </div>
-      {/if}
+      <div class="np-t-title">
+        {#if npCard}{npCard.media?.title || npCard.name}{#if npCard.media?.artist}<span class="np-t-sub"> — {npCard.media.artist}</span>{/if}
+        {:else}{npOpened?.name} has closed{/if}
+      </div>
       <div class="np-t-row">
         {#each npActions as a, i (a.label)}
           <button class="np-t-btn" class:sel={i === npFocus} title={a.label} aria-label={a.label}
-            onclick={() => { npFocus = i; a.run(); }} onmouseenter={() => (npFocus = i)}><Icon name={a.icon} /></button>
+            onclick={() => { npSel = a.label; a.run(); }} onmouseenter={() => (npSel = a.label)}><Icon name={a.icon} /></button>
         {/each}
       </div>
-      <p class="np-t-hint">{npActions[npFocus]?.label ?? ""} · A activate · B close</p>
+      <p class="np-t-hint">{#if npActions.length}{npActions[npFocus]?.label ?? ""} · A activate · {/if}B close</p>
     </section>
   {/if}
 
@@ -1659,7 +1683,9 @@
           {/if}
         </div>
         {#if infoCanEnhance}
-          {#if infoEnhancement !== "off"}
+          {#if infoEnhancement !== "off" && infoBlocker}
+            <p class="phint">Opens without enhancement for now: {infoBlocker}.</p>
+          {:else if infoEnhancement !== "off"}
             <p class="phint">Upscales a 1080p window to your display. Uses its own browser profile, so the first launch needs a new sign-in.</p>
           {/if}
           <p class="phint">←→ select · ✕ choose · ◯ close</p>
@@ -1717,7 +1743,7 @@
   <NowPlaying cards={nowCards} {inSession} onerror={reportError}
     ondismiss={(id) => (nowList = nowList.filter((x) => x.id !== id))} />
 
-  {#if status}<div class="toast">{status}</div>{/if}
+  {#if status || launchNote}<div class="toast">{status || launchNote}</div>{/if}
   {#if toastErr}<div class="toast err" role="alert" aria-live="assertive">⚠ {toastErr}</div>{/if}
 
   <!-- Durable boot-failure panel: persists (unlike the 5s toast) until the subsystem loads,
@@ -1885,8 +1911,8 @@
   /* z-index 70: toasts are transient alerts and must clear every overlay — the deck (40/41),
      the Now Playing transport scrim (44/45), and the boot-error panel (60). At the old
      stacking (2) a media-control error fired behind the open transport's scrim. */
-  .toast { position: fixed; bottom: 7vh; left: 50%; transform: translateX(-50%); z-index: 70; background: var(--accent); color: #04121f; font-weight: 700; padding: 12px 28px; border-radius: 999px; box-shadow: 0 10px 40px color-mix(in srgb, var(--accent) 38%, transparent); font-size: clamp(14px, 1.6vw, 20px); }
-  .toast.err { background: var(--danger); color: #fff; bottom: calc(7vh + 58px); box-shadow: 0 10px 40px #c0392b66; }
+  .toast { position: fixed; bottom: 7vh; left: 50%; transform: translateX(-50%); z-index: 70; background: var(--accent); color: #04121f; font-weight: 700; padding: .6em 1.4em; border-radius: 999px; box-shadow: 0 10px 40px color-mix(in srgb, var(--accent) 38%, transparent); font-size: max(clamp(14px, 1.6vw, 20px), 1.04vw); /* keeps its size on a 4K TV */ }
+  .toast.err { background: var(--danger); color: #fff; bottom: calc(7vh + max(58px, 3.02vw)); box-shadow: 0 10px 40px #c0392b66; }
 
   /* Durable boot-failure panel (persists until retried, unlike the toasts above). */
   .boot-errors { position: fixed; top: 5vh; left: 50%; transform: translateX(-50%); z-index: 60;

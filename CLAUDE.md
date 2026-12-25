@@ -86,6 +86,18 @@ cargo run -- watched <id> # mark an item watched through the couch's own transpo
 ```
 
 ### 4. Input/session paths without a physical pad or logout
+Test in this order, and only move on when the step before it is green:
+1. The repo's own checks (§1–2, and `check:e2e` when a type changed).
+2. Your build in a sandbox: a headless nested gamescope with its own home, D-Bus and `/tmp`, and
+   without `/dev/uinput`, so it cannot touch the desktop it runs on. The `omnideck-couch` skill
+   does this where it is installed.
+3. The real TV machine, for what only it can show. Ask Andrew before a new build goes there, every
+   time: say what the sandbox showed, what is left to see, and how to go back.
+
+`test-session.sh` below is **not** a sandbox. It opens a window on the desktop, and its virtual pad
+is a real input device that a running Steam or game also sees. Ask before running it on a desktop
+someone is using.
+
 The switcher / hotkey / watchdog / gamepad logic has a real test harness — this is the "couch test"
 made automatable:
 ```bash

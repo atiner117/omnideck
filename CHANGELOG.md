@@ -13,7 +13,11 @@ All notable changes to OmniDeck are documented here. Format follows
   to the display. Auto goes by GPU vendor. Each enhanced tile gets its own browser profile, so
   its window stays in a process group OmniDeck can switch to, freeze and close. A missing
   gamescope, filter, GPU or Chromium-family browser, or a display of 1080p or less, means a
-  normal launch and a message saying why.
+  normal launch; the info sheet says why beforehand. A gamescope that fails to start within 20
+  seconds is replaced by a normal launch, unless you closed the tile or went elsewhere.
+- **Waves on a plain background only** (`live_wallpaper = "waves-plain"`, Settings → Live
+  wallpaper): the wave fades out and stops wherever a custom background image, game art or an
+  app's color background is shown. "Waves" still hides it behind game art only.
 - **SteamGridDB art for imported games** (`steamgriddb::box_art_by_name`): a Lutris or Heroic
   game with no local art gets a 600x900 box from SteamGridDB by title — taken only when a
   search hit's normalised title (letters + digits, lowercase) equals the game's, never the top
@@ -407,12 +411,37 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **Open web tiles are recognised again** (`proc::cmdline_args`): Chromium can rewrite its own
+  command line with spaces instead of NUL bytes (seen with Brave 1.101.67). OmniDeck then did not
+  see which page a browser shows: a second streaming tile hung for 20 s and closed the first,
+  pressing an open tile opened it twice, and the pad did not drive cloud-gaming pages.
+- Toasts keep their size on a 4K screen.
+- **Guide on Home with no app open** no longer shows the red "Couldn't switch app". It says
+  "No app is open"; the error is left for an open app that would not come forward.
+- **One `[[apps]]` entry without an `id`** no longer makes the whole `config.toml` unreadable (and
+  every setting fall back to its default). The id is made from the name. The README's example
+  lacked one; it has it now, and a test loads the example as written.
+- **`packaging/test-session.sh` no longer types into the desktop**: OmniDeck's virtual keyboard and
+  mouse are real input devices, so while the test's pad drove the stub app their keys went to
+  whichever desktop window had focus. `OMNIDECK_NAVPAD=0` keeps them off, and the test sets it.
 - **Coming back from a Steam game no longer lands on a blanked screen**: the screensaver heard
   nothing while a game was in front and counted the whole session as idle. A game exiting, the
   Guide button, window focus and a resume from suspend now reset it, and a pad press on a dimmed
   or blanked screen only wakes it. Before, that press also launched the focused tile.
+- **The media library works with Jellyfin 12**: OmniDeck logged in with `X-Emby-Token`, which
+  Jellyfin 12 refuses by default, so the library, posters, watched marks and playback all got a
+  401. It now sends `Authorization: MediaBrowser Token="…"`, which 10.x accepts too.
+- **A Jellyfin API key works**: a key belongs to no user, so `[media_server]` has a new `user_id`
+  for it. Without one, the error now says so instead of a bare HTTP 400.
+- **A Jellyfin behind an http to https redirect works**: redirects on the same host are followed
+  with the login, for marking as watched as well. A redirect to another host, or from https down
+  to http, is refused, so the login never goes there.
+- **A media library that fails to open says why**, not just "Media library".
 - **Exit asks first**: the power menu opens on "Exit OmniDeck" / "Log out", so a double tap on
   Power ended the session. It now has the same confirm step as Restart and Shut down.
+- **Adaptive sync comes back on in games**: with a game in front, gamescope 3.17 rewrites its focus
+  properties on every frame, so the watcher never saw the 250 ms of quiet it waited for and VRR
+  stayed off for the whole game. It now waits one second at most.
 - **A failed `gamescopectl` call no longer leaves VRR off for a whole game**: the result is
   tracked as unknown and sent again, with up to three immediate retries when turning VRR back on.
 - **Native and Flatpak Lutris side by side**: games were matched by `games.id`, a row number
@@ -421,6 +450,11 @@ All notable changes to OmniDeck are documented here. Format follows
   game with the same slug and directory in both is listed once.
 - **Heroic games have a "last played"** (from Heroic's `store/timestamp.json`), so they show up
   in Home recents and sort by recency.
+- **Saving no longer undoes your own edits to config.toml**: every save, including the automatic
+  one on each app launch, rewrote the file from memory. That removed comments, unknown keys and
+  values OmniDeck does not accept, and put back old settings, tiles and favorites over edits made
+  while it ran, or defaults after a broken file was repaired. A save now changes only the keys it
+  is about, in the file's own text (new direct dependency `toml_edit`, already used by `toml`).
 - **Lutris import**: games hidden in Lutris 0.5.16 and older stay hidden, and a library read while
   Lutris is writing is rolled back to its last saved state instead of coming up short.
 - **Heroic import**: games installed with standalone legendary are only listed for a Heroic old
@@ -431,9 +465,23 @@ All notable changes to OmniDeck are documented here. Format follows
 - **Boot**: the library scan no longer runs on the window's main thread.
 - **Pad**: a controller that disconnects with a direction held no longer scrolls forever, and
   opening Now Playing stops a held direction.
+- **Guide works in every app and game**: in Flatpak apps, in Lutris games run through umu, in
+  windows that state no process id, and in apps opened by a script that then ends, Guide did
+  nothing and there was no way Home without a keyboard. A window's app is now looked up at the X
+  server instead of taken from the window. Over a window OmniDeck did not open, Guide goes Home
+  and the next tap goes back; a running Steam game is still left in front. An app counts as
+  running for as long as it has a window, so its card and "Close" stay too.
+- **The controller no longer types into games**: in `games` tiles and imported games, which read
+  the controller themselves, the sticks and buttons also arrived as arrow keys and mouse. The
+  windows of Lutris and Heroic themselves and web tiles still get them.
 - **Keyboard and mouse**: an idle controller no longer dims the screen under someone typing.
 - **VRR**: a tile without a `category` that shows under Games counts as a game, and if the focus
   watcher loses its X connection VRR is turned back on while it reconnects.
+- **Play/Pause in the Now Playing controls stays Play/Pause**: when the music stopped by itself,
+  the button under the cursor became "Close & return", and the next press closed every app. When
+  paused music was not started by OmniDeck, the controls vanished and the next press started the
+  tile behind them. The controls now stay on what they were opened for until you close them, and
+  L1 also opens them for paused music, so the pad can resume it.
 - **Explicit close ends a running Steam game**: Steam launches never sat in the launcher's own
   process-group registry (the `steam://rungameid` leader exits at once; the game lives under
   Steam's reaper), so the close-all (`Ctrl+Alt+End`, "Close & return") signalled every owned app
@@ -446,6 +494,11 @@ All notable changes to OmniDeck are documented here. Format follows
   Guide button never takes this path (tap switches, hold opens the overview). One switch,
   `watchdog::CLOSE_ALL_ENDS_STEAM_GAMES`, turns it off. The existing watcher then reports the
   exit exactly as it does for a normal quit.
+- **A second streaming app no longer hangs and closes the first**: web tiles share one browser,
+  and Guide pauses it while hidden. The next web tile waited 20 seconds for an answer, then
+  killed it. The browser is now woken first. Opening a tile whose app or page is already open
+  brings that one to the front instead of starting a second copy, and Guide goes back to the page
+  you left.
 - **AI interpolation: no black flash after skipping**: every arrow-key seek with F4 `ai` on
   started with two black source frames (~83 ms on 24p).
 - **F5 shaders respect the GPU budget when F4 changes the frame rate**: a shader picked at 24 fps
@@ -568,12 +621,14 @@ All notable changes to OmniDeck are documented here. Format follows
   check, so it needs `vapoursynth-plugin-mvtools`, and says so at the start if that is missing.
 
 ### Security
+- **The Jellyfin token is no longer on mpv's command line**, where every process list and pasted
+  diagnostics showed it. mpv reads it from an owner-only file in the runtime directory.
 - **The SteamGridDB key no longer reaches the webview**: `get_config` masks it like the
   media-server token and PIN hash, and sends `has_steamgriddb_key` instead; `save_settings`
   keeps the stored key. `restore_config` now shares `get_config`'s masking — it used to return
   the PIN hash and the key to the webview after a restore.
-- **The mpv direct-play stream authenticates with an `X-Emby-Token` header, not an `api_key`
-  query parameter**: the token no longer appears on URL-shaped surfaces — mpv's log, OSD and
+- **The mpv direct-play stream authenticates with a header, not an `api_key` query
+  parameter**: the token no longer appears on URL-shaped surfaces — mpv's log, OSD and
   IPC socket, its watch-later state, or the server's HTTP access log.
 - **The PIN hash never crosses IPC**: `pin_hash` is masked behind a `has_pin: Option<bool>`
   presence flag that is cleared before any disk write, and `locked_categories` is writable

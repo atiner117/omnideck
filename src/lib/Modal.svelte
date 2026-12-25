@@ -63,6 +63,9 @@
   .prefs :global(.cbtn.danger) { background: var(--accent); color: #04121f; border-color: transparent; }
   /* Controller focus on a button row (info sheet, launcher form): the pad never moves DOM focus. */
   .prefs :global(.cbtn.padfocus) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  /* Only the focused button is filled: an always-filled Launch looked like the selected one. */
+  .prefs :global(.confirm-btns:has(.padfocus) .cbtn.danger:not(.padfocus)) { background: var(--surface); color: var(--text-soft); border-color: var(--border); }
+  .prefs :global(.confirm-btns .cbtn.padfocus) { background: var(--accent); color: #04121f; border-color: transparent; }
   .prefs :global(.osk) { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin: 8px 0 4px; transition: opacity .15s; }
   .prefs :global(.osk.dim) { opacity: 0.35; }
   /* This is the one animated surface the page-level reduced-motion rules can't reach

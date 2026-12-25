@@ -15,7 +15,6 @@ import type { Enhancement } from "./bindings/Enhancement";
 import type { Game } from "./bindings/Game";
 import type { GamepadEvent } from "./bindings/GamepadEvent";
 import type { Gpu } from "./bindings/Gpu";
-import type { LaunchOutcome } from "./bindings/LaunchOutcome";
 import type { Library } from "./bindings/Library";
 import type { LibrarySummary } from "./bindings/LibrarySummary";
 import type { LiveApp } from "./bindings/LiveApp";
@@ -27,7 +26,7 @@ import type { Settings } from "./bindings/Settings";
 import type { SleepTimerStatus } from "./bindings/SleepTimerStatus";
 import type { Tier } from "./bindings/Tier";
 import type { UpdateInfo } from "./bindings/UpdateInfo";
-export type { App, Appearance, Capability, Config, Enhancement, Game, GamepadEvent, Gpu, LaunchOutcome, Library, LibrarySummary, LiveApp, MediaInfo, MediaItem, MediaLibrary, MediaSections, Settings, SleepTimerStatus, Tier, UpdateInfo };
+export type { App, Appearance, Capability, Config, Enhancement, Game, GamepadEvent, Gpu, Library, LibrarySummary, LiveApp, MediaInfo, MediaItem, MediaLibrary, MediaSections, Settings, SleepTimerStatus, Tier, UpdateInfo };
 
 // ---- command wrappers (typed returns; reject on backend Err — callers decide UX) ----
 export const getCapability = () => invoke<Capability>("get_capability");
@@ -50,13 +49,30 @@ export const launchGame = (appid: string, name: string, id?: string) =>
 /** Launch an imported (non-Steam) game by its tile id; the backend resolves the argv itself. */
 export const launchLibraryGame = (gameId: string, name: string, launchId?: string) =>
   invoke<void>("launch_library_game", { id: gameId, name, launchId });
+// After any save still under way: the backend reads the tile's enhancement from the file.
 export const launchCommand = (exec: string[], name: string, id?: string) =>
-  invoke<LaunchOutcome>("launch_command", { exec, name, id });
-export const saveSettings = (settings: Settings) => invoke<void>("save_settings", { settings });
-export const saveAppearance = (appearance: Appearance) => invoke<void>("save_appearance", { appearance });
-export const saveApps = (apps: App[]) => invoke<void>("save_apps", { apps });
-export const saveFavorites = (favorites: string[]) => invoke<void>("save_favorites", { favorites });
-export const saveRecentApps = (recentApps: string[]) => invoke<void>("save_recent_apps", { recentApps });
+  lastSave.then(() => invoke<void>("launch_command", { exec, name, id }));
+// ---- saving to config.toml ----
+// Each call says what CHANGED, never "here is my copy": the user may have edited the file since
+// we read it. One at a time, because the backend may run two commands in either order, and
+// "star" then "unstar" must not end up starred.
+let lastSave: Promise<unknown> = Promise.resolve();
+function save<T>(command: string, args: Record<string, unknown>): Promise<T> {
+  const saved = lastSave.then(() => invoke<T>(command, args));
+  lastSave = saved.catch(() => {});
+  return saved;
+}
+export const saveSettings = (patch: Partial<Settings>) => save<void>("save_settings", { patch });
+export const saveAppearance = (appearance: Appearance) => save<void>("save_appearance", { appearance });
+/** Add or remove a tile; resolves to the tiles now in the file, hand-made ones included. */
+export const addApp = (app: App) => save<App[]>("add_app", { app });
+export const removeApp = (id: string) => save<App[]>("remove_app", { id });
+/** Set a web tile's streaming enhancement; resolves to the tiles now in the file. */
+export const setEnhancement = (id: string, mode: Enhancement) => save<App[]>("set_enhancement", { id, mode });
+/** Why a tile set to `mode` would open without enhancement on this machine, or null. */
+export const enhancementBlocker = (mode: Enhancement) => invoke<string | null>("enhancement_blocker", { mode });
+export const setFavorite = (id: string, on: boolean) => save<void>("set_favorite", { id, on });
+export const addRecentApp = (id: string) => save<void>("add_recent_app", { id });
 export const gameProperties = (appid: string) => invoke<void>("game_properties", { appid });
 /** Write a sanitized TOML backup of config.toml to `dest`; resolves to the path written.
  *  Credentials (media-server token, SteamGridDB key) are excluded unless opted in. */
@@ -67,7 +83,7 @@ export const backupConfig = (dest: string, includeCredentials = false) =>
 export const restoreConfig = (src: string) => invoke<Config>("restore_config", { src });
 export const powerAction = (action: string) => invoke<void>("power_action", { action });
 export const closeCurrentApp = () => invoke<boolean>("close_current_app");
-export type SwitchResult = "home" | "app" | "unchanged";
+export type SwitchResult = "home" | "app" | "nothing" | "unchanged";
 /** Bring a launched app forward without closing it. With a launch id, shows THAT app's
  *  group (deck-card semantics); without one, toggle Home / last foreground owned app.
  *  The result tells the UI whether it actually returned to the dashboard. */
@@ -130,6 +146,8 @@ export const getSleepTimer = () => invoke<SleepTimerStatus | null>("get_sleep_ti
 // ---- events ----
 /** A launched app/game exited — payload is the launch id (the tile id) we passed at launch. */
 export const onAppExited = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("app-exited", cb);
+/** Something about a launch the user should know (an enhanced tile that opened normally). */
+export const onLaunchNote = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("launch-note", cb);
 export const onGamepad = (cb: EventCallback<GamepadEvent>): Promise<UnlistenFn> =>
   listen<GamepadEvent>("gamepad-event", cb);
 /** MPRIS state changed (track/status/player) — pushed by the backend watcher, no polling. */

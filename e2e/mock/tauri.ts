@@ -13,6 +13,7 @@
 //     by default, so app tiles render their built-in fallbacks.
 // Everything else — layout, nav, modals, settings, media browse — is the real code path.
 import type { Page } from "@playwright/test";
+import type { App } from "../../src/lib/bindings/App";
 import { type Backend, defaultBackend } from "./fixtures";
 
 /** Test-side handle the mock exposes on `window` (see `emit` / `unmocked`). */
@@ -73,19 +74,23 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       // --- launching ---
       launch_game: accept,
       launch_library_game: accept,
-      launch_command: () => ({ live_id: null, note: null }),
+      launch_command: accept,
       game_properties: accept,
       close_current_app: () => false,
-      switch_app: () => false,
+      switch_app: () => be.switchResult,
       power_action: accept,
       quit: accept,
 
       // --- persistence ---
       save_settings: accept,
       save_appearance: accept,
-      save_apps: accept,
-      save_favorites: accept,
-      save_recent_apps: accept,
+      add_app: (a: { app: App }) => (be.config.apps = [...be.config.apps, a.app]),
+      remove_app: (a: { id: string }) => (be.config.apps = be.config.apps.filter((x) => x.id !== a.id)),
+      set_enhancement: (a: { id: string; mode: App["enhancement"] }) =>
+        (be.config.apps = be.config.apps.map((x) => (x.id === a.id ? { ...x, enhancement: a.mode } : x))),
+      enhancement_blocker: () => be.enhancementBlocker,
+      set_favorite: accept,
+      add_recent_app: accept,
       backup_config: (a: { dest: string }) => a.dest,
       restore_config: () => be.config,
 

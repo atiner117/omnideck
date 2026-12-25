@@ -14,15 +14,22 @@
 // stopped group is SIGCONTed on re-show; return_home() CONTs before TERM so close works on
 // frozen groups too. Music apps are never frozen — the audio check is the policy.
 //
-// Ownership: only windows whose _NET_WM_PID belongs to one of our launched process groups
-// (watchdog::live_groups; every launch is a group leader) are ever touched — never OmniDeck's
-// own window, gamescope's internals, or a Steam game's (Steam has gamescope's native
-// focus-return path). "Steam's" is decided by the window, not the process: when the Steam
+// Ownership: only windows whose process belongs to one of our launched process groups
+// (watchdog::live_groups; every launch is a group leader), or descends from one, are ever
+// hidden or frozen — never OmniDeck's own window, gamescope's internals, or a Steam game's
+// (Steam has gamescope's native focus-return path). "Steam's" is decided by the window, not the process: when the Steam
 // client itself is a launched tile (`steam://open/bigpicture`) it is a child of ours, and
 // every game it starts shares that process group — pid ownership alone would make Big
 // Picture AND the game "ours" (navpad driving a game with arrow keys/mouse, a Guide tap
 // SIGSTOPping the whole Steam tree). Any window carrying the STEAM_GAME atom is therefore
 // never owned, whatever its pid. See any_app_visible() for the related front-ness rule.
+//
+// "Its process" is what the X server knows (`window_pid`), not what the window says: an app in
+// a container (Flatpak, Proton) states a pid from inside it, and some state none.
+//
+// Guide always reaches Home, though: over a window that is nobody's, OmniDeck comes to the
+// front and remembers it, and the next tap goes back (`FOREIGN`). Only a running Steam game is
+// left alone.
 use std::sync::Mutex;
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, MapState, Window, WindowClass};
@@ -34,6 +41,9 @@ static HIDDEN: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 /// Most recently foregrounded owned groups, newest first. Intersect with live apps at use.
 static RECENT: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 fn remember_group(group: u32) {
+    if let Some(f) = crate::sync::lock_or_recover(&FOREIGN, "switcher.FOREIGN").as_mut() {
+        (f.newest, f.under_overview) = (false, false);
+    }
     let mut recent = crate::sync::lock_or_recover(&RECENT, "switcher.RECENT");
     recent.retain(|&g| g != group);
     recent.insert(0, group);
@@ -49,6 +59,19 @@ pub fn recent_apps() -> Vec<crate::watchdog::LiveApp> {
 pub(crate) fn forget_recent(group: u32) {
     crate::sync::lock_or_recover(&RECENT, "switcher.RECENT").retain(|&g| g != group);
 }
+
+/// The window Guide last left for Home that belongs to no app we launched: a game that a running
+/// Lutris took over, a program that detached itself. It stays mapped behind OmniDeck, and there
+/// is no card for it, so this is the only way back to it.
+#[derive(Clone, Copy)]
+struct Foreign {
+    win: Window,
+    /// Left more recently than any launched app.
+    newest: bool,
+    /// The overview is open on top of it, so dismissing the overview goes back to it.
+    under_overview: bool,
+}
+static FOREIGN: Mutex<Option<Foreign>> = Mutex::new(None);
 
 /// Shared X11 connection for the polled entry points. The navpad's activation gate calls
 /// `any_app_visible` ~3×/s from the gamepad thread; opening a fresh connection per check
@@ -139,13 +162,13 @@ fn parent_and_pgid(pid: u32) -> (u32, u32) {
 }
 
 /// Process-group id for `pid` (0 when gone/unreadable).
-fn pgid_of(pid: u32) -> u32 {
+pub(crate) fn pgid_of(pid: u32) -> u32 {
     parent_and_pgid(pid).1
 }
 
 /// Every live pid in process group `group`, paired with its kernel start time. Called with
 /// the group already SIGSTOPped, so the roster it returns cannot go stale by growing.
-fn group_members(group: u32) -> Vec<(u32, u64)> {
+pub(crate) fn group_members(group: u32) -> Vec<(u32, u64)> {
     let Ok(entries) = std::fs::read_dir("/proc") else { return Vec::new() };
     let mut out = Vec::new();
     for ent in entries.flatten() {
@@ -305,10 +328,11 @@ pub(crate) fn close_stopped_groups() -> bool {
 
 /// Which of `groups` owns `pid`, matching its process group OR any ANCESTOR's — Electron
 /// apps (Feishin) run their audio in a child that `setsid`s into its own group, so an exact
-/// pgid match misses it and the app looks silent. Walks up to 16 parents (cycle/runaway
-/// guard). Returns the owning group, or None.
+/// pgid match misses it and the app looks silent. Lutris' umu does the same to a game, which
+/// then runs a dozen processes deep. Walks up to 64 parents (cycle/runaway guard). Returns the
+/// owning group, or None.
 fn owning_group(mut pid: u32, groups: &[u32]) -> Option<u32> {
-    for _ in 0..16 {
+    for _ in 0..64 {
         if pid <= 1 {
             break;
         }
@@ -330,10 +354,6 @@ fn visible_owned(
     root: Window,
     groups: &[u32],
 ) -> Vec<(Window, u32)> {
-    let Ok(Ok(net_wm_pid)) = conn.intern_atom(false, b"_NET_WM_PID").map(|c| c.reply()) else {
-        return Vec::new();
-    };
-    let net_wm_pid = net_wm_pid.atom;
     let steam_game = steam_game_atom(conn);
     let Ok(Ok(tree)) = conn.query_tree(root).map(|c| c.reply()) else { return Vec::new() };
     let mut visible = Vec::new();
@@ -345,23 +365,31 @@ fn visible_owned(
         if is_steam_window(conn, win, steam_game) {
             continue; // Steam client / Steam game: gamepad-native, gamescope-managed
         }
-        let Ok(Ok(prop)) = conn
-            .get_property(false, win, net_wm_pid, AtomEnum::CARDINAL, 0, 1)
-            .map(|c| c.reply())
-        else {
-            continue;
-        };
-        let Some(pid) = prop.value32().and_then(|mut v| v.next()) else { continue };
-        let pgid = pgid_of(pid);
-        if groups.contains(&pgid) {
-            visible.push((win, pgid));
+        if let Some(group) = window_pid(conn, win).and_then(|pid| owning_group(pid, groups)) {
+            visible.push((win, group));
         }
     }
     visible
 }
 
-/// True when a launched app's window is the one gamescope has IN FRONT. The navpad uses
-/// this as its activation gate: it must only drive the app that is actually receiving input.
+/// Does `group` have a window: one on screen, or one we hid? Windows an app keeps unmapped by
+/// itself do not count, because helpers that outlive their app have those too.
+pub(crate) fn has_window(group: u32) -> bool {
+    with_x11(|conn, root| {
+        !visible_owned(conn, root, &[group]).is_empty() || !hidden_of_group(conn, root, group).is_empty()
+    })
+    .unwrap_or(false)
+}
+
+/// `group`'s windows that a hide unmapped and nothing brought back yet.
+fn hidden_of_group(conn: &RustConnection, root: Window, group: u32) -> Vec<Window> {
+    let hidden = crate::sync::lock_or_recover(&HIDDEN, "switcher.HIDDEN").clone();
+    windows_of_group(conn, root, group).into_iter().filter(|w| hidden.contains(w)).collect()
+}
+
+/// True when a launched app's window is the one gamescope has IN FRONT and wants the pad turned
+/// into keys and a mouse. The navpad uses this as its activation gate: it must only drive the
+/// app that is actually receiving input, and never a game, which reads the pad itself.
 ///
 /// "Viewable" is not enough: a launched PWA stays mapped underneath a Steam game, and while
 /// the game was in front the bridge kept turning the sticks into arrow keys and mouse motion
@@ -371,19 +399,18 @@ fn visible_owned(
 pub fn any_app_visible() -> bool {
     // The navpad polls this ~3x/s for the whole session; with nothing launched the answer
     // is trivially false — don't touch X at all to say so (the pooled connection stays idle).
-    let groups = crate::watchdog::live_groups();
-    if groups.is_empty() {
+    let apps = crate::watchdog::live_apps();
+    if apps.is_empty() {
         return false;
     }
+    let groups: Vec<u32> = apps.iter().map(|a| a.group).collect();
     with_x11(|conn, root| {
         let visible = visible_owned(conn, root, &groups);
-        if visible.is_empty() {
-            return false;
-        }
-        match gamescope_focused_window(conn, root) {
-            Some(focused) => visible.iter().any(|&(w, _)| w == focused),
-            None => true,
-        }
+        let focused = gamescope_focused_window(conn, root);
+        visible.iter().filter(|&&(w, _)| focused.is_none_or(|f| f == w)).any(|&(w, group)| {
+            let game = apps.iter().any(|a| a.group == group && a.game);
+            !game || window_pid(conn, w).is_some_and(crate::watchdog::needs_mouse)
+        })
     })
     .unwrap_or(false)
 }
@@ -447,8 +474,23 @@ pub fn front_kind() -> crate::power_save::Front {
     crate::power_save::classify(facts, std::process::id())
 }
 
-/// `_NET_WM_PID` of a window, if it carries one.
+/// The process behind a window, as a pid we can look up. The X server knows who is at the other
+/// end of the connection, also for an app in a container: that one's `_NET_WM_PID` is a pid from
+/// inside it (190 for a Lutris game whose real pid was 2571361), and some windows have none
+/// (glxgears). The property is only the answer where the server has none.
 fn window_pid(conn: &RustConnection, win: Window) -> Option<u32> {
+    use x11rb::protocol::res::{ClientIdMask, ClientIdSpec, ConnectionExt as _};
+    let spec = ClientIdSpec { client: win, mask: ClientIdMask::LOCAL_CLIENT_PID };
+    let reply = conn.res_query_client_ids(&[spec]).ok().and_then(|c| c.reply().ok());
+    reply
+        .and_then(|r| r.ids.into_iter().find_map(|id| id.value.first().copied()))
+        .filter(|&pid| pid > 0)
+        .or_else(|| stated_pid(conn, win))
+}
+
+/// `_NET_WM_PID` of a window, if it carries one. Also what tells OmniDeck's real window from the
+/// helper windows its libraries keep on the same connection, which state no pid.
+fn stated_pid(conn: &RustConnection, win: Window) -> Option<u32> {
     let atom = conn.intern_atom(false, b"_NET_WM_PID").ok()?.reply().ok()?.atom;
     let prop = conn.get_property(false, win, atom, AtomEnum::CARDINAL, 0, 1).ok()?.reply().ok()?;
     prop.value32().and_then(|mut v| v.next())
@@ -493,7 +535,7 @@ fn own_toplevels(conn: &RustConnection, root: Window) -> Vec<Window> {
     tree.children.iter().copied().filter(|&win| {
         conn.get_window_attributes(win).ok().and_then(|c| c.reply().ok())
             .is_some_and(|a| a.map_state == MapState::VIEWABLE && a.class == WindowClass::INPUT_OUTPUT)
-            && window_pid(conn, win) == Some(me)
+            && stated_pid(conn, win) == Some(me)
     }).collect()
 }
 
@@ -585,6 +627,12 @@ pub(crate) async fn cancel_home_guard() {
     }
 }
 
+/// The current generation. A launch that wants to act again later (reopen a tile whose nested
+/// gamescope died) compares it, so it never acts over something the user chose since.
+pub(crate) fn generation() -> u64 {
+    GUARD_EPOCH.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// `cancel_home_guard` for callers that are already on a blocking worker or their own thread
 /// (`media_play`'s blocking body, the test hook). Waits in place. NEVER call it from a
 /// synchronous Tauri command: those run on the UI thread.
@@ -593,12 +641,26 @@ pub(crate) fn cancel_home_guard_blocking() {
     drop(crate::sync::lock_or_recover(&GUARD_COMMIT, "switcher.GUARD_COMMIT"));
 }
 
-/// May the deck (or an owned app) take the screen back from Steam right now? Checked inside
+/// Whose screen a reclaim may take. Neither includes a running Steam game's.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Over {
+    /// Only the Steam client's (Big Picture): for a guard, which acts without a new press.
+    SteamClient,
+    /// Any window that is not ours: the user pressed Guide to get Home.
+    AnyWindow,
+}
+
+/// May the deck (or an owned app) take the screen back right now? Checked inside
 /// the X lock immediately before the first window change, not just when a caller first
-/// looked. Steam's focus, or a starting game, may have moved since; the user's intent (the
+/// looked. The focus, or a starting game, may have moved since; the user's intent (the
 /// generation) is checked around it by `if_current`.
-fn reclaim_allowed(conn: &RustConnection, root: Window) -> bool {
-    steam_client_focused(conn, root) && !steam_game_present(conn, root)
+fn reclaim_allowed(conn: &RustConnection, root: Window, over: Over) -> bool {
+    let theirs = match over {
+        Over::SteamClient => steam_client_focused(conn, root),
+        Over::AnyWindow => gamescope_focused_window(conn, root)
+            .is_some_and(|w| window_pid(conn, w) != Some(std::process::id())),
+    };
+    theirs && !steam_game_present(conn, root)
 }
 
 /// How a reclaim attempt ended.
@@ -607,8 +669,8 @@ enum Reclaim {
     /// A newer deliberate move (launch, card, cancel, Guide) superseded the generation; nothing
     /// was touched.
     Stale,
-    /// Steam no longer holds the screen, or a game is live, or the target is gone; nothing
-    /// was touched.
+    /// Nobody we may cover holds the screen, or a Steam game is live, or the target is gone;
+    /// nothing was touched.
     Refused,
     /// The window change was made; `true` once the target is confirmed in front.
     Done(bool),
@@ -658,10 +720,10 @@ fn steam_game_present(conn: &RustConnection, root: Window) -> bool {
 /// sleeps outside both the shared X lock and the commit lock. The unmap/map itself does not:
 /// `set_mapped` can wait up to ~420 ms per call, and `remap_deck` retries, all under X11.
 /// Caller holds TRANSITION.
-fn raise_deck(gen: u64) -> Reclaim {
+fn raise_deck(gen: u64, over: Over) -> Reclaim {
     let mutate = || with_x11(|conn, root| {
-        if !reclaim_allowed(conn, root) { return None; }
-        tracing::info!("switcher: a Steam client window took focus on Home; re-mapping the deck");
+        if !reclaim_allowed(conn, root, over) { return None; }
+        tracing::info!("switcher: another window is in front of Home; re-mapping the deck");
         if !remap_deck(conn) { return Some(false); }
         let mine = own_toplevels(conn, root);
         if mine.is_empty() { return Some(false); }
@@ -694,9 +756,8 @@ enum Settle {
 /// *mapped* one. Steam's Big Picture/client windows are mapped after OmniDeck, so unmapping
 /// an owned app handed the screen to Steam instead of Home (r2d2 couch, 2026-09-29: PS tap
 /// from Jellyfin showed Big Picture). Re-mapping OmniDeck's own toplevel makes it the newest
-/// window again — the compositor's own focus rule, and nothing foreign is touched. Only a
-/// Steam *client* window is taken back, and never while a Steam game is live; any other
-/// foreign focus reports failure. Must be called WITHOUT the X lock held, and WITH TRANSITION
+/// window again — the compositor's own focus rule, and nothing foreign is touched. Never while a
+/// Steam game is live: that reports failure. Must be called WITHOUT the X lock held, and WITH TRANSITION
 /// for generation `gen`. No guard or second Guide action can act between the verdict and the
 /// re-map, the re-map re-checks Steam focus and game state itself, and a launch that lands
 /// in between vetoes it (`Settle::Superseded`).
@@ -714,13 +775,13 @@ fn settle_on_deck(hidden: &[Window], gen: u64) -> Settle {
         // An app launched in the meantime is the user moving on, not a stolen Home.
         let live = crate::watchdog::live_groups();
         if foreground_group(conn, root, &visible_owned(conn, root, &live)).is_some() { return Some(true); }
-        if !steam_client_focused(conn, root) || steam_game_present(conn, root) { return Some(false); }
+        if steam_game_present(conn, root) { return Some(false); }
         None
     });
     match verdict {
         Some(Some(true)) => Settle::Home,
         Some(Some(false)) | None => Settle::Failed,
-        Some(None) => match raise_deck(gen) {
+        Some(None) => match raise_deck(gen, Over::AnyWindow) {
             Reclaim::Done(true) => Settle::Home,
             Reclaim::Stale => Settle::Superseded,
             Reclaim::Done(false) | Reclaim::Refused => Settle::Failed,
@@ -744,7 +805,7 @@ fn steam_client_focused(conn: &RustConnection, root: Window) -> bool {
 /// `Refused` covers "the group is no longer ours" too. Caller holds TRANSITION.
 fn raise_group(group: u32, gen: u64) -> Reclaim {
     let mutate = || with_x11(|conn, root| {
-        if !reclaim_allowed(conn, root) || !crate::watchdog::live_groups().contains(&group) {
+        if !reclaim_allowed(conn, root, Over::SteamClient) || !crate::watchdog::live_groups().contains(&group) {
             return None;
         }
         let wins: Vec<Window> = visible_owned(conn, root, &[group]).into_iter().map(|(w, _)| w).collect();
@@ -767,6 +828,58 @@ fn raise_group(group: u32, gen: u64) -> Reclaim {
         }) == Some(true)
     });
     reclaim_with(gen, mutate, confirm)
+}
+
+/// Re-map a window that is nobody's (`FOREIGN`) so that it is the newest again, then wait for
+/// gamescope to focus it. `from_deck`: the user's own tap, which starts on Home; a guard may
+/// only take the screen back from Steam. Caller holds TRANSITION.
+fn raise_foreign(win: Window, gen: u64, from_deck: bool) -> Reclaim {
+    let mutate = || with_x11(|conn, root| {
+        let allowed = if from_deck {
+            deck_is_focused(conn, root) && !steam_game_present(conn, root)
+        } else {
+            reclaim_allowed(conn, root, Over::SteamClient)
+        };
+        let there = conn.get_window_attributes(win).ok()
+            .and_then(|c| c.reply().ok()).is_some_and(|a| a.map_state == MapState::VIEWABLE);
+        if !allowed || !there { return None; }
+        let _ = set_mapped(conn, &[win], false);
+        Some(set_mapped(conn, &[win], true).is_empty())
+    }).flatten();
+    let confirm = || (0..10).any(|i| {
+        if i > 0 { std::thread::sleep(std::time::Duration::from_millis(50)); }
+        with_x11(|conn, root| gamescope_focused_window(conn, root) == Some(win)) == Some(true)
+    });
+    reclaim_with(gen, mutate, confirm)
+}
+
+/// Home over a window that is not ours, remembering it for the way back. False when it must not
+/// be covered (a Steam game) or would not give way. Caller holds TRANSITION.
+fn home_from_foreign(gen: u64, under_overview: bool) -> bool {
+    let left = with_x11(|conn, root| {
+        gamescope_focused_window(conn, root).filter(|&w| !is_steam_window(conn, w, steam_game_atom(conn)))
+    }).flatten();
+    if raise_deck(gen, Over::AnyWindow) != Reclaim::Done(true) { return false; }
+    deck_home();
+    if let Some(win) = left {
+        *crate::sync::lock_or_recover(&FOREIGN, "switcher.FOREIGN") = Some(Foreign { win, newest: true, under_overview });
+    }
+    guard_from_steam(gen, None);
+    true
+}
+
+/// The way back from `home_from_foreign`. False when there is no such window (any more).
+fn back_to_foreign(gen: u64) -> bool {
+    let Some(f) = *crate::sync::lock_or_recover(&FOREIGN, "switcher.FOREIGN") else { return false };
+    if !f.newest && !crate::watchdog::live_groups().is_empty() { return false; }
+    if raise_foreign(f.win, gen, true) != Reclaim::Done(true) {
+        // Closed meanwhile. While a Steam game holds it back, it is still there to return to.
+        let gone = with_x11(|conn, _| !conn.get_window_attributes(f.win).is_ok_and(|c| c.reply().is_ok()));
+        if gone == Some(true) { *crate::sync::lock_or_recover(&FOREIGN, "switcher.FOREIGN") = None; }
+        return false;
+    }
+    guard_with(gen, "the window", move |epoch| raise_foreign(f.win, epoch, false));
+    true
 }
 
 /// How one armed guard ended. Returned from the guard thread so tests can assert it.
@@ -837,18 +950,22 @@ fn arm_guard(
 /// guards. Arming is conditional (`arm_guard`): a transition a launch superseded arms nothing,
 /// and only the newest guard is ever live.
 fn guard_from_steam(gen: u64, target: Option<u32>) {
+    match target {
+        Some(group) => guard_with(gen, "the app", move |epoch| raise_group(group, epoch)),
+        None => guard_with(gen, "Home", |epoch| raise_deck(epoch, Over::SteamClient)),
+    }
+}
+
+/// `guard_from_steam` for any target: `raise` puts it back, `what` names it in the log.
+fn guard_with(gen: u64, what: &'static str, raise: impl Fn(u64) -> Reclaim + Send + 'static) {
     let stolen = || {
         with_x11(|conn, root| steam_client_focused(conn, root) && !steam_game_present(conn, root))
             == Some(true)
     };
     let reclaim = move |epoch| {
-        let outcome = match target {
-            Some(group) => raise_group(group, epoch),
-            None => raise_deck(epoch),
-        };
+        let outcome = raise(epoch);
         match outcome {
-            Reclaim::Done(true) => tracing::info!("switcher: Steam answered the Guide press; restored {}",
-                if target.is_some() { "the app" } else { "Home" }),
+            Reclaim::Done(true) => tracing::info!("switcher: Steam answered the Guide press; restored {what}"),
             Reclaim::Done(false) => tracing::warn!("switcher: could not take the screen back from Steam"),
             Reclaim::Stale | Reclaim::Refused => {}
         }
@@ -862,18 +979,25 @@ fn guard_from_steam(gen: u64, target: Option<u32>) {
 /// Navpad compatibility: keep HEAD's gamescope focus gate and Steam exclusion.
 pub fn owned_app_focused() -> bool { any_app_visible() }
 
-#[derive(Clone, Copy, serde::Serialize)]
+/// `Nothing` is a tap with no app open: a normal press on Home, not a failure. `Unchanged` is
+/// a switch that should have happened and did not, which the UI reports as an error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum SwitchResult { Home, App, Unchanged }
+pub enum SwitchResult { Home, App, Nothing, Unchanged }
 
-/// Tap from an owned foreground app returns Home; tap from Home returns the most recent
-/// *running* owned app. Never raise an owned window over Steam or another foreign window.
+/// The result of a tap from Home that brought no app forward, given how many were open.
+fn no_app_shown(open: usize) -> SwitchResult {
+    if open == 0 { SwitchResult::Nothing } else { SwitchResult::Unchanged }
+}
+
+/// Tap from an app returns Home; tap from Home returns to the app left last. Never raise an
+/// owned window over Steam or another foreign window, and never Home over a Steam game.
 pub fn home_toggle() -> SwitchResult {
     // The whole toggle is one transition. A second tap queues behind the first instead of
     // racing it (see TRANSITION), and starting it cancels any guard an earlier tap armed.
     let transition = deliberate();
     let gen = transition.gen;
-    if !session_ok() { return SwitchResult::Unchanged; }
+    if !session_ok() { return no_app_shown(crate::watchdog::live_groups().len()); }
     // Finish any re-map an earlier press lost. It puts OUR window back, so like every restore
     // it is skipped once a launch has superseded this tap.
     let _ = if_current(gen, || with_x11(|conn, _| remap_deck(conn)));
@@ -890,23 +1014,23 @@ pub fn home_toggle() -> SwitchResult {
         }
         return SwitchResult::Unchanged;
     }
+    if on_deck && back_to_foreign(gen) { return SwitchResult::App; }
     if !on_deck {
-        // Big Picture in front (Steam answered an earlier press, or a Steam tile): Guide goes
-        // Home. Never while a Steam game is live — that screen is not ours to cover.
-        // raise_deck re-checks both inside the X lock, right before it re-maps, and a launch
-        // since this tap vetoes it.
-        if raise_deck(gen) != Reclaim::Done(true) { return SwitchResult::Unchanged; }
-        deck_home();
-        guard_from_steam(gen, None);
-        return SwitchResult::Home;
+        // Big Picture in front (Steam answered an earlier press, or a Steam tile), or a window
+        // that belongs to no app of ours: Guide goes Home. Never while a Steam game is live —
+        // that screen is not ours to cover. raise_deck re-checks both inside the X lock, right
+        // before it re-maps, and a launch since this tap vetoes it.
+        let home = home_from_foreign(gen, false);
+        return if home { SwitchResult::Home } else { SwitchResult::Unchanged };
     }
-    for app in recent_apps() {
+    let apps = recent_apps();
+    for app in &apps {
         if show_group_locked(app.group, gen) {
             guard_from_steam(gen, Some(app.group)); // a fresh guard for the app just restored
             return SwitchResult::App;
         }
     }
-    SwitchResult::Unchanged
+    no_app_shown(apps.len())
 }
 
 /// Session gate shared by every window-touching entry point (Home, deck, navpad, hotkey):
@@ -933,7 +1057,7 @@ pub fn hide_all() -> bool {
 enum HideStart {
     /// Nothing owned in front and the deck already focused: Home with nothing to hide.
     AlreadyHome,
-    /// A foreign window (Steam, a game) is in front: not ours to hide.
+    /// A foreign window (Steam, a game) is in front: not ours to hide, but Home may cover it.
     NotOurs,
     /// An owned app is in front but a Steam game is live behind it. Refuse here, BEFORE the
     /// unmap. Unmapping first exposed whatever gamescope picks next (often the game, or Big
@@ -975,8 +1099,10 @@ fn hide_all_locked(gen: u64) -> bool {
 /// What phase 1 of a hide did.
 #[derive(Debug, PartialEq, Eq)]
 enum HideUnmap {
-    /// Nothing was unmapped; the hide is over with this result (Home already, or not ours).
+    /// Nothing was unmapped; the hide is over with this result.
     Done(bool),
+    /// A window that is not ours is in front. Nothing was unmapped.
+    NotOurs,
     /// Only part of the owned windows unmapped. These did and need putting back.
     Partial(Vec<Window>),
     /// Every owned window unmapped. `front` was the foreground group.
@@ -991,6 +1117,8 @@ trait HideOps {
     fn recover_deck(&mut self);
     /// Phase 1 (X lock): decide (`hide_start`) and unmap the foreground owned app.
     fn unmap_front(&mut self) -> HideUnmap;
+    /// Home over a window that is not ours (`home_from_foreign`, which commits by itself).
+    fn cover_foreign(&mut self, gen: u64) -> bool;
     /// Phase 2 (no lock): did the screen go Home, or to Steam?
     fn settle(&mut self, wins: &[Window], gen: u64) -> Settle;
     /// Put `wins` back on screen (a rollback).
@@ -1015,6 +1143,7 @@ fn hide_flow(gen: u64, ops: &mut impl HideOps) -> bool {
     let _ = if_current(gen, || ops.recover_deck());
     let (visible, front, wins) = match ops.unmap_front() {
         HideUnmap::Done(home) => return home,
+        HideUnmap::NotOurs => return ops.cover_foreign(gen),
         HideUnmap::Partial(unmapped) => {
             // Never freeze or claim Home on a partial unmap. Put back what went, unless a
             // launch superseded us: then it stays hidden (recorded), not over the launch.
@@ -1069,7 +1198,7 @@ impl HideOps for XHide {
             let front = foreground_group(conn, root, &visible);
             let on_deck = front.is_none() && deck_is_focused(conn, root);
             match hide_start(front, on_deck, || steam_game_present(conn, root)) {
-                HideStart::NotOurs => return HideUnmap::Done(false),
+                HideStart::NotOurs => return HideUnmap::NotOurs,
                 HideStart::AlreadyHome => {
                     // Overview opened from Home: cancel stays Home. STOPPED/LEADERLESS retain
                     // their own identity-checked records for close-all and session-exit recovery.
@@ -1082,6 +1211,11 @@ impl HideOps for XHide {
                 }
                 HideStart::Unmap => {}
             }
+            // An app can have several windows (web tiles share one browser). The one in front
+            // goes last here, so it is also mapped last on the way back: that is what puts it
+            // in front again.
+            let mut visible = visible;
+            if let Some(win) = gamescope_focused_window(conn, root) { visible.sort_by_key(|&(w, _)| w == win); }
             let wins: Vec<Window> = visible.iter().map(|&(w, _)| w).collect();
             let failed = set_mapped(conn, &wins, false);
             if !failed.is_empty() {
@@ -1091,6 +1225,10 @@ impl HideOps for XHide {
             HideUnmap::Unmapped { visible, front, wins }
         })
         .unwrap_or(HideUnmap::Done(false))
+    }
+
+    fn cover_foreign(&mut self, gen: u64) -> bool {
+        home_from_foreign(gen, true)
     }
 
     fn settle(&mut self, wins: &[Window], gen: u64) -> Settle {
@@ -1111,7 +1249,13 @@ impl HideOps for XHide {
     fn record_and_freeze(&mut self, visible: &[(Window, u32)], front: Option<u32>) -> Option<(Vec<Window>, Vec<u32>)> {
         // Phase 3a (no lock): the audio probe (pactl, up to 3 s) runs OUTSIDE X11, so the
         // gamepad's front-ness polls never wait behind it.
-        let candidates = freeze_candidates(visible, &[]);
+        let mut candidates = freeze_candidates(visible, &[]);
+        // SIGSTOP reaches a process group. An app that runs outside the one we launched (umu
+        // gives a game a session of its own) would keep going while its launcher stands still.
+        let outside = with_x11(|conn, _| visible.iter()
+            .filter(|&&(w, g)| window_pid(conn, w).is_none_or(|p| pgid_of(p) != g))
+            .map(|&(_, g)| g).collect::<Vec<u32>>()).unwrap_or_else(|| candidates.clone());
+        candidates.retain(|g| !outside.contains(g));
         let audible = if candidates.is_empty() { Vec::new() } else { audible_groups(&candidates) };
         // Phase 3b (X lock): record and freeze what this hide took away and is STILL hidden,
         // re-queried right before the SIGSTOPs. TRANSITION already keeps the switcher's own
@@ -1136,6 +1280,7 @@ impl HideOps for XHide {
     }
 
     fn snapshot(&mut self, hidden_now: Vec<Window>, frozen_front: Vec<u32>, front: Option<u32>) {
+        deck_home(); // forget what an earlier overview was opened on top of
         *crate::sync::lock_or_recover(&LAST_HIDE, "switcher.LAST_HIDE") = (hidden_now, frozen_front, front);
     }
 
@@ -1150,6 +1295,13 @@ impl HideOps for XHide {
 /// foreground app invisible and (if silent) SIGSTOPped, with no way back but the deck.
 pub fn deck_cancel() -> bool {
     let transition = deliberate();
+    let foreign = crate::sync::lock_or_recover(&FOREIGN, "switcher.FOREIGN").is_some_and(|f| f.under_overview);
+    if foreign && session_ok() {
+        deck_home();
+        // Not back in front: then it closed meanwhile, and Home is where we are.
+        let _ = back_to_foreign(transition.gen);
+        return true;
+    }
     deck_cancel_locked(transition.gen)
 }
 
@@ -1215,6 +1367,9 @@ fn deck_cancel_body() -> bool {
 
 /// Explicit Home selection retains hidden groups but drops the cancel snapshot.
 pub fn deck_home() {
+    if let Some(f) = crate::sync::lock_or_recover(&FOREIGN, "switcher.FOREIGN").as_mut() {
+        f.under_overview = false;
+    }
     *crate::sync::lock_or_recover(&LAST_HIDE, "switcher.LAST_HIDE") = (Vec::new(), Vec::new(), None);
 }
 
@@ -1225,6 +1380,107 @@ fn wait_for_group_focus(conn: &RustConnection, root: Window, group: u32) -> bool
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     false
+}
+
+/// The URL in a browser command line: `--app=<url>`, or the bare URL Firefox gets.
+fn page_url(arg: &str) -> Option<&str> {
+    let url = arg.strip_prefix("--app=").unwrap_or(arg);
+    (url.starts_with("https://") || url.starts_with("http://")).then_some(url)
+}
+
+/// The web page `group` was launched with.
+fn page_of(group: u32) -> Option<String> {
+    let cmdline = std::fs::read(format!("/proc/{group}/cmdline")).ok()?;
+    let page = crate::proc::cmdline_args(&cmdline).find_map(|a| page_url(std::str::from_utf8(a).ok()?).map(str::to_string));
+    page
+}
+
+/// Was `group` launched to show a web page?
+fn shows_web_page(group: u32) -> bool {
+    page_of(group).is_some()
+}
+
+/// The instance part of WM_CLASS that Chromium gives an `--app=<url>` window: host and path,
+/// `/` as `_`, without port, query and outer underscores. It keeps it when the page moves on.
+fn web_app_instance(url: &str) -> Option<String> {
+    let rest = url.split_once("://")?.1;
+    let rest = rest.split(['?', '#']).next()?;
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = host.split(':').next()?.to_ascii_lowercase();
+    let name = format!("{host}__{}", path.replace('/', "_"));
+    Some(name.trim_matches('_').to_string()).filter(|n| !n.is_empty())
+}
+
+fn wm_instance(conn: &RustConnection, win: Window) -> Option<String> {
+    let prop = conn.get_property(false, win, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256).ok()?.reply().ok()?;
+    Some(String::from_utf8_lossy(prop.value.split(|&b| b == 0).next()?).into_owned())
+}
+
+/// Before `exec` is started for the tile of launch id `id`: if it is already open, bring it to
+/// the front and return true. Otherwise make sure the program can start.
+///
+/// All web tiles share one browser: a second one asks the running browser to open its page and
+/// exits. A browser that Guide froze cannot answer, and after 20 s the new process killed it and
+/// took over, so the first app was gone. Programs that allow one instance do the same.
+///
+/// An enhanced tile (enhance.rs) is the page's window too, whatever the tile is set to now, but
+/// has a browser of its own: `wake_browser` is false when one is about to start, and opening
+/// any other page leaves it asleep.
+pub(crate) fn show_if_open(id: Option<&str>, exec: &[String], wake_browser: bool) -> bool {
+    if !session_ok() { return false; }
+    let url = exec.iter().skip(1).find_map(|a| page_url(a));
+    let tile = |id: &str| id.split('#').next().map(str::to_string);
+    let (enhanced, open): (Vec<u32>, Vec<u32>) = crate::watchdog::live_apps().iter()
+        .filter(|a| match url {
+            Some(_) => shows_web_page(a.group),
+            None => id.is_some() && a.id.as_deref().and_then(tile) == id.and_then(tile),
+        })
+        .map(|a| a.group).partition(|&g| url.is_some() && crate::enhance::is_enhanced(g));
+    // The session sees only its gamescope's window, so go by the address it was started with.
+    let enhanced = url.and_then(|url| enhanced.into_iter().find(|&g| page_of(g).as_deref() == Some(url)));
+    if open.is_empty() && enhanced.is_none() { return false; }
+    // Waits for a Guide press still being carried out: it may be about to freeze the app.
+    let transition = deliberate();
+    let found = match url {
+        None => Some((open[0], None)),
+        Some(_) if enhanced.is_some() => enhanced.map(|g| (g, None)),
+        Some(url) => with_x11(|conn, root| {
+            let instance = web_app_instance(url);
+            open.iter().flat_map(|&g| windows_of_group(conn, root, g).into_iter().map(move |w| (g, Some(w))))
+                .find(|&(_, w)| w.and_then(|w| wm_instance(conn, w)) == instance)
+        }).flatten(),
+    };
+    if let Some((_, Some(win))) = found {
+        let mut hidden = crate::sync::lock_or_recover(&HIDDEN, "switcher.HIDDEN");
+        if hidden.contains(&win) { hidden.retain(|&w| w != win); hidden.push(win); } // comes back in front
+    }
+    if let Some((_, win)) = found.filter(|&(g, _)| show_group_locked(g, transition.gen)) {
+        tracing::info!("switcher: {} is already open; showing it", id.unwrap_or("the page"));
+        if let Some(win) = win { raise_window(win); }
+        return true;
+    }
+    if wake_browser { thaw_hidden(&open); }
+    false
+}
+
+/// Let frozen groups run again, without showing them.
+fn thaw_hidden(groups: &[u32]) {
+    for &group in groups {
+        let frozen = crate::sync::lock_or_recover(&STOPPED, "switcher.STOPPED").iter().any(|f| f.group == group);
+        if frozen && cont_group(group) {
+            tracing::info!("switcher: thawed hidden group {group} for a new launch");
+            crate::sync::lock_or_recover(&STOPPED, "switcher.STOPPED").retain(|f| f.group != group);
+        }
+    }
+}
+
+/// Put `win` in front of its app's other windows: gamescope focuses the one mapped last.
+fn raise_window(win: Window) {
+    let _ = with_x11(|conn, root| {
+        if gamescope_focused_window(conn, root) == Some(win) { return; }
+        let _ = set_mapped(conn, &[win], false);
+        let _ = set_mapped(conn, &[win], true);
+    });
 }
 
 /// A failed focus transfer after SIGCONT must not leave a stale STOPPED record for a
@@ -1277,7 +1533,16 @@ static SHOW_BODY_RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU
 /// landed first vetoes the show (nothing is touched), and one landing mid-show waits for the
 /// show and any rollback to finish (off the UI thread), instead of being covered by them.
 fn show_group_locked(group: u32, gen: u64) -> bool {
-    if_current(gen, || show_group_body(group)).unwrap_or(false)
+    if_current(gen, || {
+        // Hidden last = was in front (see `unmap_front`).
+        let front = with_x11(|conn, root| {
+            let wins = windows_of_group(conn, root, group);
+            crate::sync::lock_or_recover(&HIDDEN, "switcher.HIDDEN").iter().rev().copied().find(|w| wins.contains(w))
+        }).flatten();
+        let shown = show_group_body(group);
+        if let Some(win) = front.filter(|_| shown) { raise_window(win); }
+        shown
+    }).unwrap_or(false)
 }
 
 fn show_group_body(group: u32) -> bool {
@@ -1285,9 +1550,13 @@ fn show_group_body(group: u32) -> bool {
     SHOW_BODY_RUNS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     if !session_ok() || !crate::watchdog::live_groups().contains(&group) { return false; }
     with_x11(|conn, root| {
-        let wins = windows_of_group(conn, root, group);
-        if wins.is_empty() { return false; }
         let visible = visible_owned(conn, root, &crate::watchdog::live_groups());
+        // What we hid and what is on screen. Not every window: a Windows game has helpers that
+        // were never meant to be seen, and gamescope focuses whatever is mapped last.
+        let mut wins = hidden_of_group(conn, root, group);
+        wins.extend(visible.iter().filter(|&&(w, g)| g == group && !wins.contains(&w)).map(|&(w, _)| w).collect::<Vec<_>>());
+        if wins.is_empty() { wins = windows_of_group(conn, root, group); }
+        if wins.is_empty() { return false; }
         let already_focused = foreground_group(conn, root, &visible) == Some(group);
         let on_deck = deck_is_focused(conn, root);
         if !on_deck && !already_focused { return false; } // never raise over Steam/foreign focus
@@ -1352,7 +1621,7 @@ fn steam_appid(
     prop.value32().and_then(|mut v| v.next())
 }
 
-/// All toplevels (any map state) whose _NET_WM_PID belongs to `group` — used to re-map a
+/// All toplevels (any map state) whose process belongs to `group` — used to re-map a
 /// specific app's windows after they were unmapped (they're not VIEWABLE, so visible_owned
 /// can't find them).
 fn windows_of_group(
@@ -1360,10 +1629,6 @@ fn windows_of_group(
     root: Window,
     group: u32,
 ) -> Vec<Window> {
-    let Ok(Ok(net_wm_pid)) = conn.intern_atom(false, b"_NET_WM_PID").map(|c| c.reply()) else {
-        return Vec::new();
-    };
-    let net_wm_pid = net_wm_pid.atom;
     let steam_game = steam_game_atom(conn);
     let Ok(Ok(tree)) = conn.query_tree(root).map(|c| c.reply()) else { return Vec::new() };
     let mut out = Vec::new();
@@ -1371,16 +1636,8 @@ fn windows_of_group(
         if is_steam_window(conn, win, steam_game) {
             continue;
         }
-        let Ok(Ok(prop)) = conn
-            .get_property(false, win, net_wm_pid, AtomEnum::CARDINAL, 0, 1)
-            .map(|c| c.reply())
-        else {
-            continue;
-        };
-        if let Some(pid) = prop.value32().and_then(|mut v| v.next()) {
-            if owning_group(pid, &[group]).is_some() {
-                out.push(win);
-            }
+        if window_pid(conn, win).is_some_and(|pid| owning_group(pid, &[group]).is_some()) {
+            out.push(win);
         }
     }
     out
@@ -1473,6 +1730,7 @@ fn audible_groups(candidates: &[u32]) -> Vec<u32> {
             return candidates.to_vec();
         }
     };
+    let sandboxed = sandboxed_pids(candidates);
     let mut audible = Vec::new();
     for block in out.split("Sink Input #").skip(1) {
         // "Corked: yes" = the stream exists but is paused — that's silence, freezable.
@@ -1489,13 +1747,34 @@ fn audible_groups(candidates: &[u32]) -> Vec<u32> {
         };
         // Match the stream's process to a launched group via ancestry (Electron audio is a
         // setsid'd child — an exact pgid check froze Feishin mid-song, the 2026-07-09 bug).
-        if let Some(g) = owning_group(pid, candidates) {
+        // An app in a container reports a pid from inside it. Two containers can share a
+        // number; both are then left running, which is the harmless mistake.
+        let inside = sandboxed.iter().filter(|&&(p, _)| p == pid).map(|&(_, g)| g);
+        for g in owning_group(pid, candidates).into_iter().chain(inside) {
             if !audible.contains(&g) {
                 audible.push(g);
             }
         }
     }
     audible
+}
+
+/// `(pid inside its container, group)` of every process of `groups` that runs in a pid
+/// namespace of its own. The kernel lists a process' pid per namespace, ours first (NSpid).
+fn sandboxed_pids(groups: &[u32]) -> Vec<(u32, u32)> {
+    let Ok(entries) = std::fs::read_dir("/proc") else { return Vec::new() };
+    let pids = entries.flatten().filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok());
+    pids.filter_map(|pid| {
+        let inside = pid_inside(&std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?)?;
+        Some((inside, owning_group(pid, groups)?))
+    })
+    .collect()
+}
+
+/// The innermost pid from a `/proc/<pid>/status`, None for a process that is in no container.
+fn pid_inside(status: &str) -> Option<u32> {
+    let pids = status.lines().find_map(|l| l.strip_prefix("NSpid:"))?;
+    pids.split_whitespace().skip(1).last()?.parse().ok()
 }
 
 /// Map or unmap `wins` and VERIFY each reached the requested state, re-issuing the request a
@@ -1810,6 +2089,49 @@ mod tests {
         let _ = member.wait();
     }
 
+    /// Names read off real Brave and Chromium windows.
+    #[test]
+    fn a_web_tiles_window_is_found_by_its_page() {
+        for (url, instance) in [
+            ("https://www.netflix.com/browse", "www.netflix.com__browse"),
+            ("https://Play.Max.com", "play.max.com"),
+            ("https://app.plex.tv:32400/desktop/#!/x?y=1", "app.plex.tv__desktop"),
+            ("http://127.0.0.1:8096/web/index.html?a=b", "127.0.0.1__web_index.html"),
+        ] {
+            assert_eq!(super::web_app_instance(url).as_deref(), Some(instance));
+        }
+        assert_eq!(super::web_app_instance("https://"), None);
+        assert_eq!(super::page_url("--app=https://a.b/c"), Some("https://a.b/c"));
+        assert_eq!(super::page_url("https://a.b/c"), Some("https://a.b/c"));
+        assert_eq!(super::page_url("--kiosk"), None);
+    }
+
+    /// The browser that Guide froze must run again before a second web tile starts, or that one
+    /// waits 20 s for its answer and then kills it.
+    #[test]
+    fn a_frozen_browser_runs_again_before_the_next_web_tile() {
+        use std::os::unix::process::CommandExt;
+        let _serial = crate::sync::lock_or_recover(&REGISTRIES, "watchdog.TEST_REGISTRIES");
+        let mut browser = std::process::Command::new("sh")
+            .args(["-c", "sleep 30; :", "sh", "--app=https://one.example/"]).process_group(0).spawn().unwrap();
+        let group = browser.id();
+        let _cleanup = KillGroup(group);
+        crate::watchdog::track_group_for_test(group);
+        let becomes = |stopped: bool| (0..200).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            (proc_state(group) == Some('T')) == stopped
+        });
+        assert!((0..200).any(|_| { std::thread::sleep(Duration::from_millis(10)); super::shows_web_page(group) }));
+        assert_eq!(super::freeze_groups(&[group], &[]), vec![group]);
+        assert!(becomes(true), "control: it was never frozen");
+        super::thaw_hidden(&[group]);
+        assert!(becomes(false), "still frozen");
+        assert!(!crate::sync::lock_or_recover(&STOPPED, "switcher.STOPPED").iter().any(|f| f.group == group));
+        crate::watchdog::forget_group_for_test(group);
+        unsafe { libc::kill(-(group as i32), libc::SIGKILL) };
+        let _ = browser.wait();
+    }
+
     /// Regression (finding 4): with an owned app in front and a Steam game live, the refusal is
     /// decided before the unmap (HideStart::SteamGame returns before any window is touched).
     /// Before the fix the app was unmapped first and the game check ran only in settle, which
@@ -1822,6 +2144,73 @@ mod tests {
         assert_eq!(hide_start(Some(7), false, || false), HideStart::Unmap);
         assert_eq!(hide_start(None, true, || panic!("probed with nothing to hide")), HideStart::AlreadyHome);
         assert_eq!(hide_start(None, false, || panic!("probed with nothing to hide")), HideStart::NotOurs);
+    }
+
+    /// umu starts a Lutris game in a session of its own, a dozen and more processes deep. The
+    /// walk to the launched group used to stop at 16.
+    #[test]
+    fn a_process_deep_below_the_launched_one_is_still_its_app() {
+        use std::os::unix::process::CommandExt;
+        let nest = r#"if [ "$1" -gt 0 ]; then setsid -w sh -c "$0" "$0" $(($1 - 1)); else sleep 30; fi; :"#;
+        let mut root = std::process::Command::new("sh")
+            .args(["-c", nest, nest, "20"]).process_group(0).spawn().expect("spawn sh");
+        let group = root.id();
+        let child_of = |pid: u32| std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")).ok()?
+            .split_whitespace().next()?.parse::<u32>().ok();
+        let chain = || std::iter::successors(Some(group), |&p| child_of(p)).collect::<Vec<u32>>();
+        for _ in 0..300 {
+            if chain().len() > 21 { break; }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let chain = chain();
+        let deepest = *chain.last().unwrap();
+        assert!(chain.len() > 21, "the chain never got deep enough: {chain:?}");
+        assert_ne!(pgid_of(deepest), group);
+        assert_eq!(super::owning_group(deepest, &[1, group]), Some(group));
+        assert_eq!(super::owning_group(std::process::id(), &[group]), None);
+        for &p in chain.iter().rev() { unsafe { libc::kill(p as i32, libc::SIGKILL) }; }
+        let _ = root.wait();
+    }
+
+    /// PipeWire names a Flatpak app's stream by its pid inside the container.
+    #[test]
+    fn pid_inside_a_container_is_the_innermost_one() {
+        assert_eq!(super::pid_inside("Name:\tspotify\nNSpid:\t55975\t2\nThreads:\t9\n"), Some(2));
+        assert_eq!(super::pid_inside("NSpid:\t70\t14\t3\n"), Some(3));
+        assert_eq!(super::pid_inside("NSpid:\t55975\n"), None, "not in a container");
+        assert_eq!(super::pid_inside("Name:\tx\n"), None);
+    }
+
+    /// Holding Guide over a window that is nobody's used to fail. The overview now opens over
+    /// it, and nothing of it is hidden, recorded or frozen.
+    #[test]
+    fn a_hide_over_a_window_that_is_not_ours_covers_it_and_touches_nothing_else() {
+        let _serial = crate::sync::lock_or_recover(&GUARD_TESTS, "switcher.tests.GUARD_TESTS");
+        let mut ops = FakeHide { unmap: Some(super::HideUnmap::NotOurs), ..Default::default() };
+        assert!(super::hide_flow(super::deliberate().gen, &mut ops));
+        assert_eq!((ops.covered, ops.recorded, ops.snapshots, ops.armed.len()), (1, 0, 0, 0));
+        assert!(ops.restored.is_empty() && ops.kept.is_empty());
+    }
+
+    /// The window an overview was opened on top of is only "the way back" until the user picks
+    /// or leaves something else.
+    #[test]
+    fn moving_on_forgets_what_the_overview_was_opened_over() {
+        let _serial = crate::sync::lock_or_recover(&GUARD_TESTS, "switcher.tests.GUARD_TESTS");
+        let set = || *crate::sync::lock_or_recover(&super::FOREIGN, "test") =
+            Some(super::Foreign { win: 5, newest: true, under_overview: true });
+        let get = || crate::sync::lock_or_recover(&super::FOREIGN, "test").map(|f| (f.newest, f.under_overview));
+        set();
+        super::deck_home(); // Home picked: a later tap may still go back to it
+        assert_eq!(get(), Some((true, false)));
+        set();
+        super::HideOps::snapshot(&mut super::XHide, Vec::new(), Vec::new(), None); // overview over an app
+        assert_eq!(get(), Some((true, false)));
+        set();
+        super::remember_group(u32::MAX); // an app was shown or left since
+        assert_eq!(get(), Some((false, false)));
+        super::forget_recent(u32::MAX);
+        *crate::sync::lock_or_recover(&super::FOREIGN, "test") = None;
     }
 
     /// A fake window/process side for the REAL `hide_flow`. Each `on_*` hook runs inside that
@@ -1841,9 +2230,11 @@ mod tests {
         recorded: u32,
         snapshots: u32,
         armed: Vec<u64>,
+        covered: u32,
     }
 
     impl super::HideOps for FakeHide {
+        fn cover_foreign(&mut self, _: u64) -> bool { self.covered += 1; true }
         fn recover_deck(&mut self) { self.recovered += 1; }
         fn unmap_front(&mut self) -> super::HideUnmap {
             if let Some(f) = self.on_unmap.take() { f(); }
@@ -2063,7 +2454,16 @@ mod tests {
     fn guide_tap_result_reports_direction_for_dashboard_reset() {
         assert_eq!(serde_json::to_string(&SwitchResult::Home).unwrap(), "\"home\"");
         assert_eq!(serde_json::to_string(&SwitchResult::App).unwrap(), "\"app\"");
+        assert_eq!(serde_json::to_string(&SwitchResult::Nothing).unwrap(), "\"nothing\"");
         assert_eq!(serde_json::to_string(&SwitchResult::Unchanged).unwrap(), "\"unchanged\"");
+    }
+
+    /// Guide on Home with nothing open showed "Couldn't switch app". Only an open app that
+    /// would not come forward is a failure.
+    #[test]
+    fn guide_tap_with_no_app_open_is_not_a_failure() {
+        assert_eq!(super::no_app_shown(0), SwitchResult::Nothing);
+        assert_eq!(super::no_app_shown(1), SwitchResult::Unchanged);
     }
 
     #[test]

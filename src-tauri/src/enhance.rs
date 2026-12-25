@@ -96,9 +96,9 @@ pub enum Skip {
 }
 
 impl Skip {
-    /// Text for the UI's toast.
-    pub fn message(&self) -> String {
-        let why = match self {
+    /// Why, in words for the UI: the info sheet shows it before a launch, the toast after one.
+    pub fn reason(&self) -> String {
+        match self {
             Self::NoGamescope => "gamescope isn't installed".into(),
             Self::NoGpu => "no usable GPU found".into(),
             Self::NoFilter(Enhancement::Auto) => "this gamescope has no upscaling filter".into(),
@@ -110,9 +110,8 @@ impl Skip {
             Self::NotNeeded(w, h) => format!("a {w}x{h} display needs no upscaling"),
             Self::Browser => "it needs a Chromium-family browser".into(),
             Self::Profile => "couldn't create its browser profile".into(),
-            Self::GamescopeFailed => "gamescope failed to start".into(),
-        };
-        format!("Opened without enhancement: {why}")
+            Self::GamescopeFailed => "gamescope stopped right after it started".into(),
+        }
     }
 }
 
@@ -299,9 +298,16 @@ impl Plan {
         v
     }
 
-    /// In a session, pin gamescope's window to the session's Xwayland even when a parent
+    /// The environment the nested gamescope must not, or must, inherit. Call this last.
+    ///
+    /// gamescope's Vulkan layer is for the programs INSIDE a gamescope. A session exports the
+    /// variable that turns it on; in the nested gamescope itself the layer hooks the swapchain of
+    /// gamescope's own window and stops with a "Gamescope WSI Layer Error" box.
+    ///
+    /// In a session, also pin gamescope's window to the session's Xwayland even when a parent
     /// compositor's Wayland socket leaked in. gamescope clears the SDL variables for its child.
     pub fn apply_env(&self, cmd: &mut Command) {
+        cmd.env_remove("ENABLE_GAMESCOPE_WSI");
         if self.backend == Backend::SessionX11 {
             cmd.env("SDL_VIDEODRIVER", "x11")
                 .env("SDL_VIDEO_DRIVER", "x11")
@@ -347,6 +353,19 @@ fn cmdline_uses_profile(cmdline: &[u8], profile: &Path) -> bool {
     cmdline.split(|b| *b == 0).any(|a| a == want.as_bytes())
 }
 
+/// Is `group` an enhanced tile? Its leader is the nested gamescope, whose argv carries one of our
+/// per-tile profiles. Such a group shares nothing with the browser the normal web tiles run in.
+pub fn is_enhanced(group: u32) -> bool {
+    let Some(profiles) = apps::data_dir().map(|d| d.join("pwa-profiles")) else { return false };
+    std::fs::read(format!("/proc/{group}/cmdline"))
+        .is_ok_and(|c| cmdline_is_enhanced(&c, &profiles))
+}
+
+fn cmdline_is_enhanced(cmdline: &[u8], profiles: &Path) -> bool {
+    let want = format!("{}/", profile_arg(profiles));
+    cmdline.split(|b| *b == 0).any(|a| a.starts_with(want.as_bytes()))
+}
+
 /// The live launch already using `profile`. Its group leader is the nested gamescope, whose
 /// argv still carries the profile flag. A second launch must go to this one: the new browser
 /// would only hand its URL over and quit (or hang, if the switcher has the first one frozen).
@@ -355,19 +374,6 @@ pub fn running_instance(profile: &Path) -> Option<crate::watchdog::LiveApp> {
         std::fs::read(format!("/proc/{}/cmdline", a.group))
             .is_ok_and(|c| cmdline_uses_profile(&c, profile))
     })
-}
-
-/// Did `child` fail within `window`? gamescope exits non-zero almost at once when it can't get
-/// a Vulkan device or a window. A clean early exit is not a failure.
-pub fn failed_early(child: &mut std::process::Child, window: Duration) -> bool {
-    let start = std::time::Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return !status.success(),
-            Ok(None) if start.elapsed() < window => std::thread::sleep(Duration::from_millis(50)),
-            _ => return false,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -520,18 +526,23 @@ mod tests {
              --no-default-browser-check --user-data-dir=/d/netflix --app=https://www.netflix.com"
         );
         let cmdline = argv.join("\0");
+        assert!(cmdline_is_enhanced(cmdline.as_bytes(), Path::new("/d")));
+        assert!(!cmdline_is_enhanced(cmdline.as_bytes(), Path::new("/other")));
+        assert!(!cmdline_is_enhanced(b"brave\0--app=https://www.netflix.com", Path::new("/d")));
         assert!(cmdline_uses_profile(cmdline.as_bytes(), Path::new("/d/netflix")));
         assert!(!cmdline_uses_profile(cmdline.as_bytes(), Path::new("/d/net")));
 
         let mut cmd = Command::new("true");
         p.apply_env(&mut cmd);
         let env: Vec<_> = cmd.get_envs().collect();
+        assert!(env.contains(&("ENABLE_GAMESCOPE_WSI".as_ref(), None)));
         assert!(env.contains(&("WAYLAND_DISPLAY".as_ref(), None)));
         assert!(env.contains(&("SDL_VIDEODRIVER".as_ref(), Some("x11".as_ref()))));
 
         let mut cmd = Command::new("true");
         Plan { backend: Backend::DesktopWayland, ..p }.apply_env(&mut cmd);
-        assert_eq!(cmd.get_envs().count(), 0);
+        // Nowhere may gamescope's own layer load into the nested gamescope.
+        assert_eq!(cmd.get_envs().collect::<Vec<_>>(), [("ENABLE_GAMESCOPE_WSI".as_ref(), None)]);
     }
 
     #[test]
@@ -554,16 +565,5 @@ mod tests {
         create_profile(&dir).unwrap(); // already there: fine
         assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o077, 0);
         let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn early_failure_is_told_apart_from_running_and_clean_exit() {
-        let run = |script: &str| Command::new("sh").args(["-c", script]).spawn().unwrap();
-        assert!(failed_early(&mut run("exit 1"), Duration::from_secs(5)));
-        assert!(!failed_early(&mut run("exit 0"), Duration::from_secs(5)));
-        let mut alive = run("exec sleep 30");
-        assert!(!failed_early(&mut alive, Duration::from_millis(100)));
-        let _ = alive.kill();
-        let _ = alive.wait();
     }
 }

@@ -8,6 +8,7 @@
 //
 // The defaults below mirror `Settings::default()` / `defaults()` in src-tauri/src/config.rs —
 // screenshots should show the out-of-box look, not a look invented here.
+import type { SwitchResult } from "../../src/lib/backend";
 import type { App } from "../../src/lib/bindings/App";
 import type { Capability } from "../../src/lib/bindings/Capability";
 import type { Config } from "../../src/lib/bindings/Config";
@@ -42,6 +43,10 @@ export type Backend = {
   mediaBrowse: Record<string, Wire<MediaItem>[]>;
   nowPlaying: Wire<MediaInfo> | null;
   liveApps: Wire<LiveApp>[];
+  /** What a Guide tap did (`switch_app`). */
+  switchResult: SwitchResult;
+  /** Why an enhanced web tile would open normally (`enhancement_blocker`); null = it would not. */
+  enhancementBlocker: string | null;
   update: Wire<UpdateInfo>;
   /** `get_art` responses (data URLs), keyed by the on-disk path the UI asks for. */
   art: Record<string, string>;
@@ -277,6 +282,7 @@ export function defaultBackend(): Backend {
         kind: "jellyfin",
         url: "http://media.lan:8096",
         token: "", // masked over IPC, exactly as get_config does
+        user_id: "",
         prefer_mpv: true,
         mpv_args: [],
         auto_profiles: true,
@@ -310,6 +316,8 @@ export function defaultBackend(): Backend {
     mediaBrowse: MEDIA_BROWSE,
     nowPlaying: null,
     liveApps: [],
+    switchResult: "app",
+    enhancementBlocker: null,
     update: { current: "0.2.0", latest: "0.2.0", update_available: false, url: "", notes: "" },
     art: {},
     // No favicons: `app_icon` returns data URLs the backend fetched from the network, which

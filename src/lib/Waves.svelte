@@ -11,8 +11,9 @@
   const rear = "M0 60 C300 50 400 380 810 150 S1120 50 1200 70";
   const front = "M0 195 C310 12 475 345 810 172 S1100 150 1200 145";
   // `concealed`: fade the wave out (and stop its drift) while a game's hero art is the
-  // background, so the ribbons never paint over the artwork. Kept mounted so the startup
-  // frame probe and the canvas fallback are not redone on every focus change.
+  // background, so the ribbons never paint over the artwork; with `waves-plain`, also over a
+  // custom image or an app's color wash (wavesConcealed in settings-defs.ts). Kept mounted so
+  // the startup frame probe and the canvas fallback are not redone on every focus change.
   let { accent, concealed = false, software = false }: { accent: string; concealed?: boolean; software?: boolean } = $props();
   let paused = $state(false);
   let slowFrames = $state(false);
