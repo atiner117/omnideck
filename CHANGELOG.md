@@ -439,6 +439,11 @@ All notable changes to OmniDeck are documented here. Format follows
   Guide button never takes this path (tap switches, hold opens the overview). One switch,
   `watchdog::CLOSE_ALL_ENDS_STEAM_GAMES`, turns it off. The existing watcher then reports the
   exit exactly as it does for a normal quit.
+- **A second streaming app no longer hangs and closes the first**: web tiles share one browser,
+  and Guide pauses it while hidden. The next web tile waited 20 seconds for an answer, then
+  killed it. The browser is now woken first. Opening a tile whose app or page is already open
+  brings that one to the front instead of starting a second copy, and Guide goes back to the page
+  you left.
 - **AI interpolation: no black flash after skipping**: every arrow-key seek with F4 `ai` on
   started with two black source frames (~83 ms on 24p).
 - **F5 shaders respect the GPU budget when F4 changes the frame rate**: a shader picked at 24 fps
