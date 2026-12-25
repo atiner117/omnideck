@@ -400,6 +400,15 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **The media library works with Jellyfin 12**: OmniDeck logged in with `X-Emby-Token`, which
+  Jellyfin 12 refuses by default, so the library, posters, watched marks and playback all got a
+  401. It now sends `Authorization: MediaBrowser Token="…"`, which 10.x accepts too.
+- **A Jellyfin API key works**: a key belongs to no user, so `[media_server]` has a new `user_id`
+  for it. Without one, the error now says so instead of a bare HTTP 400.
+- **A Jellyfin behind an http to https redirect works**: redirects on the same host are followed
+  with the login, for marking as watched as well. A redirect to another host, or from https down
+  to http, is refused, so the login never goes there.
+- **A media library that fails to open says why**, not just "Media library".
 - **Coming back from a Steam game no longer lands on a blanked screen**: the screensaver heard
   nothing while a game was in front and counted the whole session as idle. A game exiting, the
   Guide button, window focus and a resume from suspend now reset it, and a pad press on a dimmed
@@ -561,12 +570,14 @@ All notable changes to OmniDeck are documented here. Format follows
   check, so it needs `vapoursynth-plugin-mvtools`, and says so at the start if that is missing.
 
 ### Security
+- **The Jellyfin token is no longer on mpv's command line**, where every process list and pasted
+  diagnostics showed it. mpv reads it from an owner-only file in the runtime directory.
 - **The SteamGridDB key no longer reaches the webview**: `get_config` masks it like the
   media-server token and PIN hash, and sends `has_steamgriddb_key` instead; `save_settings`
   keeps the stored key. `restore_config` now shares `get_config`'s masking — it used to return
   the PIN hash and the key to the webview after a restore.
-- **The mpv direct-play stream authenticates with an `X-Emby-Token` header, not an `api_key`
-  query parameter**: the token no longer appears on URL-shaped surfaces — mpv's log, OSD and
+- **The mpv direct-play stream authenticates with a header, not an `api_key` query
+  parameter**: the token no longer appears on URL-shaped surfaces — mpv's log, OSD and
   IPC socket, its watch-later state, or the server's HTTP access log.
 - **The PIN hash never crosses IPC**: `pin_hash` is masked behind a `has_pin: Option<bool>`
   presence flag that is cleared before any disk write, and `locked_categories` is writable

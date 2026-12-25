@@ -30,6 +30,12 @@ export class MediaNav {
     },
   ) {}
 
+  /** The reason goes into the toast: a refused login and a server that is off need
+   *  different things from the person on the couch. */
+  private failed(e: unknown) {
+    this.deps.onerror(`Media library: ${String(e).replace(/^media server:? /, "")}`, e);
+  }
+
   private row(i: MediaItem, group?: string): MediaRow {
     // The label + resume rules are pure and unit-tested in mediarow.ts — one place
     // decides both what the sub-line says and whether activating seeks.
@@ -66,7 +72,7 @@ export class MediaNav {
         ],
       }];
     } catch (e) {
-      this.deps.onerror("Media library", e);
+      this.failed(e);
       this.open = false;
     }
     this.loading = false;
@@ -82,7 +88,7 @@ export class MediaNav {
         this.stack = [...this.stack, { title: r.name, rows: items.map((i) => this.row(i)) }];
         this.focus = 0;
       } catch (e) {
-        this.deps.onerror("Media library", e);
+        this.failed(e);
       }
       this.loading = false;
     } else {

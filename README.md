@@ -236,6 +236,20 @@ paths in the config. Covers appear in the rail, list, and poster grid; icons are
 used in search and as a cover fallback. Game wallpapers follow **Game backgrounds**; other launcher
 wallpapers follow **App backgrounds**. No network lookup is needed for local art.
 
+**Jellyfin.** A machine paired with `jellyfin-mpv-shim` needs nothing here. Otherwise, for
+Jellyfin 10.10 or newer (12 included):
+
+```toml
+[media_server]
+kind = "jellyfin"
+url = "http://jellyfin.home:8096"       # a redirect to https on the same host is followed
+token = ""                              # a user's access token, or an API key (Dashboard → API Keys)
+user_id = ""                            # only with an API key: whose library to show, the userId=
+                                        # in the address bar under Dashboard → Users → (user)
+```
+
+`omnideck mediasrv` tells you whether the login works.
+
 Debug helpers (headless, no window): `omnideck probe`, `scan`, `config`,
 `catalog`, `gridart <appid>`, `media`, `mediasrv`, `watched <id> [--un]`, `mpvprofiles`,
 `bgprep <image>`, `logs`, `doctor` (and `omnideck --help` / `--version`).

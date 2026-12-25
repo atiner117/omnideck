@@ -277,6 +277,7 @@ export function defaultBackend(): Backend {
         kind: "jellyfin",
         url: "http://media.lan:8096",
         token: "", // masked over IPC, exactly as get_config does
+        user_id: "",
         prefer_mpv: true,
         mpv_args: [],
         auto_profiles: true,

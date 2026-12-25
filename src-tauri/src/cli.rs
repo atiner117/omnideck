@@ -404,16 +404,18 @@ pub fn handle() -> bool {
                                     println!("poster({}) -> {:?}", first.name, p);
                                     // One byte of the direct stream proves the play path
                                     // without downloading a movie. stream_url() carries no
-                                    // credential — auth is the X-Emby-Token header, same as
-                                    // the mpv launch path (commands::media_play).
+                                    // credential — the login is the same header mpv sends.
                                     let status = tauri::async_runtime::block_on(async {
-                                        crate::http::client()
-                                            .get(srv.stream_url(&first.id))
-                                            .header("X-Emby-Token", srv.token())
-                                            .header("Range", "bytes=0-0")
-                                            .send()
-                                            .await
-                                            .map(|r| r.status().to_string())
+                                        use reqwest::header::{HeaderMap, HeaderValue, RANGE};
+                                        let range = HeaderValue::from_static("bytes=0-0");
+                                        crate::http::server_send(
+                                            reqwest::Method::GET,
+                                            &srv.stream_url(&first.id),
+                                            srv.auth(),
+                                            HeaderMap::from_iter([(RANGE, range)]),
+                                        )
+                                        .await
+                                        .map(|r| r.status().to_string())
                                     });
                                     println!("stream({}) -> {:?}", first.name, status);
                                 }
