@@ -400,6 +400,11 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **Saving no longer undoes your own edits to config.toml**: every save, including the automatic
+  one on each app launch, rewrote the file from memory. That removed comments, unknown keys and
+  values OmniDeck does not accept, and put back old settings, tiles and favorites over edits made
+  while it ran, or defaults after a broken file was repaired. A save now changes only the keys it
+  is about, in the file's own text (new direct dependency `toml_edit`, already used by `toml`).
 - **Coming back from a Steam game no longer lands on a blanked screen**: the screensaver heard
   nothing while a game was in front and counted the whole session as idle. A game exiting, the
   Guide button, window focus and a resume from suspend now reset it, and a pad press on a dimmed

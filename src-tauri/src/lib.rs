@@ -18,6 +18,7 @@ mod capability;
 mod cli;
 mod commands;
 mod config;
+mod config_edit;
 mod gamepad;
 mod gpu;
 mod heroic;
@@ -111,9 +112,10 @@ pub fn run() {
             commands::grid_art,
             commands::grid_art_for,
             commands::get_catalog,
-            commands::save_apps,
-            commands::save_favorites,
-            commands::save_recent_apps,
+            commands::add_app,
+            commands::remove_app,
+            commands::set_favorite,
+            commands::add_recent_app,
             commands::backup_config,
             commands::restore_config,
             commands::game_properties,

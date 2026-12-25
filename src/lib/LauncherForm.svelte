@@ -1,7 +1,7 @@
 <!-- Add-custom-launcher form. Owns its field drafts (the page {#if}-mounts it, so each
      open starts fresh — same net behavior as the old explicit reset) and the slugify /
      de-dup / exec-split logic; hands the built App back via onadd. The page owns
-     persistence (cfg update + save_apps) and the collision toast. Button/hint styling
+     persistence (cfg update + add_app) and the collision toast. Button/hint styling
      comes from the shared modal vocabulary in Modal.svelte; .frow is form-specific and
      lives here. -->
 <script lang="ts">

@@ -548,16 +548,21 @@ fn media_play_blocking(
     Ok(key)
 }
 
-/// The four save commands fsync the config file AND its directory (write_atomic) — that's
-/// disk I/O that must not run inline on the main thread, so they ride the blocking pool
-/// like every other I/O command. save_recent_apps fires on every app launch.
+/// The save commands each carry ONE change, never a whole section: the page read its copy at
+/// start, so sending that back would undo whatever the user edited in the file since.
+///
+/// They fsync the config file AND its directory (write_atomic) — that's disk I/O that must not
+/// run inline on the main thread, so they ride the blocking pool like every other I/O command.
+/// add_recent_app fires on every app launch.
 #[tauri::command]
-pub async fn save_settings(settings: config::Settings) -> Result<(), String> {
-    let fetch_icons = settings.fetch_remote_icons;
-    let saved = blocking(move || config::save_settings(settings)).await?;
+pub async fn save_settings(
+    patch: serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    let icons_off = patch.get("fetch_remote_icons").is_some_and(|v| v == false);
+    let saved = blocking(move || config::save_settings(patch)).await?;
     // After the write (see icons::network_ticket for why the order matters), and even if it
     // failed: the user asked for off, so stop any icon lookup still running.
-    if !fetch_icons {
+    if icons_off {
         icons::revoke_network();
     }
     saved
@@ -791,18 +796,23 @@ pub fn get_catalog() -> Vec<apps::App> {
 }
 
 #[tauri::command]
-pub async fn save_apps(apps: Vec<apps::App>) -> Result<(), String> {
-    blocking(move || config::save_apps(apps)).await?
+pub async fn add_app(app: apps::App) -> Result<Vec<apps::App>, String> {
+    blocking(move || config::add_app(app)).await?
 }
 
 #[tauri::command]
-pub async fn save_favorites(favorites: Vec<String>) -> Result<(), String> {
-    blocking(move || config::save_favorites(favorites)).await?
+pub async fn remove_app(id: String) -> Result<Vec<apps::App>, String> {
+    blocking(move || config::remove_app(&id)).await?
 }
 
 #[tauri::command]
-pub async fn save_recent_apps(recent_apps: Vec<String>) -> Result<(), String> {
-    blocking(move || config::save_recent_apps(recent_apps)).await?
+pub async fn set_favorite(id: String, on: bool) -> Result<(), String> {
+    blocking(move || config::set_favorite(id, on)).await?
+}
+
+#[tauri::command]
+pub async fn add_recent_app(id: String) -> Result<(), String> {
+    blocking(move || config::add_recent_app(id)).await?
 }
 
 /// Open Steam's per-game Properties dialog for the focused game.

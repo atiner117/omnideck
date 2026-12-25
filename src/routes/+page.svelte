@@ -543,12 +543,12 @@
   // Apply a partial settings change by MUTATING the reactive cfg.settings in place. Svelte 5
   // $state is fine-grained, so only the touched keys signal — this avoids the old cfg={...cfg}
   // full-rebuild that re-ran every derived (games re-sort, etc.) and re-fetched the background
-  // image on every nudge. Snapshot before sending so Tauri serializes a plain object, not a proxy.
+  // image on every nudge. Only the patch is sent, so a save cannot undo a hand edit of another key.
   // Resolves once the save has landed (callers that need the backend to see the new value).
   function patchSettings(patch: Partial<Settings>): Promise<void> {
     if (!cfg) return Promise.resolve();
     Object.assign(cfg.settings, patch);
-    return api.saveSettings($state.snapshot(cfg.settings)).catch((e) => reportError("Couldn't save settings", e));
+    return api.saveSettings(patch).catch((e) => reportError("Couldn't save settings", e));
   }
   // D-pad ◀▶ nudge on a numeric row: step by the row's meta, then its side effect (volume blip).
   function adjustSetting(d: NumDef, dir: number) {
@@ -738,7 +738,7 @@
   }
   function recordRecentApp(id: string) {
     recentApps = [id, ...recentApps.filter((x) => x !== id)].slice(0, 20);
-    api.saveRecentApps(recentApps).catch((e) => reportError("Couldn't save recents", e));
+    api.addRecentApp(id).catch((e) => reportError("Couldn't save recents", e));
   }
   function gotoSettings() { selectCategory(CATEGORIES.findIndex((c) => c.id === "settings"), true); }
   function goHome() { selectCategory(CATEGORIES.findIndex((c) => c.id === "dashboard"), true); }
@@ -797,8 +797,9 @@
   function favCurrent() {
     if (catId === "settings") return;
     const t = items[focus]; if (!t) return;
-    favorites = isFav(t.id) ? favorites.filter((x) => x !== t.id) : [...favorites, t.id];
-    api.saveFavorites(favorites).catch((e) => reportError("Couldn't save favorites", e));
+    const on = !isFav(t.id);
+    favorites = on ? [...favorites, t.id] : favorites.filter((x) => x !== t.id);
+    api.setFavorite(t.id, on).catch((e) => reportError("Couldn't save favorites", e));
   }
 
   // ---- add-apps catalog ----
@@ -825,16 +826,26 @@
     else api.powerAction(confirmAct.key).catch((e) => reportError("Power action failed", e));
     confirmAct = null;
   }
-  // LauncherForm hands back the built App; the page owns persistence and the collision toast.
-  function addLauncher(app: App, collided: boolean) {
-    if (!cfg) { formOpen = false; return; }
-    const next = [...apps, app];
+  // Show the change at once, then what the file really holds after it: tiles added by hand, or
+  // another id for this one. Only the last of several quick changes may do that.
+  let appsSave = 0;
+  async function saveApps(shown: App[], save: () => Promise<App[]>) {
+    if (!cfg) return;
     // Mutate in place like every other cfg writer (patchSettings, setLayout): replacing the
     // whole object makes a FRESH $state proxy, so any in-flight closure holding the old
     // cfg.settings (a pending patchSettings .catch) would write to a detached object and
     // silently lose the setting — and the wholesale swap re-runs every cfg-derived.
-    cfg.apps = next;
-    api.saveApps(next).catch((e) => reportError("Couldn't save apps", e));
+    cfg.apps = shown;
+    const mine = ++appsSave;
+    try {
+      const saved = await save();
+      if (mine === appsSave) cfg.apps = saved;
+    } catch (e) { reportError("Couldn't save apps", e); }
+  }
+  // LauncherForm hands back the built App; the page owns persistence and the collision toast.
+  function addLauncher(app: App, collided: boolean) {
+    if (!cfg) { formOpen = false; return; }
+    saveApps([...apps, app], () => api.addApp(app));
     if (collided) { status = `Added "${app.name}" (a similar name already existed)`; later(() => (status = ""), 3000); }
     formOpen = false;
   }
@@ -904,11 +915,10 @@
   function toggleCatalog() { holdStop(); catalogOpen = !catalogOpen; catFocusRaw = 0; }
   function catMove(d: number) { catFocusRaw = clamp(catFocus + d, 0, displayedCatalog.length - 1); queueMicrotask(() => document.querySelector(`[data-cat="${catFocus}"]`)?.scrollIntoView({ block: "nearest" })); }
   function isAdded(id: string) { return apps.some((a) => a.id === id); }
-  async function catToggle(i: number) {
-    const e = displayedCatalog[i]; if (!e || !cfg) return;
-    const next = isAdded(e.id) ? apps.filter((a) => a.id !== e.id) : [...apps, e];
-    cfg.apps = next; // in place — see addLauncher for why cfg is never wholesale-replaced
-    try { await api.saveApps(next); } catch (e) { reportError("Couldn't save apps", e); }
+  function catToggle(i: number) {
+    const e = displayedCatalog[i]; if (!e) return;
+    if (isAdded(e.id)) saveApps(apps.filter((a) => a.id !== e.id), () => api.removeApp(e.id));
+    else saveApps([...apps, e], () => api.addApp(e));
   }
 
   // ---- first-run wizard ----

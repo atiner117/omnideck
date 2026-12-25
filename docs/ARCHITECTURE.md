@@ -47,12 +47,16 @@ CI fails if committed bindings drift from the Rust structs. Events flow the othe
 ## Config is king
 
 `~/.config/omnideck/config.toml` (config.rs) is hand-editable and owns all curated state:
-settings, app tiles, favorites, recents, the media-server pairing. Two invariants:
+settings, app tiles, favorites, recents, the media-server pairing. Three invariants:
 
 - **Never clobber.** A parse error falls back to defaults *in memory* and flags
   `config_error` for the UI; every save path refuses to write while that flag is set, so an
   automatic save (recents fire on every launch) can never replace a user's broken-but-
   fixable file with defaults.
+- **A save carries one change.** The page sends "star this", never its copy of a section,
+  because the file may have been edited since it was read. `config_edit.rs` writes only the
+  changed keys into the file's own text: comments, unknown keys and values that `normalize`
+  rejected stay as the user wrote them. Restoring a backup is the one exception.
 - **Normalize on load.** Every table gets a `normalize()` pass — numerics clamped, colors/
   URLs/enums pattern-checked — so a hand-edited (or maliciously crafted/imported) value
   can't reach CSS, a browser launch, or a spawn without passing the same gates.

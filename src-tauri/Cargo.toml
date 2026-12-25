@@ -41,6 +41,8 @@ base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 # config: hand-editable ~/.config/omnideck/config.toml
 toml = "0.8"
+# saves edit the file's own text, so comments stay (config_edit.rs); the version `toml` 0.8 uses
+toml_edit = { version = "0.20", features = ["serde"] }
 # SteamGridDB: fetch missing box art over HTTPS
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 # headless CLI surface (omnideck probe|scan|gridart|catalog|config + --version/--help)

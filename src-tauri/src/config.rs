@@ -2,7 +2,8 @@
 // A hand-editable TOML at ~/.config/omnideck/config.toml drives the app/media
 // tiles, grid columns, and sort order. Generated with sensible detected defaults
 // on first run; never overwritten afterward (a parse error falls back to defaults
-// in memory without clobbering the user's file).
+// in memory without clobbering the user's file, and a save edits only the keys it
+// changes — config_edit.rs).
 use crate::apps;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -449,15 +450,20 @@ fn error_defaults(msg: String) -> Config {
 }
 
 pub fn load_or_create() -> Config {
-    let path = match config_path() {
-        Some(p) => p,
-        None => return defaults(),
-    };
+    match config_path() {
+        Some(p) => load_from(&p).0,
+        None => defaults(),
+    }
+}
+
+/// The config in `path` and the text it was read from (empty if it could not be read).
+fn load_from(path: &Path) -> (Config, String) {
     let path_str = path.to_string_lossy().into_owned();
 
     if path.exists() {
-        let mut cfg = match fs::read_to_string(&path) {
-            Ok(text) => match toml::from_str::<Config>(&text) {
+        let read = fs::read_to_string(path);
+        let mut cfg = match &read {
+            Ok(text) => match toml::from_str::<Config>(text) {
                 Ok(c) => c,
                 Err(e) => {
                     // Don't clobber the user's file; report the error so the UI can warn instead
@@ -483,21 +489,22 @@ pub fn load_or_create() -> Config {
         }
         cfg.input.normalize();
         cfg.config_path = path_str;
-        return cfg;
+        return (cfg, read.unwrap_or_default());
     }
 
     // First run: write a default config the user can edit (atomically — a crash mid-write
     // must not leave a truncated TOML the load path then refuses to overwrite).
     let mut cfg = defaults();
-    if let Ok(text) = toml::to_string_pretty(&cfg) {
-        let _ = write_atomic_with(&path, text.as_bytes(), WriteMode::Private);
+    let text = toml::to_string_pretty(&cfg).unwrap_or_default();
+    if !text.is_empty() {
+        let _ = write_atomic_with(path, text.as_bytes(), WriteMode::Private);
     }
     cfg.config_path = path_str;
-    cfg
+    (cfg, text)
 }
 
 /// Serializes the whole load→mutate→write sequence. Settings, favorites, apps, and recents
-/// are separate IPC calls that each reload-and-rewrite the ENTIRE file; without this, two
+/// are separate IPC calls that each read and replace the file; without this, two
 /// concurrent saves could both read the same old state and the later completion would drop
 /// the other's change. Also covers the first-run/default write path via `mutate_and_save`.
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
@@ -637,92 +644,167 @@ pub(crate) fn write_atomic_with(path: &Path, bytes: &[u8], mode: WriteMode) -> s
     Ok(())
 }
 
-/// Shared save path: reload the on-disk config, apply `mutate`, write it back. Refuses to
-/// write while the file is in the parse/read-error state — otherwise any save (recent apps
-/// fire automatically on every launch) would replace the user's config with the in-memory
-/// defaults, exactly the clobber the load path promises not to do. Internal IPC-only fields
-/// (`config_path`, `config_error`) are stripped before serializing.
-fn mutate_and_save(mutate: impl FnOnce(&mut Config)) -> Result<(), String> {
-    // Hold the lock across the whole read-modify-write so concurrent saves serialize instead
-    // of clobbering each other. Poison-tolerant: a panic in another saver must not wedge saves.
-    let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let path = config_path().ok_or("no config path")?;
-    let mut cfg = load_or_create();
-    if let Some(err) = cfg.config_error.take() {
-        return Err(format!("not saving over a broken config.toml — {err}"));
-    }
-    mutate(&mut cfg);
-    cfg.config_path = String::new(); // never written to disk
-    cfg.has_pin = None; // IPC-only, never written to disk
-    cfg.has_steamgriddb_key = None;
-    let text = toml::to_string_pretty(&cfg).map_err(|e| e.to_string())?;
-    // Private: every save tightens a pre-0600 config.toml back to owner-only.
-    write_atomic_with(&path, text.as_bytes(), WriteMode::Private).map_err(|e| e.to_string())?;
+/// Shared save path: read the file as it is NOW, apply `mutate`, and write only what that
+/// changed into the file's own text (config_edit.rs). Hand edits made since we started, comments,
+/// unknown keys and values `normalize` rejected all stay. For that to hold, `mutate` must make
+/// one change ("star this tile") and never bring in a copy of a section someone read earlier.
+///
+/// Refuses to write while the file is in the parse/read-error state — otherwise any save (recent
+/// apps fire automatically on every launch) would replace the user's config with the in-memory
+/// defaults, exactly the clobber the load path promises not to do. Returns the new config.
+fn mutate_and_save(mutate: impl FnOnce(&mut Config) -> Result<(), String>) -> Result<Config, String> {
+    let cfg = save_to(&config_path().ok_or("no config path")?, mutate)?;
     // The media-server resolution caches the config it saw; drop it so a `[media_server]`
     // edited into config.toml (or a future in-app editor) takes effect on the next probe
     // instead of requiring a restart. Cheap: re-resolution is lazy, on the next server() call.
     crate::media_server::invalidate();
-    Ok(())
+    Ok(cfg)
 }
 
-/// Persist new settings, preserving the apps list and not writing internal fields.
-/// The parental-control fields are deliberately preserved from disk (server-authoritative):
+fn save_to(
+    path: &Path,
+    mutate: impl FnOnce(&mut Config) -> Result<(), String>,
+) -> Result<Config, String> {
+    // Hold the lock across the whole read-modify-write so concurrent saves serialize instead
+    // of clobbering each other. Poison-tolerant: a panic in another saver must not wedge saves.
+    let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (before, text) = load_from(path);
+    if let Some(err) = &before.config_error {
+        return Err(format!("not saving over a broken config.toml — {err}"));
+    }
+    let mut after = before.clone();
+    mutate(&mut after)?;
+    let text = crate::config_edit::apply(&text, &before, &after)?;
+    // Private: every save tightens a pre-0600 config.toml back to owner-only.
+    write_atomic_with(path, text.as_bytes(), WriteMode::Private).map_err(|e| e.to_string())?;
+    Ok(after)
+}
+
+/// Settings the page may not change, whatever it sends:
 /// - `pin_hash` is only written by `save_pin_hash` (via the `set_pin` command, which
 ///   verifies the current PIN first);
 /// - `locked_categories` is only written by `save_locked_categories` (via the
 ///   `set_locked_categories` command, PIN-verified when a PIN is set) — otherwise a plain
-///   settings save could empty the locked list and unlock everything without the PIN.
-///
-/// A settings payload can therefore neither clear/replace the PIN nor change the locks.
-pub fn save_settings(settings: Settings) -> Result<(), String> {
-    mutate_and_save(|cfg| {
-        let pin_hash = std::mem::take(&mut cfg.settings.pin_hash);
-        let locked = std::mem::take(&mut cfg.settings.locked_categories);
-        let sgdb_key = std::mem::take(&mut cfg.settings.steamgriddb_key);
-        cfg.settings = settings;
-        cfg.settings.pin_hash = pin_hash;
-        cfg.settings.locked_categories = locked;
-        // The webview only ever holds the MASKED key (commands::for_ipc), so the copy it sends
-        // back is empty — keep the stored one. The key is set by hand-editing config.toml.
-        cfg.settings.steamgriddb_key = sgdb_key;
-    })
+///   settings save could empty the locked list and unlock everything without the PIN;
+/// - `steamgriddb_key` is set by hand; the page only ever holds a masked copy.
+const NOT_FROM_THE_PAGE: [&str; 3] = ["pin_hash", "locked_categories", "steamgriddb_key"];
+
+/// Persist the settings in `patch`, and no others.
+pub fn save_settings(patch: serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
+    mutate_and_save(|cfg| patch_settings(cfg, patch)).map(drop)
+}
+
+fn patch_settings(
+    cfg: &mut Config,
+    patch: serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    let mut all = toml::Table::try_from(&cfg.settings).map_err(|e| e.to_string())?;
+    for (key, value) in patch {
+        if NOT_FROM_THE_PAGE.contains(&key.as_str()) {
+            continue;
+        }
+        let slot = all.get_mut(&key).ok_or(format!("no setting is called {key}"))?;
+        *slot = toml::Value::try_from(value).map_err(|e| format!("{key}: {e}"))?;
+    }
+    cfg.settings = all.try_into().map_err(|e| format!("settings: {e}"))?;
+    cfg.settings.normalize();
+    Ok(())
 }
 
 /// Persist new appearance options (library layout), preserving everything else.
 pub fn save_appearance(appearance: Appearance) -> Result<(), String> {
-    mutate_and_save(|cfg| cfg.appearance = appearance)
+    mutate_and_save(|cfg| {
+        cfg.appearance = appearance;
+        cfg.appearance.normalize();
+        Ok(())
+    })
+    .map(drop)
 }
 
 /// Persist a new PIN hash (empty = lock removed). Only pin.rs::set_pin calls this,
 /// after verifying the current PIN.
 pub fn save_pin_hash(pin_hash: String) -> Result<(), String> {
-    mutate_and_save(|cfg| cfg.settings.pin_hash = pin_hash)
+    mutate_and_save(|cfg| {
+        cfg.settings.pin_hash = pin_hash;
+        Ok(())
+    })
+    .map(drop)
 }
 
 /// Persist the PIN-locked category ids. Only pin.rs::set_locked_categories calls this,
 /// after verifying the PIN (when one is set).
 pub fn save_locked_categories(locked_categories: Vec<String>) -> Result<(), String> {
-    mutate_and_save(|cfg| cfg.settings.locked_categories = locked_categories)
+    mutate_and_save(|cfg| {
+        cfg.settings.locked_categories = locked_categories;
+        Ok(())
+    })
+    .map(drop)
 }
 
-/// Persist a new apps list (used by the in-app "Add apps" catalog screen).
-pub fn save_apps(new_apps: Vec<apps::App>) -> Result<(), String> {
-    mutate_and_save(|cfg| cfg.apps = new_apps)
+/// Add a tile and return the list as it now is in the file. The page chose the id from the list
+/// it has, so it can meet a tile added by hand since: the same command is the same tile, and
+/// anything else gets an id of its own.
+pub fn add_app(app: apps::App) -> Result<Vec<apps::App>, String> {
+    mutate_and_save(|cfg| {
+        push_app(&mut cfg.apps, app);
+        Ok(())
+    })
+    .map(|cfg| cfg.apps)
 }
 
-/// Persist the favorites list (used by the Home ⭐ toggle).
-pub fn save_favorites(favorites: Vec<String>) -> Result<(), String> {
-    mutate_and_save(|cfg| cfg.favorites = favorites)
+fn push_app(list: &mut Vec<apps::App>, mut app: apps::App) {
+    let base = app.id.clone();
+    let mut n = 2;
+    while let Some(same) = list.iter().find(|a| a.id == app.id) {
+        if same.exec == app.exec {
+            return;
+        }
+        app.id = format!("{base}-{n}");
+        n += 1;
+    }
+    list.push(app);
 }
 
-/// Persist the recently-launched app ids (Home "recent apps").
-pub fn save_recent_apps(recent_apps: Vec<String>) -> Result<(), String> {
-    mutate_and_save(|cfg| cfg.recent_apps = recent_apps)
+/// Remove a tile and return the list as it now is in the file.
+pub fn remove_app(id: &str) -> Result<Vec<apps::App>, String> {
+    mutate_and_save(|cfg| {
+        cfg.apps.retain(|a| a.id != id);
+        Ok(())
+    })
+    .map(|cfg| cfg.apps)
+}
+
+/// Star or unstar one tile (the Home ⭐ toggle).
+pub fn set_favorite(id: String, on: bool) -> Result<(), String> {
+    mutate_and_save(|cfg| {
+        cfg.favorites.retain(|f| on || *f != id);
+        if on && !cfg.favorites.contains(&id) {
+            cfg.favorites.push(id);
+        }
+        Ok(())
+    })
+    .map(drop)
+}
+
+/// Put an app at the front of the recently launched ones (Home "recent apps").
+pub fn add_recent_app(id: String) -> Result<(), String> {
+    const KEEP: usize = 20;
+    mutate_and_save(|cfg| {
+        cfg.recent_apps.retain(|r| *r != id);
+        cfg.recent_apps.insert(0, id);
+        cfg.recent_apps.truncate(KEEP);
+        Ok(())
+    })
+    .map(drop)
 }
 
 /// Persist a change to the `[remote]` table (phone-remote enable/token — remote.rs).
 pub fn update_remote(f: impl FnOnce(&mut crate::remote::RemoteConfig)) -> Result<(), String> {
-    mutate_and_save(|cfg| f(&mut cfg.remote))
+    mutate_and_save(|cfg| {
+        f(&mut cfg.remote);
+        Ok(())
+    })
+    .map(drop)
 }
 
 // ---- Backup / restore (roadmap #5) ----
@@ -876,7 +958,7 @@ pub fn report(cfg: &Config) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{create_temp_private, defaults, parse_backup, read_no_follow, sanitize_for_backup, write_atomic, write_atomic_with, Appearance, Config, InputConfig, LaunchOverride, ScreensaverConfig, Settings, WriteMode, CONFIG_VERSION, THEME_IDS};
+    use super::{create_temp_private, defaults, load_from, patch_settings, push_app, save_to, parse_backup, read_no_follow, sanitize_for_backup, write_atomic, write_atomic_with, Appearance, Config, InputConfig, LaunchOverride, ScreensaverConfig, Settings, WriteMode, CONFIG_VERSION, THEME_IDS};
     use std::os::unix::fs::PermissionsExt as _;
 
     /// A fresh scratch directory per test — cargo runs these in parallel THREADS, so a name
@@ -890,6 +972,114 @@ mod tests {
 
     fn mode_of(p: &std::path::Path) -> u32 {
         std::fs::metadata(p).unwrap().permissions().mode() & 0o7777
+    }
+
+    fn patch(json: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+        json.as_object().unwrap().clone()
+    }
+
+    /// A hand-kept file: comments everywhere, a key we do not know, and values we refuse.
+    const HAND_MADE: &str = r##"# my couch box
+config_version = 1
+favorites = [
+    "steam:413150", # Stardew Valley
+    # the kids' ones
+    "steam:1245620",
+]
+future_key = "from a newer build"
+
+[settings]
+grid_columns = 9     # fits the TCL
+theme = "omnidrak"   # typo, still to be found
+accent = "#b14cff"
+
+[media_server]
+url = "jelly.lan:8096"
+mpv_args = ["-fs", "--mute=yes"]
+
+# --- streaming ---
+
+[[apps]]
+id = "netflix"
+name = "Netflix"
+icon = "N"
+exec = ["brave", "--app=https://netflix.com"] # not the default browser
+accent = "#e50914"
+"##;
+
+    /// LC-3: what one app launch did to that file was remove every comment, `future_key`,
+    /// `omnidrak`, the url and `-fs`.
+    #[test]
+    fn a_save_changes_its_own_keys_and_nothing_else() {
+        let dir = scratch("save-keeps");
+        let path = dir.join("config.toml");
+        std::fs::write(&path, HAND_MADE).unwrap();
+        save_to(&path, |c| {
+            c.recent_apps.insert(0, "netflix".into());
+            Ok(())
+        })
+        .unwrap();
+        let first = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(first.replace("recent_apps = [\"netflix\"]\n", ""), HAND_MADE);
+        assert_ne!(first, HAND_MADE);
+
+        save_to(&path, |c| patch_settings(c, patch(serde_json::json!({ "grid_columns": 7 })))).unwrap();
+        let second = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(second, first.replace("grid_columns = 9 ", "grid_columns = 7 "));
+        assert_eq!(mode_of(&path), 0o600);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// LC-1 and LC-2: the page read the config at start (here: it was broken, so it holds the
+    /// defaults), the file was edited since, and then something is starred, added and set.
+    #[test]
+    fn a_save_does_not_undo_what_was_edited_by_hand_since_the_page_read_it() {
+        let dir = scratch("save-stale-page");
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "[settings\ngrid_columns = 9").unwrap();
+        let page = load_from(&path).0;
+        assert!(page.config_error.is_some());
+        let refused = save_to(&path, |c| patch_settings(c, patch(serde_json::json!({ "sort": "recent" }))));
+        assert!(refused.err().unwrap().contains("broken config.toml"));
+
+        std::fs::write(&path, HAND_MADE).unwrap();
+        save_to(&path, |c| patch_settings(c, patch(serde_json::json!({ "sort": "recent" })))).unwrap();
+        let mut tile = page.apps.first().cloned().unwrap_or(load_from(&path).0.apps.remove(0));
+        tile.id = "netflix".into(); // the page does not know that this id is taken
+        tile.exec = vec!["other".into()];
+        save_to(&path, |c| {
+            c.favorites.push("steam:1".into());
+            push_app(&mut c.apps, tile.clone());
+            push_app(&mut c.apps, tile.clone()); // pressed twice
+            Ok(())
+        })
+        .unwrap();
+
+        let now = load_from(&path).0;
+        assert_eq!((now.settings.grid_columns, now.settings.sort.as_str()), (9, "recent"));
+        assert_eq!(now.settings.accent, "#b14cff");
+        assert_eq!(now.favorites, ["steam:413150", "steam:1245620", "steam:1"]);
+        assert_eq!(now.apps.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["netflix", "netflix-2"]);
+        assert_eq!(now.apps[0].exec[0], "brave");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_settings_patch_is_checked_and_cannot_reach_the_guarded_keys() {
+        let mut c = Config::default();
+        c.settings.pin_hash = "hash".into();
+        c.settings.locked_categories = vec!["games".into()];
+        c.settings.steamgriddb_key = "key".into();
+        let all = serde_json::json!({
+            "pin_hash": "", "locked_categories": [], "steamgriddb_key": "",
+            "ui_scale_custom": 2, "bg_blur": 99.5, "sound": false
+        });
+        patch_settings(&mut c, patch(all)).unwrap();
+        assert_eq!((c.settings.pin_hash.as_str(), c.settings.steamgriddb_key.as_str()), ("hash", "key"));
+        assert_eq!(c.settings.locked_categories, ["games"]);
+        assert_eq!((c.settings.ui_scale_custom, c.settings.bg_blur, c.settings.sound), (2.0, 24.0, false));
+        assert!(patch_settings(&mut c, patch(serde_json::json!({ "sound": "loud" }))).is_err());
+        assert!(patch_settings(&mut c, patch(serde_json::json!({ "colour": "x" }))).is_err());
     }
 
     #[test]
