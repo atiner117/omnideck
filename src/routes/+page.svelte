@@ -6,7 +6,7 @@
   import { clamp, railWindow } from "$lib/nav";
   import { mintLaunchId, baseId } from "$lib/launchId";
   import { artUrl } from "$lib/art";
-  import { cardActions, type NpAction } from "$lib/npActions";
+  import { cardActions, nowPlayingCards, overlayCard, type NowCard, type NpAction } from "$lib/npActions";
   import Modal from "$lib/Modal.svelte";
   import NowPlaying from "$lib/NowPlaying.svelte";
   import Wizard from "$lib/Wizard.svelte";
@@ -73,21 +73,7 @@
   type NowEntry = { id: string; kind: string; name: string; category: string };
   let nowList = $state<NowEntry[]>([]);
   let media = $state<MediaInfo | null>(null);
-  // One card per launch entry; a media app's card shows its song. If something is playing
-  // that we didn't launch (e.g. music already open), show a standalone media card too.
-  let nowCards = $derived.by(() => {
-    const out: Array<NowEntry & { media: MediaInfo | null }> = [];
-    let mediaShown = false;
-    for (const e of nowList) {
-      const isMedia = e.category === "music" || e.category === "video";
-      if (isMedia && media) { out.push({ ...e, media }); mediaShown = true; }
-      else out.push({ ...e, media: null });
-    }
-    // standalone card for media we didn't launch (phone via KDE Connect, etc.): only while
-    // actively playing, so a paused background player doesn't leave a card lingering.
-    if (media && media.status === "Playing" && !mediaShown) out.push({ id: "media", kind: "media", name: media.player || "Media", category: "music", media });
-    return out.slice(0, 3);
-  });
+  let nowCards = $derived(nowPlayingCards(nowList, media));
 
   // Now Playing transport overlay: the bottom-right card stack is pointer/navpad-clickable, but
   // a controller on the dashboard had no way to reach its prev/play-pause/next/switch/close
@@ -96,24 +82,32 @@
   // `N` key when something's playing), never a global chord — while a launched app is in front
   // the pad drives the app, not this, so common buttons aren't consumed there.
   let npOpen = $state(false);
-  let npFocus = $state(0);
+  let npOpened = $state<NowCard | null>(null); // the card it was opened on
+  const npCard = $derived(overlayCard(nowCards, media, npOpen ? npOpened : null));
+  let npSel = $state(""); // the focused action's label: a position could turn into another action
   const npActions = $derived.by<NpAction[]>(() => {
-    const c = nowCards[0];
-    if (!c) return [];
+    if (!npCard) return [];
     // The same builder the corner card stack renders (NowPlaying.svelte) — one control
     // set, two surfaces. `after` closes the overlay on the terminal actions.
-    return cardActions(c, {
+    return cardActions(npCard, {
       inSession,
       onerror: reportError,
       ondismiss: (id) => (nowList = nowList.filter((x) => x.id !== id)),
       after: () => (npOpen = false),
     });
   });
-  function openNowPlaying() { holdStop(); if (nowCards.length) { npFocus = 0; npOpen = true; } }
-  function npMove(d: number) { if (npActions.length) npFocus = clamp(npFocus + d, 0, npActions.length - 1); }
-  function npActivate() { npActions[npFocus]?.run(); }
-  // If the underlying card set empties (media stopped, app closed) while open, dismiss the overlay.
-  $effect(() => { if (npOpen && npActions.length === 0) npOpen = false; else if (npOpen) npFocus = clamp(npFocus, 0, Math.max(0, npActions.length - 1)); });
+  const npFocus = $derived(npActions.findIndex((a) => a.label === npSel));
+  function openNowPlaying() {
+    if (!npCard) return;
+    holdStop();
+    npOpened = npCard;
+    npSel = npActions[0]?.label ?? "";
+    npOpen = true;
+  }
+  function npMove(d: number) { if (npActions.length) npSel = npActions[clamp(npFocus + d, 0, npActions.length - 1)].label; }
+  // Never closes by itself: the press meant for it would reach the tile behind. When its app has
+  // exited it says so, and the next press closes it.
+  function npActivate() { if (npActions.length) npActions[npFocus]?.run(); else npOpen = false; }
 
   let allGames = $state<Game[]>([]);
   let favorites = $state<string[]>([]);
@@ -1205,7 +1199,7 @@
     if (e.key === "h" || e.key === "H") { goHome(); return; }
     if (e.key === "f" || e.key === "F") { favCurrent(); return; }
     if (e.key === "i" || e.key === "I") { showInfo(); return; }
-    if ((e.key === "n" || e.key === "N") && nowCards.length) { openNowPlaying(); return; }
+    if ((e.key === "n" || e.key === "N") && npCard) { openNowPlaying(); return; }
     if (e.key === "Escape") { settingsEditing = false; return; }
     if (e.key === "ArrowLeft") horiz(-1);
     else if (e.key === "ArrowRight") horiz(1);
@@ -1329,7 +1323,10 @@
     // MPRIS Now Playing is event-driven (backend zbus watcher). One initial fetch covers the
     // window between mount and the listener attaching; after that, `media-changed` pushes
     // every track/status change in ms (works for native players + browser PWAs).
-    const applyMedia = (m: MediaInfo | null) => { media = m && m.status !== "Stopped" ? m : null; };
+    const applyMedia = (m: MediaInfo | null) => {
+      media = m && m.status !== "Stopped" ? m : null;
+      if (media && npOpened?.media) npOpened = { ...npOpened, media }; // its last known song
+    };
     api.mediaNowPlaying().then(applyMedia).catch((e) => console.debug("[omnideck] media fetch failed", e));
     api.onMediaChanged((e) => applyMedia(e.payload)).then((u) => off.push(u));
     api.onGamepad((e) => {
@@ -1347,7 +1344,7 @@
         if (p.code === "Start") { if (Object.keys(bootErrors).length) retryBoot(); goHome(); return; }
         if (p.code === "West") { favCurrent(); return; }
         if (p.code === "RightTrigger") { showInfo(); return; }
-        if (p.code === "LeftTrigger" && nowCards.length) { openNowPlaying(); return; } // L1 → Now Playing transport
+        if (p.code === "LeftTrigger" && npCard) { openNowPlaying(); return; } // L1 → Now Playing transport
         if (p.code === "East") { settingsEditing = false; return; }
         if (p.code === "DPadLeft") holdStart(p.code, () => horiz(-1));
         else if (p.code === "DPadRight") holdStart(p.code, () => horiz(1));
@@ -1593,18 +1590,17 @@
     <div class="np-scrim" role="button" tabindex="-1" aria-label="Close Now Playing"
          onclick={() => (npOpen = false)} onkeydown={(e) => { if (e.key === "Escape") npOpen = false; }}></div>
     <section class="np-transport" aria-label="Now Playing controls">
-      {#if nowCards[0]}
-        <div class="np-t-title">
-          {nowCards[0].media?.title ?? nowCards[0].name}{#if nowCards[0].media?.artist}<span class="np-t-sub"> — {nowCards[0].media.artist}</span>{/if}
-        </div>
-      {/if}
+      <div class="np-t-title">
+        {#if npCard}{npCard.media?.title || npCard.name}{#if npCard.media?.artist}<span class="np-t-sub"> — {npCard.media.artist}</span>{/if}
+        {:else}{npOpened?.name} has closed{/if}
+      </div>
       <div class="np-t-row">
         {#each npActions as a, i (a.label)}
           <button class="np-t-btn" class:sel={i === npFocus} title={a.label} aria-label={a.label}
-            onclick={() => { npFocus = i; a.run(); }} onmouseenter={() => (npFocus = i)}><Icon name={a.icon} /></button>
+            onclick={() => { npSel = a.label; a.run(); }} onmouseenter={() => (npSel = a.label)}><Icon name={a.icon} /></button>
         {/each}
       </div>
-      <p class="np-t-hint">{npActions[npFocus]?.label ?? ""} · A activate · B close</p>
+      <p class="np-t-hint">{#if npActions.length}{npActions[npFocus]?.label ?? ""} · A activate · {/if}B close</p>
     </section>
   {/if}
 

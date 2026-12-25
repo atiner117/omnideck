@@ -464,6 +464,11 @@ All notable changes to OmniDeck are documented here. Format follows
 - **Keyboard and mouse**: an idle controller no longer dims the screen under someone typing.
 - **VRR**: a tile without a `category` that shows under Games counts as a game, and if the focus
   watcher loses its X connection VRR is turned back on while it reconnects.
+- **Play/Pause in the Now Playing controls stays Play/Pause**: when the music stopped by itself,
+  the button under the cursor became "Close & return", and the next press closed every app. When
+  paused music was not started by OmniDeck, the controls vanished and the next press started the
+  tile behind them. The controls now stay on what they were opened for until you close them, and
+  L1 also opens them for paused music, so the pad can resume it.
 - **Explicit close ends a running Steam game**: Steam launches never sat in the launcher's own
   process-group registry (the `steam://rungameid` leader exits at once; the game lives under
   Steam's reaper), so the close-all (`Ctrl+Alt+End`, "Close & return") signalled every owned app
