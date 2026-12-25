@@ -425,7 +425,7 @@ pub async fn get_artwork(url: String) -> Option<String> {
         tracing::warn!("get_artwork: refusing URL outside the configured media server");
         return None;
     }
-    let path = crate::artwork_cache::get(&url, Some(("X-Emby-Token", srv.token()))).await?;
+    let path = crate::artwork_cache::get(&url, Some(srv.auth())).await?;
     Some(path.to_string_lossy().into_owned())
 }
 
@@ -523,10 +523,8 @@ fn media_play_blocking(
             exec.push("--no-resume-playback".into());
             exec.push(flag);
         }
-        // Auth rides in a header, not the URL: stream_url() carries no api_key, so the
-        // token stays out of mpv's log/OSD/IPC/watch-later and server access logs. (mpv
-        // splits --http-header-fields on commas; Jellyfin tokens are hex, so no escaping.)
-        exec.push(format!("--http-header-fields=X-Emby-Token: {}", srv.token()));
+        // The login is in a private file, not in the URL or on this command line.
+        exec.push(format!("--include={}", srv.mpv_login_file()?.display()));
         exec.push(srv.stream_url(&id));
         exec
     } else if has_client {
