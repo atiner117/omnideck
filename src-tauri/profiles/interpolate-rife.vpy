@@ -86,7 +86,7 @@ for tok in filter(None, options.split("-")):
 
 # ---- constants: the one place for capacity and VRAM need -----------------------------------------
 # Synthesized frames/s for RIFE v4.6, measured HEADLESS on ONE host: an RTX 3090 (driver 620.85.02,
-# VapourSynth R81), 2026-12-16; see artifacts/gpu-interpolation/measurements.md:
+# VapourSynth R81), 2026-12-16:
 #   ncnn: "Headless RIFE (ncnn)", gpu_thread=1 rows (qhd and uhd were not measured at G=1: estimates).
 #   trt:  "TensorRT fp16, installed packages", num_streams=2 rows (fhd = the 68 s soak).
 # trt was measured with the GPU power limit at 420 W (the host's llm-guard raises it from 300 W while

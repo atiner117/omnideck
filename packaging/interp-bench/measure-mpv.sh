@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # OmniDeck interp-bench — sample a running mpv over its JSON IPC socket for a fixed window.
 #
-# Measurement protocol of artifacts/gpu-interpolation (spec §11): wait for playback to run
+# Measurement protocol: wait for playback to run
 # (time-pos advancing), skip SKIP seconds, then sample once per second for <seconds>.
 # In parallel: nvidia-smi (-lms 1000) and the mpv PID's utime+stime from /proc (no sysstat).
 #

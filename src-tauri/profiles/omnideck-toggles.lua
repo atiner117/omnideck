@@ -83,7 +83,7 @@ local denoise = false
 local stretch = false
 -- Shader entries only join the cycle when their file is installed (see the header). cost_us =
 -- fresh-pass VO time per output frame for a 720p source at 1080p output, measured from mpv's
--- vo-passes on ONE host (RTX 3090, 2026-12-16, artifacts/gpu-interpolation/measurements.md);
+-- vo-passes on ONE host (RTX 3090, 2026-12-16);
 -- slower GPUs pay more, and the watchdog covers what the budget misses.
 local UPSCALE = {
   { name = "high",       scale = "ewa_lanczossharp" },

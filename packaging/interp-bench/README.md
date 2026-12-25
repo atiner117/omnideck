@@ -1,6 +1,6 @@
 # interp-bench — measuring TV interpolation on r2d2
 
-Two small tools for the GPU interpolation work (`artifacts/gpu-interpolation/`). `measure-mpv.sh`
+Two small tools for the GPU interpolation work. `measure-mpv.sh`
 samples a running mpv over its JSON IPC socket for a fixed window (spec §11): it waits until
 playback runs, skips 10 s, then records one row per second of `estimated-vf-fps`, drop counters,
 output/target colour params, hwdec and the filter chain. Alongside that it records GPU memory,
@@ -10,7 +10,7 @@ Jellyfin API key for shim streams. `rife-bench.py` is a headless VapourSynth ben
 (ncnn/Vulkan). It runs the planned host chain (YUV with mpv-style props → RGBS → `rife.RIFE` →
 synthesized frames only → YUV) on generated content and reports synthesized frames per second,
 cold init and warm re-init time (what each mpv seek pays), peak VRAM and CPU cores. It needs no
-display and no mpv. Results go to `artifacts/gpu-interpolation/measurements.md`.
+display and no mpv. Keep result files local; they are not tracked here.
 
 ## Ticket 01 — harness, clips, CPU baseline
 
@@ -192,7 +192,7 @@ XDG_CONFIG_HOME=~/build/interp-bench-07c cargo run --release -- mpvprofiles   # 
 P=~/build/interp-bench-07c/omnideck/mpv-profiles
 python3 toggles-drill.py f4cycle --flavor repo --profile-dir "$P" \
   --env OMNIDECK_RIFE_FORCE_MISSING=1 --env OMNIDECK_DISPLAY_FPS=287.927 --out results/
-# ai touches the GPU: hold the guard yourself (see artifacts/.../data/ticket-07/round2/ai-drill.sh)
+# ai touches the GPU: hold the guard yourself
 python3 toggles-drill.py ai --flavor repo --profile-dir "$P" --env OMNIDECK_DISPLAY_FPS=287.927 \
   --mpv-arg=--script-opts=omnideck-llm_guard=$HOME/.local/bin/llm-guard --out results/
 ```

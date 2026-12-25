@@ -149,9 +149,9 @@ run `bun run check:e2e` locally.
 - `VISION.md` — north star (Andrew curates; the loop only reads it).
 - `NOTES-DEEPDIVE-ROADMAP.md` — primary backlog; `NOTES-DEEPDIVE-{FRONTEND-SPLIT,MEDIA-SERVER}.md` —
   in-flight architecture tracks; `NOTES-ARCHITECTURE.md`/`NOTES.md` — orientation.
-- `docs/night-log.md` — append-only journal of autonomous iterations (newest on top).
-- `.claude/commands/omnideck-night.md` — the `/omnideck-night` loop: one small, green, reviewable
-  increment per iteration, driven by `/loop`. Use it for "fire a prompt and check back" work.
+- `artifacts/`, `.claude/` (except `settings.json`), `.agents/` and the night log are local and
+  ignored: **this repo is public**. Never `git add -f` them, and keep personal details, host names,
+  home paths and private URLs out of tracked files, commit messages and PR text.
 - Offload bounded mechanical sub-work (bulk edits, large-diff summaries) to the local model via the
   `delegate` skill to conserve usage; keep judgment on Claude.
 
@@ -160,9 +160,9 @@ run `bun run check:e2e` locally.
 can't push through it unattended. Push over the gh-token HTTPS helper instead (this does *not* change
 `origin`):
 ```bash
-BR="loop/night-$(date +%Y%m%d)"   # or feat/<topic>; one branch per line of work, off up-to-date main
+BR="feat/<topic>"   # or fix/<topic>; one branch per line of work, off up-to-date main
 git -c credential.helper='!gh auth git-credential' \
     push https://github.com/atiner117/omnideck.git "HEAD:refs/heads/$BR"
 gh pr create --draft --base main --head "$BR" --title "<title>" --body "<what + verify results>"
 ```
-Draft PR, green, logged in `docs/night-log.md` if it was a loop iteration — then stop. Andrew merges.
+Draft PR, green, then stop. Andrew merges.
