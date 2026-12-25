@@ -400,17 +400,17 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
-- **Saving no longer undoes your own edits to config.toml**: every save, including the automatic
-  one on each app launch, rewrote the file from memory. That removed comments, unknown keys and
-  values OmniDeck does not accept, and put back old settings, tiles and favorites over edits made
-  while it ran, or defaults after a broken file was repaired. A save now changes only the keys it
-  is about, in the file's own text (new direct dependency `toml_edit`, already used by `toml`).
 - **Coming back from a Steam game no longer lands on a blanked screen**: the screensaver heard
   nothing while a game was in front and counted the whole session as idle. A game exiting, the
   Guide button, window focus and a resume from suspend now reset it, and a pad press on a dimmed
   or blanked screen only wakes it. Before, that press also launched the focused tile.
 - **Exit asks first**: the power menu opens on "Exit OmniDeck" / "Log out", so a double tap on
   Power ended the session. It now has the same confirm step as Restart and Shut down.
+- **Saving no longer undoes your own edits to config.toml**: every save, including the automatic
+  one on each app launch, rewrote the file from memory. That removed comments, unknown keys and
+  values OmniDeck does not accept, and put back old settings, tiles and favorites over edits made
+  while it ran, or defaults after a broken file was repaired. A save now changes only the keys it
+  is about, in the file's own text (new direct dependency `toml_edit`, already used by `toml`).
 - **A failed `gamescopectl` call no longer leaves VRR off for a whole game**: the result is
   tracked as unknown and sent again, with up to three immediate retries when turning VRR back on.
 - **Native and Flatpak Lutris side by side**: games were matched by `games.id`, a row number
