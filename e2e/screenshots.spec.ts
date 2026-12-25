@@ -168,6 +168,20 @@ test("coming back from a game wakes a blanked deck, and a waking press only wake
   await expect.poll(launches).toBe(2);
 });
 
+test("Guide on Home with no app open is not an error", async ({ page }) => {
+  await boot(page, { inSession: true, switchResult: "nothing" });
+  await emit(page, "guide-tap", null);
+  await expect(page.locator(".toast")).toHaveText("No app is open");
+  await expect(page.locator(".toast.err")).toHaveCount(0);
+  await expect(page.locator(".toast")).toHaveCount(0); // and it goes away by itself
+});
+
+test("Guide reports an open app that would not come forward", async ({ page }) => {
+  await boot(page, { inSession: true, switchResult: "unchanged" });
+  await emit(page, "guide-tap", null);
+  await expect(page.locator(".toast.err")).toContainText("Couldn't switch app");
+});
+
 test("a double press on Power does not exit", async ({ page }) => {
   await boot(page, { inSession: true });
   const press = (code: string) => emit(page, "gamepad-event", { kind: "button_pressed", code });

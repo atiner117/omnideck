@@ -1309,6 +1309,8 @@
       if (deckOpen) closeDeck();
       else if (!deckBusy) api.switchApp().then((target) => {
         if (target === "home") goHome();
+        // Nothing to go back to is a normal press on Home, not an error. Don't cover a launch toast.
+        else if (target === "nothing") { if (!status) { status = "No app is open"; later(() => (status = ""), 2500); } }
         else if (target === "unchanged") reportError("Couldn't switch app", "No supported app could be brought to the foreground.");
       }).catch((e) => reportError("Couldn't switch app", e));
     }).then((u) => off.push(u));

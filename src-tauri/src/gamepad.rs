@@ -123,11 +123,14 @@ pub fn gamepad_loop(handle: tauri::AppHandle) {
     // isn't writable; everything else works without it. Only built where it can ever fire —
     // on a plain desktop the activation gate never passes, so constructing it just left a
     // phantom kernel input device registered for the whole run.
-    let mut navpad = if crate::switcher::session_ok() {
-        crate::navpad::NavPad::new()
-    } else {
+    let mut navpad = if !crate::switcher::session_ok() {
         tracing::info!("navpad: not in a gamescope session — virtual input bridge not created");
         None
+    } else if crate::navpad::turned_off() {
+        tracing::info!("navpad: OMNIDECK_NAVPAD=0 — virtual input bridge not created");
+        None
+    } else {
+        crate::navpad::NavPad::new()
     };
 
     // Screensaver idle detection ([screensaver] in config.rs, roadmap Appendix C #1): a

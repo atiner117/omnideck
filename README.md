@@ -219,6 +219,7 @@ fetch_remote_icons = false              # optional: fetch web-tile icons (DuckDu
 check_updates = false                   # optional: opt in to update checks (none run automatically yet); see Privacy
 
 [[apps]]                                # reorder / remove / add your own tiles
+id = "big-picture"                      # unique; made from the name when left out
 name = "Big Picture"
 icon = "🎮"
 exec = ["steam", "steam://open/bigpicture"]

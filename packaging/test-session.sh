@@ -26,6 +26,10 @@
 # (input group). Optional: tesseract for visual Home dashboard assertions. Steam note: the virtual pad is a real evdev device — a running desktop
 # Steam may also see its Guide presses; close Steam for a clean run.
 #
+# The virtual pad is a real input device for the whole desktop. OmniDeck's own virtual keyboard
+# and mouse (navpad.rs) would be too, and would type into whichever desktop window has focus
+# while the pad drives the stub app, so OMNIDECK_NAVPAD=0 keeps them off here.
+#
 # Usage: ./packaging/test-session.sh [/path/to/omnideck-binary]
 set -u
 
@@ -82,7 +86,7 @@ trap cleanup EXIT
 
 echo "── nested gamescope session (1280x720 window will appear) ──"
 # gamepad=debug exposes the normalized axis values in the log for the stick check.
-OMNIDECK_TEST_CONTROL="$FIFO" RUST_LOG="info,omnideck_lib::gamepad=debug" \
+OMNIDECK_NAVPAD=0 OMNIDECK_TEST_CONTROL="$FIFO" RUST_LOG="info,omnideck_lib::gamepad=debug" \
   gamescope -W 1280 -H 720 --xwayland-count 1 \
   -- "$BIN" >"$GSLOG" 2>&1 &
 GS_PID=$!
