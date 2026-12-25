@@ -1205,6 +1205,11 @@ impl HideOps for XHide {
                 }
                 HideStart::Unmap => {}
             }
+            // An app can have several windows (web tiles share one browser). The one in front
+            // goes last here, so it is also mapped last on the way back: that is what puts it
+            // in front again.
+            let mut visible = visible;
+            if let Some(win) = gamescope_focused_window(conn, root) { visible.sort_by_key(|&(w, _)| w == win); }
             let wins: Vec<Window> = visible.iter().map(|&(w, _)| w).collect();
             let failed = set_mapped(conn, &wins, false);
             if !failed.is_empty() {
@@ -1371,6 +1376,94 @@ fn wait_for_group_focus(conn: &RustConnection, root: Window, group: u32) -> bool
     false
 }
 
+/// The URL in a browser command line: `--app=<url>`, or the bare URL Firefox gets.
+fn page_url(arg: &str) -> Option<&str> {
+    let url = arg.strip_prefix("--app=").unwrap_or(arg);
+    (url.starts_with("https://") || url.starts_with("http://")).then_some(url)
+}
+
+/// Was `group` launched to show a web page?
+fn shows_web_page(group: u32) -> bool {
+    std::fs::read(format!("/proc/{group}/cmdline"))
+        .is_ok_and(|c| String::from_utf8_lossy(&c).split('\0').any(|a| page_url(a).is_some()))
+}
+
+/// The instance part of WM_CLASS that Chromium gives an `--app=<url>` window: host and path,
+/// `/` as `_`, without port, query and outer underscores. It keeps it when the page moves on.
+fn web_app_instance(url: &str) -> Option<String> {
+    let rest = url.split_once("://")?.1;
+    let rest = rest.split(['?', '#']).next()?;
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = host.split(':').next()?.to_ascii_lowercase();
+    let name = format!("{host}__{}", path.replace('/', "_"));
+    Some(name.trim_matches('_').to_string()).filter(|n| !n.is_empty())
+}
+
+fn wm_instance(conn: &RustConnection, win: Window) -> Option<String> {
+    let prop = conn.get_property(false, win, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256).ok()?.reply().ok()?;
+    Some(String::from_utf8_lossy(prop.value.split(|&b| b == 0).next()?).into_owned())
+}
+
+/// Before `exec` is started for the tile of launch id `id`: if it is already open, bring it to
+/// the front and return true. Otherwise make sure the program can start.
+///
+/// All web tiles share one browser: a second one asks the running browser to open its page and
+/// exits. A browser that Guide froze cannot answer, and after 20 s the new process killed it and
+/// took over, so the first app was gone. Programs that allow one instance do the same.
+pub(crate) fn show_if_open(id: Option<&str>, exec: &[String]) -> bool {
+    if !session_ok() { return false; }
+    let url = exec.iter().skip(1).find_map(|a| page_url(a));
+    let tile = |id: &str| id.split('#').next().map(str::to_string);
+    let open: Vec<u32> = crate::watchdog::live_apps().iter()
+        .filter(|a| match url {
+            Some(_) => shows_web_page(a.group),
+            None => id.is_some() && a.id.as_deref().and_then(tile) == id.and_then(tile),
+        })
+        .map(|a| a.group).collect();
+    if open.is_empty() { return false; }
+    // Waits for a Guide press still being carried out: it may be about to freeze the app.
+    let transition = deliberate();
+    let found = match url {
+        None => Some((open[0], None)),
+        Some(url) => with_x11(|conn, root| {
+            let instance = web_app_instance(url);
+            open.iter().flat_map(|&g| windows_of_group(conn, root, g).into_iter().map(move |w| (g, Some(w))))
+                .find(|&(_, w)| w.and_then(|w| wm_instance(conn, w)) == instance)
+        }).flatten(),
+    };
+    if let Some((_, Some(win))) = found {
+        let mut hidden = crate::sync::lock_or_recover(&HIDDEN, "switcher.HIDDEN");
+        if hidden.contains(&win) { hidden.retain(|&w| w != win); hidden.push(win); } // comes back in front
+    }
+    if let Some((_, win)) = found.filter(|&(g, _)| show_group_locked(g, transition.gen)) {
+        tracing::info!("switcher: {} is already open; showing it", id.unwrap_or("the page"));
+        if let Some(win) = win { raise_window(win); }
+        return true;
+    }
+    thaw_hidden(&open);
+    false
+}
+
+/// Let frozen groups run again, without showing them.
+fn thaw_hidden(groups: &[u32]) {
+    for &group in groups {
+        let frozen = crate::sync::lock_or_recover(&STOPPED, "switcher.STOPPED").iter().any(|f| f.group == group);
+        if frozen && cont_group(group) {
+            tracing::info!("switcher: thawed hidden group {group} for a new launch");
+            crate::sync::lock_or_recover(&STOPPED, "switcher.STOPPED").retain(|f| f.group != group);
+        }
+    }
+}
+
+/// Put `win` in front of its app's other windows: gamescope focuses the one mapped last.
+fn raise_window(win: Window) {
+    let _ = with_x11(|conn, root| {
+        if gamescope_focused_window(conn, root) == Some(win) { return; }
+        let _ = set_mapped(conn, &[win], false);
+        let _ = set_mapped(conn, &[win], true);
+    });
+}
+
 /// A failed focus transfer after SIGCONT must not leave a stale STOPPED record for a
 /// running process, or lose the only identity-checked handle when its leader vanished.
 fn repark_after_failed_focus(conn: &RustConnection, wins: &[Window], group: u32, prior: Option<Frozen>) {
@@ -1421,7 +1514,16 @@ static SHOW_BODY_RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU
 /// landed first vetoes the show (nothing is touched), and one landing mid-show waits for the
 /// show and any rollback to finish (off the UI thread), instead of being covered by them.
 fn show_group_locked(group: u32, gen: u64) -> bool {
-    if_current(gen, || show_group_body(group)).unwrap_or(false)
+    if_current(gen, || {
+        // Hidden last = was in front (see `unmap_front`).
+        let front = with_x11(|conn, root| {
+            let wins = windows_of_group(conn, root, group);
+            crate::sync::lock_or_recover(&HIDDEN, "switcher.HIDDEN").iter().rev().copied().find(|w| wins.contains(w))
+        }).flatten();
+        let shown = show_group_body(group);
+        if let Some(win) = front.filter(|_| shown) { raise_window(win); }
+        shown
+    }).unwrap_or(false)
 }
 
 fn show_group_body(group: u32) -> bool {
@@ -1966,6 +2068,49 @@ mod tests {
         unsafe { libc::kill(-(group as i32), libc::SIGKILL) };
         let _ = leader.wait();
         let _ = member.wait();
+    }
+
+    /// Names read off real Brave and Chromium windows.
+    #[test]
+    fn a_web_tiles_window_is_found_by_its_page() {
+        for (url, instance) in [
+            ("https://www.netflix.com/browse", "www.netflix.com__browse"),
+            ("https://Play.Max.com", "play.max.com"),
+            ("https://app.plex.tv:32400/desktop/#!/x?y=1", "app.plex.tv__desktop"),
+            ("http://127.0.0.1:8096/web/index.html?a=b", "127.0.0.1__web_index.html"),
+        ] {
+            assert_eq!(super::web_app_instance(url).as_deref(), Some(instance));
+        }
+        assert_eq!(super::web_app_instance("https://"), None);
+        assert_eq!(super::page_url("--app=https://a.b/c"), Some("https://a.b/c"));
+        assert_eq!(super::page_url("https://a.b/c"), Some("https://a.b/c"));
+        assert_eq!(super::page_url("--kiosk"), None);
+    }
+
+    /// The browser that Guide froze must run again before a second web tile starts, or that one
+    /// waits 20 s for its answer and then kills it.
+    #[test]
+    fn a_frozen_browser_runs_again_before_the_next_web_tile() {
+        use std::os::unix::process::CommandExt;
+        let _serial = crate::sync::lock_or_recover(&REGISTRIES, "watchdog.TEST_REGISTRIES");
+        let mut browser = std::process::Command::new("sh")
+            .args(["-c", "sleep 30; :", "sh", "--app=https://one.example/"]).process_group(0).spawn().unwrap();
+        let group = browser.id();
+        let _cleanup = KillGroup(group);
+        crate::watchdog::track_group_for_test(group);
+        let becomes = |stopped: bool| (0..200).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            (proc_state(group) == Some('T')) == stopped
+        });
+        assert!((0..200).any(|_| { std::thread::sleep(Duration::from_millis(10)); super::shows_web_page(group) }));
+        assert_eq!(super::freeze_groups(&[group], &[]), vec![group]);
+        assert!(becomes(true), "control: it was never frozen");
+        super::thaw_hidden(&[group]);
+        assert!(becomes(false), "still frozen");
+        assert!(!crate::sync::lock_or_recover(&STOPPED, "switcher.STOPPED").iter().any(|f| f.group == group));
+        crate::watchdog::forget_group_for_test(group);
+        unsafe { libc::kill(-(group as i32), libc::SIGKILL) };
+        let _ = browser.wait();
     }
 
     /// Regression (finding 4): with an owned app in front and a Steam game live, the refusal is

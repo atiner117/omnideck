@@ -652,6 +652,30 @@ fn spawn_error(cmd: &str, e: &std::io::Error) -> String {
     }
 }
 
+/// Start `exec` for a tile, or bring it to the front if it is already open — the shared tail
+/// of `launch_command` and `launch_library_game`.
+fn spawn_tracked(
+    app: tauri::AppHandle,
+    exec: Vec<String>,
+    overrides: Option<&config::LaunchOverride>,
+    name: String,
+    id: Option<String>,
+    handoff: Option<watchdog::GameMarker>,
+    game: bool,
+) -> Result<(), String> {
+    if !crate::switcher::show_if_open(id.as_deref(), &exec) {
+        return spawn_new(app, exec, overrides, name, id, handoff, game);
+    }
+    let Some(id) = id else { return Ok(()) };
+    // The page adds a "running" card for every launch. This one is not a new app, so end it
+    // once the page has it; the card of the running app stays.
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let _ = tauri::Emitter::emit(&app, "app-exited", id);
+    });
+    Ok(())
+}
+
 /// True if `arg` is safe to pass to a browser after the BROWSER token: an http(s) URL, or
 /// our `--app=<http(s) URL>` PWA form. Rejects flags so a crafted `search_provider` or a
 /// hand-edited config can't inject e.g. Chromium's `--renderer-cmd-prefix` (arbitrary exec).
@@ -743,9 +767,9 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
     spawn_tracked(app, exec, overrides.as_ref(), name.unwrap_or_default(), id, None, game)
 }
 
-/// Spawn `exec` as its own process-group leader and hand it to the watchdog — the shared tail
-/// of `launch_command` and `launch_library_game`. `name` empty → the command name.
-fn spawn_tracked(
+/// Spawn `exec` as its own process-group leader and hand it to the watchdog. `name` empty →
+/// the command name.
+fn spawn_new(
     app: tauri::AppHandle,
     exec: Vec<String>,
     overrides: Option<&config::LaunchOverride>,
