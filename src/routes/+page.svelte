@@ -26,7 +26,7 @@
   import { OSK_ROWS, OSK_FLAT, OSK_COLS } from "$lib/osk";
   import { splitArgv } from "$lib/argv";
   import { gameSourceLabel, type Tile } from "$lib/tiles";
-  import { SETTING_DEFS, ACCENTS, normalizeNum, type SettingDef, type CycleDef, type NumDef, type TextDef } from "$lib/settings-defs";
+  import { SETTING_DEFS, ACCENTS, normalizeNum, wavesConcealed, type SettingDef, type CycleDef, type NumDef, type TextDef } from "$lib/settings-defs";
   import { applyTheme } from "$lib/themes/themes";
   import GridView from "$lib/components/GridView.svelte";
   import ListView from "$lib/components/ListView.svelte";
@@ -423,6 +423,7 @@
   });
   let baseImageShown = $derived(bgDefault === "image" && !!bgImageUrl);
   let hasImagery = $derived(!!overlay || baseImageShown);
+  let liveWallpaper = $derived(cfg?.settings?.live_wallpaper);
 
   // ---- synthesized navigation sounds (moved to $lib/sfx — reads the live settings) ----
   initSfx(() => ({ on: !!cfg?.settings?.sound, volume: cfg?.settings?.sound_volume ?? 0.6 }));
@@ -1420,7 +1421,7 @@
     style={overlay?.kind === "art" ? `background-image:url(${overlay.url})`
       : overlay?.kind === "wash" ? `background-image:radial-gradient(120% 90% at 75% 25%, rgba(${overlay.color},0.55) 0%, rgba(${overlay.color},0.18) 38%, transparent 72%)`
       : ""}></div>
-  {#if cfg?.settings?.live_wallpaper === "waves"}<Waves {accent} concealed={overlay?.kind === "art"} software={cap?.software_paint} />{/if}
+  {#if liveWallpaper === "waves" || liveWallpaper === "waves-plain"}<Waves {accent} concealed={wavesConcealed(liveWallpaper, { art: overlay?.kind === "art", imagery: hasImagery })} software={cap?.software_paint} />{/if}
   <div class="xbg-fade" class:dim={!hasImagery}></div>
 
   <header>
