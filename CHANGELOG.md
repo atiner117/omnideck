@@ -414,6 +414,9 @@ All notable changes to OmniDeck are documented here. Format follows
   or blanked screen only wakes it. Before, that press also launched the focused tile.
 - **Exit asks first**: the power menu opens on "Exit OmniDeck" / "Log out", so a double tap on
   Power ended the session. It now has the same confirm step as Restart and Shut down.
+- **Adaptive sync comes back on in games**: with a game in front, gamescope 3.17 rewrites its focus
+  properties on every frame, so the watcher never saw the 250 ms of quiet it waited for and VRR
+  stayed off for the whole game. It now waits one second at most.
 - **A failed `gamescopectl` call no longer leaves VRR off for a whole game**: the result is
   tracked as unknown and sent again, with up to three immediate retries when turning VRR back on.
 - **Native and Flatpak Lutris side by side**: games were matched by `games.id`, a row number

@@ -126,6 +126,11 @@ const CTL_TIMEOUT: Duration = Duration::from_secs(2);
 /// Focus flips several times while the switcher hides/shows windows; act once it settles.
 const SETTLE: Duration = Duration::from_millis(250);
 
+/// ...but never wait longer than this. With a game in front gamescope 3.17 rewrites both focus
+/// properties on every frame (60 times a second, same values), so it never goes quiet, and
+/// waiting for quiet alone left VRR off for the whole game.
+const MAX_SETTLE: Duration = Duration::from_secs(1);
+
 /// A failed restore would leave a game without VRR until the next focus change: try again.
 const RESTORE_RETRIES: u32 = 3;
 const RETRY_DELAY: Duration = Duration::from_secs(1);
@@ -300,7 +305,22 @@ pub fn spawn_if_session() {
     }
 }
 
-/// Park on gamescope's root focus properties and reconcile after each change settles. Two
+/// Wait until `changed` has reported nothing for `quiet`, or until `max` has passed. `changed`
+/// drains the pending events and says whether focus was among them.
+fn wait_for_settle<E>(quiet: Duration, max: Duration, mut changed: impl FnMut() -> Result<bool, E>) -> Result<(), E> {
+    let start = Instant::now();
+    let mut last = start;
+    while last.elapsed() < quiet && start.elapsed() < max {
+        std::thread::sleep(Duration::from_millis(50));
+        if changed()? {
+            last = Instant::now();
+        }
+    }
+    Ok(())
+}
+
+/// Park on gamescope's root focus properties and reconcile after each change settles (or after
+/// `MAX_SETTLE`, when they never stop; reconciling an unchanged state sends nothing). Two
 /// atoms: `GAMESCOPE_FOCUSED_WINDOW` (another window in front) and `GAMESCOPE_FOCUSABLE_APPS`
 /// (a window's STEAM_GAME appid changed — Steam can stamp a window after it is focused; on
 /// 3.17.1 gamescope also rewrites FOCUSED_WINDOW then, but nothing promises that). Its own X
@@ -325,22 +345,21 @@ fn watch() -> Result<(), Box<dyn std::error::Error>> {
         if !is_focus(&conn.wait_for_event()?) {
             continue;
         }
-        let mut last = Instant::now();
-        while last.elapsed() < SETTLE {
-            std::thread::sleep(Duration::from_millis(50));
+        wait_for_settle(SETTLE, MAX_SETTLE, || {
+            let mut any = false;
             while let Some(ev) = conn.poll_for_event()? {
-                if is_focus(&ev) {
-                    last = Instant::now();
-                }
+                any |= is_focus(&ev);
             }
-        }
+            Ok::<_, x11rb::errors::ConnectionError>(any)
+        })?;
         settle("focus");
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{apply, classify, has_adaptive_sync_flag, is_gamescope, want_off, Front, FrontFacts, State, Vrr};
+    use super::{apply, classify, has_adaptive_sync_flag, is_gamescope, wait_for_settle, want_off, Front, FrontFacts, State, Vrr};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn gamescope_is_found_by_argv0_not_comm() {
@@ -412,6 +431,26 @@ mod tests {
         assert!(!apply(&mut st, true, |_| false));
         assert!(apply(&mut st, false, |on| on));
         assert_eq!(st.vrr, Vrr::On);
+    }
+
+    #[test]
+    fn a_focus_property_that_never_goes_quiet_is_still_acted_on() {
+        let ms = Duration::from_millis;
+        // A game in front: gamescope rewrites the property on every frame.
+        let start = Instant::now();
+        wait_for_settle(ms(200), ms(400), || Ok::<_, ()>(true)).unwrap();
+        assert!(start.elapsed() >= ms(400), "acted before the limit");
+        assert!(start.elapsed() < ms(2000), "never stopped waiting");
+        // A few flips, then quiet: acts once the quiet period is over, long before the limit.
+        let (start, mut flips) = (Instant::now(), 2);
+        wait_for_settle(ms(200), ms(30_000), || {
+            flips -= 1;
+            Ok::<_, ()>(flips >= 0)
+        })
+        .unwrap();
+        assert!(start.elapsed() >= ms(300) && start.elapsed() < ms(5000));
+        // Losing the X connection still ends the watcher.
+        assert_eq!(wait_for_settle(ms(200), ms(400), || Err("gone")), Err("gone"));
     }
 
     #[test]

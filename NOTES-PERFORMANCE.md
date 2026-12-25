@@ -97,7 +97,7 @@ VRR is the cost, not the painting.
 
 **Fix — adaptive sync only while a game is in front (`[display] vrr_games_only`, default on):**
 a session-only `vrr-focus` thread parks on gamescope's root `GAMESCOPE_FOCUSED_WINDOW` and
-`GAMESCOPE_FOCUSABLE_APPS`, waits 250 ms for focus to settle, and runs `gamescopectl adaptive_sync`
+`GAMESCOPE_FOCUSABLE_APPS`, waits 250 ms for focus to settle (1 s at most: a game in front makes gamescope rewrite both on every frame), and runs `gamescopectl adaptive_sync`
 1 for a game, 0 for the deck, Big Picture (STEAM_GAME 769) and non-game launches (PWAs, mpv). A
 game is a Steam window with its own appid, an imported library game, or a `games`-category tile;
 a window that can't be identified counts as a game. Deployed on r2d2: deck on screen before the
