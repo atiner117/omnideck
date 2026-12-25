@@ -286,6 +286,15 @@ pub(crate) fn forget_stopped(group: u32) {
     crate::sync::lock_or_recover(&LEADERLESS, "switcher.LEADERLESS").retain(|f| f.group != group);
 }
 
+/// The app of `group` is over, but it was frozen, so something killed it. What is left of it can
+/// neither run nor end by itself, and no card shows it: end it.
+pub(crate) fn end_frozen_leftovers(group: u32) {
+    if crate::sync::lock_or_recover(&STOPPED, "switcher.STOPPED").iter().any(|f| f.group == group) {
+        tracing::info!("switcher: frozen group {group} was killed; ending what is left of it");
+        forget_stopped(group);
+    }
+}
+
 /// Close one frozen record: thaw first (a SIGSTOPped process cannot act on SIGTERM, so
 /// TERM-only would "close" it on paper and leave it frozen on the machine), then TERM each
 /// member against its own recorded start time. Returns whether a TERM actually reached
@@ -385,6 +394,19 @@ pub(crate) fn has_window(group: u32) -> bool {
 fn hidden_of_group(conn: &RustConnection, root: Window, group: u32) -> Vec<Window> {
     let hidden = crate::sync::lock_or_recover(&HIDDEN, "switcher.HIDDEN").clone();
     windows_of_group(conn, root, group).into_iter().filter(|w| hidden.contains(w)).collect()
+}
+
+/// The windows of `group` a user knows: those we hid, the last one that was in front first, then
+/// those on screen. The rest an app keeps unmapped itself: nearly every GTK, Qt and Electron
+/// program has a small helper window, which shows as a black screen when it is mapped, and one
+/// that closed to its tray has nothing else.
+fn app_windows(conn: &RustConnection, root: Window, group: u32) -> Vec<Window> {
+    let mut wins = hidden_of_group(conn, root, group);
+    let order = crate::sync::lock_or_recover(&HIDDEN, "switcher.HIDDEN").clone();
+    wins.sort_by_key(|w| std::cmp::Reverse(order.iter().position(|h| h == w)));
+    let visible = visible_owned(conn, root, &[group]);
+    wins.extend(visible.into_iter().map(|(w, _)| w).filter(|w| !order.contains(w)));
+    wins
 }
 
 /// True when a launched app's window is the one gamescope has IN FRONT and wants the pad turned
@@ -1024,7 +1046,8 @@ pub fn home_toggle() -> SwitchResult {
             return SwitchResult::App;
         }
     }
-    no_app_shown(apps.len())
+    // One without a window (closed to its tray, still starting, only a helper left) is not open.
+    no_app_shown(apps.iter().filter(|a| has_window(a.group)).count())
 }
 
 /// Session gate shared by every window-touching entry point (Home, deck, navpad, hotkey):
@@ -1382,10 +1405,31 @@ fn page_url(arg: &str) -> Option<&str> {
     (url.starts_with("https://") || url.starts_with("http://")).then_some(url)
 }
 
-/// Was `group` launched to show a web page?
-fn shows_web_page(group: u32) -> bool {
-    std::fs::read(format!("/proc/{group}/cmdline"))
-        .is_ok_and(|c| String::from_utf8_lossy(&c).split('\0').any(|a| page_url(a).is_some()))
+/// What makes two launches the same program: the command's name, or the app id for a Flatpak.
+fn program(exec: &[String]) -> Option<&str> {
+    let (cmd, args) = exec.split_first()?;
+    let name = cmd.rsplit('/').next()?;
+    if name != "flatpak" { return Some(name); }
+    args.iter().skip_while(|a| *a != "run").skip(1).find(|a| !a.starts_with('-')).map(String::as_str)
+}
+
+/// The live apps that run the program `exec` starts.
+fn same_program(exec: &[String]) -> Vec<crate::watchdog::LiveApp> {
+    let mut apps = crate::watchdog::live_apps();
+    apps.retain(|a| program(&a.exec).is_some() && program(&a.exec) == program(exec));
+    apps
+}
+
+/// The web tiles' pages opened so far, as (window name, URL). The name has no query, so two
+/// pages can share one, and then nothing says which window shows which.
+static PAGES: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// Note that `url` gets opened under `name`. Returns whether a window of that name can only be
+/// this page.
+fn note_page(pages: &mut Vec<(String, String)>, name: &str, url: &str) -> bool {
+    let sure = !pages.iter().any(|(n, u)| n == name && u != url);
+    if !pages.iter().any(|(_, u)| u == url) { pages.push((name.into(), url.into())); }
+    sure
 }
 
 /// The instance part of WM_CLASS that Chromium gives an `--app=<url>` window: host and path,
@@ -1404,55 +1448,97 @@ fn wm_instance(conn: &RustConnection, win: Window) -> Option<String> {
     Some(String::from_utf8_lossy(prop.value.split(|&b| b == 0).next()?).into_owned())
 }
 
+/// What `show_if_open` did.
+pub(crate) enum Open {
+    /// The tile is open and in front now: nothing to start.
+    Shown,
+    /// Start it. These hidden apps of the same program were frozen and run again, so that they
+    /// can answer; pass them to `freeze_again` after the start.
+    Start(Vec<u32>),
+}
+
 /// Before `exec` is started for the tile of launch id `id`: if it is already open, bring it to
-/// the front and return true. Otherwise make sure the program can start.
+/// the front. Otherwise make sure the program can start.
 ///
-/// All web tiles share one browser: a second one asks the running browser to open its page and
-/// exits. A browser that Guide froze cannot answer, and after 20 s the new process killed it and
-/// took over, so the first app was gone. Programs that allow one instance do the same.
-pub(crate) fn show_if_open(id: Option<&str>, exec: &[String]) -> bool {
-    if !session_ok() { return false; }
+/// Many programs run only once: a second start asks the running one to do the work and exits.
+/// All web tiles and a plain browser tile share one browser, and Heroic starts its games that
+/// way. One that Guide froze cannot answer; after 20 s Chromium and Electron kill it and take
+/// over, so the first app was gone.
+pub(crate) fn show_if_open(id: Option<&str>, exec: &[String]) -> Open {
+    if !session_ok() { return Open::Start(Vec::new()); }
+    let same = same_program(exec);
     let url = exec.iter().skip(1).find_map(|a| page_url(a));
-    let tile = |id: &str| id.split('#').next().map(str::to_string);
-    let open: Vec<u32> = crate::watchdog::live_apps().iter()
-        .filter(|a| match url {
-            Some(_) => shows_web_page(a.group),
-            None => id.is_some() && a.id.as_deref().and_then(tile) == id.and_then(tile),
-        })
-        .map(|a| a.group).collect();
-    if open.is_empty() { return false; }
+    let name = url.and_then(web_app_instance);
+    let (sure, pages) = {
+        let mut pages = crate::sync::lock_or_recover(&PAGES, "switcher.PAGES");
+        if url.is_some() && same.is_empty() { pages.clear(); } // a new browser has none of them
+        let sure = name.as_deref().zip(url).is_some_and(|(n, u)| note_page(&mut pages, n, u));
+        (sure, pages.clone())
+    };
+    if same.is_empty() { return Open::Start(Vec::new()); }
     // Waits for a Guide press still being carried out: it may be about to freeze the app.
     let transition = deliberate();
-    let found = match url {
-        None => Some((open[0], None)),
-        Some(url) => with_x11(|conn, root| {
-            let instance = web_app_instance(url);
-            open.iter().flat_map(|&g| windows_of_group(conn, root, g).into_iter().map(move |w| (g, Some(w))))
-                .find(|&(_, w)| w.and_then(|w| wm_instance(conn, w)) == instance)
-        }).flatten(),
-    };
-    if let Some((_, Some(win))) = found {
+    let tile = |id: &str| id.split('#').next().map(str::to_string);
+    let is_tile = |a: &crate::watchdog::LiveApp| id.is_some() && a.id.as_deref().and_then(tile) == id.and_then(tile);
+    let found = with_x11(|conn, root| {
+        same.iter().filter(|a| url.is_some() || is_tile(a))
+            .flat_map(|a| app_windows(conn, root, a.group).into_iter().map(move |w| (a.group, w)))
+            .find(|&(_, w)| {
+                let window = wm_instance(conn, w);
+                match url {
+                    Some(_) => sure && window == name,
+                    // A plain browser tile is not the page that a web tile opened in that browser.
+                    None => !pages.iter().any(|(n, _)| Some(n) == window.as_ref()),
+                }
+            })
+    }).flatten();
+    if let Some((_, win)) = found {
         let mut hidden = crate::sync::lock_or_recover(&HIDDEN, "switcher.HIDDEN");
         if hidden.contains(&win) { hidden.retain(|&w| w != win); hidden.push(win); } // comes back in front
     }
     if let Some((_, win)) = found.filter(|&(g, _)| show_group_locked(g, transition.gen)) {
         tracing::info!("switcher: {} is already open; showing it", id.unwrap_or("the page"));
-        if let Some(win) = win { raise_window(win); }
-        return true;
+        raise_window(win);
+        return Open::Shown;
     }
-    thaw_hidden(&open);
-    false
+    Open::Start(thaw_hidden(&same.iter().map(|a| a.group).collect::<Vec<_>>()))
 }
 
-/// Let frozen groups run again, without showing them.
-fn thaw_hidden(groups: &[u32]) {
+/// Let frozen groups run again, without showing them. Returns those that were frozen.
+fn thaw_hidden(groups: &[u32]) -> Vec<u32> {
+    let mut thawed = Vec::new();
     for &group in groups {
         let frozen = crate::sync::lock_or_recover(&STOPPED, "switcher.STOPPED").iter().any(|f| f.group == group);
         if frozen && cont_group(group) {
             tracing::info!("switcher: thawed hidden group {group} for a new launch");
             crate::sync::lock_or_recover(&STOPPED, "switcher.STOPPED").retain(|f| f.group != group);
+            thawed.push(group);
         }
     }
+    thawed
+}
+
+/// `launched` was started and `thawed` woken for it. If it handed its work to one of them, it
+/// exits and they stay awake. If it opens a window of its own, it is a separate copy (a second
+/// game in the same emulator), and the hidden ones go back to sleep.
+pub(crate) fn freeze_again(thawed: Vec<u32>, launched: u32) {
+    if thawed.is_empty() { return; }
+    std::thread::spawn(move || {
+        for _ in 0..60 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            if !crate::watchdog::live_groups().contains(&launched) { return; }
+            if !has_window(launched) { continue; }
+            let audible = audible_groups(&thawed);
+            // No Guide press or launch may show one of them between the look and the freeze.
+            let _transition = crate::sync::lock_or_recover(&TRANSITION, "switcher.TRANSITION");
+            with_x11(|conn, root| {
+                let visible = visible_owned(conn, root, &thawed);
+                let hidden: Vec<u32> = thawed.iter().copied().filter(|g| !visible.iter().any(|(_, v)| v == g)).collect();
+                freeze_groups(&hidden, &audible);
+            });
+            return;
+        }
+    });
 }
 
 /// Put `win` in front of its app's other windows: gamescope focuses the one mapped last.
@@ -1532,12 +1618,9 @@ fn show_group_body(group: u32) -> bool {
     if !session_ok() || !crate::watchdog::live_groups().contains(&group) { return false; }
     with_x11(|conn, root| {
         let visible = visible_owned(conn, root, &crate::watchdog::live_groups());
-        // What we hid and what is on screen. Not every window: a Windows game has helpers that
-        // were never meant to be seen, and gamescope focuses whatever is mapped last.
-        let mut wins = hidden_of_group(conn, root, group);
-        wins.extend(visible.iter().filter(|&&(w, g)| g == group && !wins.contains(&w)).map(|&(w, _)| w).collect::<Vec<_>>());
-        if wins.is_empty() { wins = windows_of_group(conn, root, group); }
+        let mut wins = app_windows(conn, root, group);
         if wins.is_empty() { return false; }
+        wins.reverse(); // gamescope focuses the one mapped last
         let already_focused = foreground_group(conn, root, &visible) == Some(group);
         let on_deck = deck_is_focused(conn, root);
         if !on_deck && !already_focused { return false; } // never raise over Steam/foreign focus
@@ -2087,30 +2170,81 @@ mod tests {
         assert_eq!(super::page_url("--kiosk"), None);
     }
 
-    /// The browser that Guide froze must run again before a second web tile starts, or that one
-    /// waits 20 s for its answer and then kills it.
+    fn argv(args: &[&str]) -> Vec<String> { args.iter().map(|a| a.to_string()).collect() }
+
     #[test]
-    fn a_frozen_browser_runs_again_before_the_next_web_tile() {
+    fn launches_of_one_program_are_recognized() {
+        let same = |a: &[&str], b: &[&str]| super::program(&argv(a)) == super::program(&argv(b));
+        assert!(same(&["brave"], &["brave", "--start-fullscreen", "--app=https://a.b"]));
+        assert!(same(&["heroic"], &["/usr/bin/heroic", "--no-gui", "heroic://launch?appName=x"]));
+        assert!(same(&["flatpak", "run", "org.a.App"], &["flatpak", "run", "--branch=stable", "org.a.App", "--x"]));
+        assert!(!same(&["flatpak", "run", "org.a.App"], &["flatpak", "run", "org.b.App"]));
+        assert!(!same(&["brave"], &["kodi"]));
+        assert_eq!(super::program(&[]), None);
+    }
+
+    #[test]
+    fn a_page_is_only_reused_when_its_window_can_be_no_other() {
+        let mut pages = Vec::new();
+        assert!(super::note_page(&mut pages, "v__watch", "https://v/watch?list=A"));
+        assert!(super::note_page(&mut pages, "v__watch", "https://v/watch?list=A"));
+        assert!(!super::note_page(&mut pages, "v__watch", "https://v/watch?list=B"));
+        assert!(!super::note_page(&mut pages, "v__watch", "https://v/watch?list=A"));
+        assert!(super::note_page(&mut pages, "other", "https://other/"));
+        assert_eq!(pages.len(), 3);
+    }
+
+    /// The program that Guide froze must run again before it is started a second time, or the
+    /// second one waits 20 s for its answer and then kills it. The stand-in's own command line
+    /// says nothing about a browser, like a real one's in a session with a D-Bus bus.
+    #[test]
+    fn a_frozen_program_runs_again_before_its_next_start() {
         use std::os::unix::process::CommandExt;
         let _serial = crate::sync::lock_or_recover(&REGISTRIES, "watchdog.TEST_REGISTRIES");
-        let mut browser = std::process::Command::new("sh")
-            .args(["-c", "sleep 30; :", "sh", "--app=https://one.example/"]).process_group(0).spawn().unwrap();
+        let mut browser = std::process::Command::new("sleep").arg("30").process_group(0).spawn().unwrap();
         let group = browser.id();
         let _cleanup = KillGroup(group);
-        crate::watchdog::track_group_for_test(group);
+        crate::watchdog::track_launch_for_test(group, &["brave"]);
         let becomes = |stopped: bool| (0..200).any(|_| {
             std::thread::sleep(Duration::from_millis(10));
             (proc_state(group) == Some('T')) == stopped
         });
-        assert!((0..200).any(|_| { std::thread::sleep(Duration::from_millis(10)); super::shows_web_page(group) }));
         assert_eq!(super::freeze_groups(&[group], &[]), vec![group]);
         assert!(becomes(true), "control: it was never frozen");
-        super::thaw_hidden(&[group]);
+        let groups = |exec: &[&str]| super::same_program(&argv(exec)).iter().map(|a| a.group).collect::<Vec<_>>();
+        assert!(groups(&["kodi"]).is_empty());
+        assert_eq!(super::thaw_hidden(&groups(&["/usr/bin/brave", "--app=https://one.example/"])), vec![group]);
         assert!(becomes(false), "still frozen");
         assert!(!crate::sync::lock_or_recover(&STOPPED, "switcher.STOPPED").iter().any(|f| f.group == group));
         crate::watchdog::forget_group_for_test(group);
         unsafe { libc::kill(-(group as i32), libc::SIGKILL) };
         let _ = browser.wait();
+    }
+
+    /// Something killed a frozen app. Its other processes stayed behind for good: frozen, in
+    /// memory (700 MB for a browser) and without a card.
+    #[test]
+    fn what_is_left_of_a_killed_frozen_app_is_ended() {
+        use std::os::unix::process::CommandExt;
+        let _serial = crate::sync::lock_or_recover(&REGISTRIES, "watchdog.TEST_REGISTRIES");
+        let mut leader = std::process::Command::new("sh")
+            // Without the trap the kernel hangs the others up here. In a session it does not:
+            // gamescope's reaper adopts them.
+            .args(["-c", "trap '' HUP; sleep 30 & sleep 30; :"]).process_group(0).spawn().unwrap();
+        let group = leader.id();
+        let _cleanup = KillGroup(group);
+        crate::watchdog::track_group_for_test(group);
+        assert!((0..200).any(|_| { std::thread::sleep(Duration::from_millis(10)); super::group_members(group).len() == 3 }));
+        super::end_frozen_leftovers(group); // not frozen: nothing to do
+        assert_eq!(super::group_members(group).len(), 3);
+        assert_eq!(super::freeze_groups(&[group], &[]), vec![group]);
+        unsafe { libc::kill(group as i32, libc::SIGKILL) };
+        let _ = leader.wait();
+        crate::watchdog::forget_group_for_test(group);
+        assert_eq!(super::group_members(group).len(), 2, "control: the others outlive it");
+        super::end_frozen_leftovers(group);
+        assert!((0..200).any(|_| { std::thread::sleep(Duration::from_millis(10)); super::group_members(group).is_empty() }));
+        assert!(!crate::sync::lock_or_recover(&STOPPED, "switcher.STOPPED").iter().any(|f| f.group == group));
     }
 
     /// Regression (finding 4): with an owned app in front and a Steam game live, the refusal is
