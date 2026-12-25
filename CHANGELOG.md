@@ -406,11 +406,6 @@ All notable changes to OmniDeck are documented here. Format follows
   or blanked screen only wakes it. Before, that press also launched the focused tile.
 - **Exit asks first**: the power menu opens on "Exit OmniDeck" / "Log out", so a double tap on
   Power ended the session. It now has the same confirm step as Restart and Shut down.
-- **Saving no longer undoes your own edits to config.toml**: every save, including the automatic
-  one on each app launch, rewrote the file from memory. That removed comments, unknown keys and
-  values OmniDeck does not accept, and put back old settings, tiles and favorites over edits made
-  while it ran, or defaults after a broken file was repaired. A save now changes only the keys it
-  is about, in the file's own text (new direct dependency `toml_edit`, already used by `toml`).
 - **A failed `gamescopectl` call no longer leaves VRR off for a whole game**: the result is
   tracked as unknown and sent again, with up to three immediate retries when turning VRR back on.
 - **Native and Flatpak Lutris side by side**: games were matched by `games.id`, a row number
@@ -419,6 +414,11 @@ All notable changes to OmniDeck are documented here. Format follows
   game with the same slug and directory in both is listed once.
 - **Heroic games have a "last played"** (from Heroic's `store/timestamp.json`), so they show up
   in Home recents and sort by recency.
+- **Saving no longer undoes your own edits to config.toml**: every save, including the automatic
+  one on each app launch, rewrote the file from memory. That removed comments, unknown keys and
+  values OmniDeck does not accept, and put back old settings, tiles and favorites over edits made
+  while it ran, or defaults after a broken file was repaired. A save now changes only the keys it
+  is about, in the file's own text (new direct dependency `toml_edit`, already used by `toml`).
 - **Lutris import**: games hidden in Lutris 0.5.16 and older stay hidden, and a library read while
   Lutris is writing is rolled back to its last saved state instead of coming up short.
 - **Heroic import**: games installed with standalone legendary are only listed for a Heroic old
