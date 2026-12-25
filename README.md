@@ -228,7 +228,8 @@ category = "games"                      # games | video | music | apps
 ```
 
 Most of these are also editable in-app (**Settings**), including an **Add custom launcher**
-form for your own commands.
+form for your own commands. OmniDeck writes only the keys it changes, so your comments, your
+own keys and edits you make while it runs stay. It reads the file when it starts.
 
 Custom launchers can also have local `art_icon`, `art_box` (portrait cover), and
 `art_hero` (wide wallpaper) paths in their `[[apps]]` entry. Store the images under

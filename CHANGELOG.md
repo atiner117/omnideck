@@ -437,6 +437,11 @@ All notable changes to OmniDeck are documented here. Format follows
   game with the same slug and directory in both is listed once.
 - **Heroic games have a "last played"** (from Heroic's `store/timestamp.json`), so they show up
   in Home recents and sort by recency.
+- **Saving no longer undoes your own edits to config.toml**: every save, including the automatic
+  one on each app launch, rewrote the file from memory. That removed comments, unknown keys and
+  values OmniDeck does not accept, and put back old settings, tiles and favorites over edits made
+  while it ran, or defaults after a broken file was repaired. A save now changes only the keys it
+  is about, in the file's own text (new direct dependency `toml_edit`, already used by `toml`).
 - **Lutris import**: games hidden in Lutris 0.5.16 and older stay hidden, and a library read while
   Lutris is writing is rolled back to its last saved state instead of coming up short.
 - **Heroic import**: games installed with standalone legendary are only listed for a Heroic old

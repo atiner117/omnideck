@@ -50,11 +50,23 @@ export const launchLibraryGame = (gameId: string, name: string, launchId?: strin
   invoke<void>("launch_library_game", { id: gameId, name, launchId });
 export const launchCommand = (exec: string[], name: string, id?: string) =>
   invoke<void>("launch_command", { exec, name, id });
-export const saveSettings = (settings: Settings) => invoke<void>("save_settings", { settings });
-export const saveAppearance = (appearance: Appearance) => invoke<void>("save_appearance", { appearance });
-export const saveApps = (apps: App[]) => invoke<void>("save_apps", { apps });
-export const saveFavorites = (favorites: string[]) => invoke<void>("save_favorites", { favorites });
-export const saveRecentApps = (recentApps: string[]) => invoke<void>("save_recent_apps", { recentApps });
+// ---- saving to config.toml ----
+// Each call says what CHANGED, never "here is my copy": the user may have edited the file since
+// we read it. One at a time, because the backend may run two commands in either order, and
+// "star" then "unstar" must not end up starred.
+let lastSave: Promise<unknown> = Promise.resolve();
+function save<T>(command: string, args: Record<string, unknown>): Promise<T> {
+  const saved = lastSave.then(() => invoke<T>(command, args));
+  lastSave = saved.catch(() => {});
+  return saved;
+}
+export const saveSettings = (patch: Partial<Settings>) => save<void>("save_settings", { patch });
+export const saveAppearance = (appearance: Appearance) => save<void>("save_appearance", { appearance });
+/** Add or remove a tile; resolves to the tiles now in the file, hand-made ones included. */
+export const addApp = (app: App) => save<App[]>("add_app", { app });
+export const removeApp = (id: string) => save<App[]>("remove_app", { id });
+export const setFavorite = (id: string, on: boolean) => save<void>("set_favorite", { id, on });
+export const addRecentApp = (id: string) => save<void>("add_recent_app", { id });
 export const gameProperties = (appid: string) => invoke<void>("game_properties", { appid });
 /** Write a sanitized TOML backup of config.toml to `dest`; resolves to the path written.
  *  Credentials (media-server token, SteamGridDB key) are excluded unless opted in. */
