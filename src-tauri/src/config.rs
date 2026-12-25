@@ -37,7 +37,7 @@ pub struct Settings {
     pub background_image: String, // file path used when background_default = "image"
     pub game_backgrounds: bool, // overlay the focused game's cover art
     pub app_backgrounds: bool, // overlay a color wash from the focused app's icon
-    pub live_wallpaper: String, // animated background: "off" | "waves" (PSP-style ribbon)
+    pub live_wallpaper: String, // animated background: "off" | "waves" (PSP-style ribbon) | "waves-plain" (only where no image, art or color wash is shown)
     pub ambient: bool, // synthesized ambient background music (subtle, off by default)
     pub ambient_volume: f64, // ambient music volume multiplier (0.0–1.0)
     // Parental controls (pin.rs). Deterrence, not access control — see pin.rs header.
@@ -238,7 +238,7 @@ impl Settings {
         if !matches!(self.background_default.as_str(), "color" | "image") {
             self.background_default = "color".into();
         }
-        if !matches!(self.live_wallpaper.as_str(), "off" | "waves") {
+        if !matches!(self.live_wallpaper.as_str(), "off" | "waves" | "waves-plain") {
             self.live_wallpaper = "waves".into();
         }
         self.ambient_volume = self.ambient_volume.clamp(0.0, 1.0);
@@ -1317,6 +1317,7 @@ grid_columns = 0
             search_mode: "hax".into(),
             recents_show: "nope".into(),
             background_default: "weird".into(),
+            live_wallpaper: "aurora".into(),
             ..Default::default()
         };
         s.normalize();
@@ -1328,6 +1329,7 @@ grid_columns = 0
         assert_eq!(s.search_mode, "duckduckgo");
         assert_eq!(s.recents_show, "both");
         assert_eq!(s.background_default, "color");
+        assert_eq!(s.live_wallpaper, "waves");
     }
 
     #[test]
@@ -1339,6 +1341,7 @@ grid_columns = 0
             search_provider: "https://searx.example/search?q=".into(),
             sort: "recent".into(),
             search_mode: "searxng".into(),
+            live_wallpaper: "waves-plain".into(),
             ..Default::default()
         };
         s.normalize();
@@ -1348,6 +1351,7 @@ grid_columns = 0
         assert_eq!(s.search_provider, "https://searx.example/search?q=");
         assert_eq!(s.sort, "recent");
         assert_eq!(s.search_mode, "searxng");
+        assert_eq!(s.live_wallpaper, "waves-plain");
     }
 
     #[test]

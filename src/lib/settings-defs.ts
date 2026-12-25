@@ -27,6 +27,7 @@ export const SEARCH_MODES = [
 ];
 const SIZE_MODES = ["small", "medium", "large", "huge", "custom"];
 const BG_DEFAULTS = ["color", "image"];
+const LIVE_WALLPAPERS = ["waves", "waves-plain", "off"];
 const BG_COLORS = ["#05070b", "#0d1117", "#161b26", "#1a1a2e", "#000000", "#14110a"];
 const RECENTS_MODES = ["both", "games", "apps"];
 // Volume presets (mirrors the Size presets): Off / Low / Med / High / Custom.
@@ -46,6 +47,10 @@ const nextIn = (list: readonly string[], cur: string, fallbackIdx: number) => {
   const c = list.indexOf(cur);
   return list[((c < 0 ? fallbackIdx : c) + 1) % list.length];
 };
+/** Whether the live wallpaper is hidden over the current background. Game art always hides it;
+ *  `waves-plain` also hides it over a custom image or an app's color wash (any `imagery`). */
+export const wavesConcealed = (mode: string, bg: { art: boolean; imagery: boolean }) =>
+  bg.art || (mode === "waves-plain" && bg.imagery);
 function soundLabel(s: Settings): string {
   if (!s.sound) return "Off";
   return SOUND_PRESETS.find((p) => p.on && Math.abs(p.vol - (s.sound_volume ?? 0.6)) < 0.001)?.label ?? "Custom";
@@ -152,8 +157,8 @@ export const SETTING_DEFS: SettingDef[] = [
   { key: "hdr-bg", label: "Background", type: "header" },
   {
     key: "livewp", label: "Live wallpaper", type: "cycle",
-    value: (s) => ((s.live_wallpaper ?? "waves") === "waves" ? "Waves" : "Off"),
-    cycle: (s) => ({ live_wallpaper: (s.live_wallpaper ?? "waves") === "waves" ? "off" : "waves" }),
+    value: (s) => ({ "waves-plain": "Waves, plain background only", off: "Off" }[s.live_wallpaper as string] ?? "Waves"),
+    cycle: (s) => ({ live_wallpaper: nextIn(LIVE_WALLPAPERS, s.live_wallpaper ?? "waves", 0) }),
   },
   {
     key: "bgdefault", label: "Default background", type: "cycle",

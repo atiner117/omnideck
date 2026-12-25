@@ -7,6 +7,9 @@ All notable changes to OmniDeck are documented here. Format follows
 ## [Unreleased] — 0.2.0
 
 ### Added
+- **Waves on a plain background only** (`live_wallpaper = "waves-plain"`, Settings → Live
+  wallpaper): the wave fades out and stops wherever a custom background image, game art or an
+  app's color background is shown. "Waves" still hides it behind game art only.
 - **SteamGridDB art for imported games** (`steamgriddb::box_art_by_name`): a Lutris or Heroic
   game with no local art gets a 600x900 box from SteamGridDB by title — taken only when a
   search hit's normalised title (letters + digits, lowercase) equals the game's, never the top

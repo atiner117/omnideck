@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
-  SETTING_DEFS, ACCENTS, SEARCH_MODES, normalizeNum,
+  SETTING_DEFS, ACCENTS, SEARCH_MODES, normalizeNum, wavesConcealed,
   type SettingDef, type CycleDef, type NumDef, type TextDef,
 } from "./settings-defs";
 import type { Appearance, Settings } from "./backend";
@@ -208,12 +208,20 @@ describe("cycle rows", () => {
     }
   });
 
-  it("live wallpaper is a two-state cycle with a non-boolean field", () => {
+  it("live wallpaper cycles waves, waves on a plain background only, off", () => {
     const d = cyc("livewp");
     expect(d.value(settings({ live_wallpaper: "waves" }))).toBe("Waves");
+    expect(d.value(settings({ live_wallpaper: "waves-plain" }))).toBe("Waves, plain background only");
     expect(d.value(settings({ live_wallpaper: "off" }))).toBe("Off");
-    expect(d.cycle(settings({ live_wallpaper: "waves" }))).toEqual({ live_wallpaper: "off" });
+    expect(d.cycle(settings({ live_wallpaper: "waves" }))).toEqual({ live_wallpaper: "waves-plain" });
+    expect(d.cycle(settings({ live_wallpaper: "waves-plain" }))).toEqual({ live_wallpaper: "off" });
     expect(d.cycle(settings({ live_wallpaper: "off" }))).toEqual({ live_wallpaper: "waves" });
+  });
+
+  it("wavesConcealed: art always hides the wave, any other background only in waves-plain", () => {
+    const art = { art: true, imagery: true }, tint = { art: false, imagery: true }, plain = { art: false, imagery: false };
+    expect([art, tint, plain].map((bg) => wavesConcealed("waves", bg))).toEqual([true, false, false]);
+    expect([art, tint, plain].map((bg) => wavesConcealed("waves-plain", bg))).toEqual([true, true, false]);
   });
 
   it("background default, recents and sort cycle in order", () => {
