@@ -73,7 +73,7 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       // --- launching ---
       launch_game: accept,
       launch_library_game: accept,
-      launch_command: accept,
+      launch_command: () => ({ live_id: null, note: null }),
       game_properties: accept,
       close_current_app: () => false,
       switch_app: () => false,

@@ -20,6 +20,7 @@
   import DeckSwitcher from "$lib/DeckSwitcher.svelte";
   import CatalogModal from "$lib/CatalogModal.svelte";
   import LauncherForm from "$lib/LauncherForm.svelte";
+  import { canEnhance, enhancementLabel, nextEnhancement } from "$lib/enhance";
   import { initSfx, blip, sfxMove, sfxEnter } from "$lib/sfx";
   import OverscanCalibration from "$lib/components/OverscanCalibration.svelte";
   import { ambientApply, ambientStop } from "$lib/ambient";
@@ -723,7 +724,8 @@
     // A UNIQUE per-launch id (not the tile id) — see $lib/launchId for the format contract.
     // The backend passes this straight back as the exit key; the tile id stays the
     // favorites/recents key.
-    const id = mintLaunchId(t.id);
+    let id = mintLaunchId(t.id);
+    let note: string | null | undefined;
     try {
       const category = t.kind === "game" ? "games" : catOf(t.app);
       if (t.kind === "game") {
@@ -731,10 +733,18 @@
         if (t.game.launch.kind === "steam") await api.launchGame(t.game.appid, name, id);
         else await api.launchLibraryGame(t.game.id, name, id);
       }
-      else { status = `▶ ${name}…`; await api.launchCommand(t.app.exec, name, id); recordRecentApp(t.app.id); }
+      else {
+        status = `▶ ${name}…`;
+        await enhancementSaved; // the backend reads the choice from the saved config
+        const out = await api.launchCommand(t.app.exec, name, id);
+        id = out.live_id ?? id; // already running: keep the card its exit event will clear
+        note = out.note;
+        recordRecentApp(t.app.id);
+      }
       nowList = [{ id, kind: t.kind, name, category }, ...nowList.filter((e) => e.id !== id)].slice(0, 3);
     } catch (e) { status = `launch error: ${e}`; return; }
-    later(() => (status = ""), 3500);
+    if (note) status = note;
+    later(() => (status = ""), note ? 7000 : 3500);
   }
   function recordRecentApp(id: string) {
     recentApps = [id, ...recentApps.filter((x) => x !== id)].slice(0, 20);
@@ -748,18 +758,32 @@
   let helpOpen = $state(false); // controls reference (the old footer hint wall)
   let infoTile = $state<Tile | null>(null);
   // Pad focus across the sheet's buttons (pad audit D4: they were mouse-only, and Steam
-  // properties is the main reason to open info on a game). 0 = Launch, 1 = Steam properties.
+  // properties is the main reason to open info on a game). 0 = Launch, 1 = Steam properties
+  // (Steam games) or the streaming enhancement (web apps).
   let infoFocus = $state(0);
   // Steam properties exists only for Steam games (Lutris/Heroic imports have no appid in Steam).
   const infoIsSteam = $derived(infoTile?.kind === "game" && infoTile.game.source === "steam");
-  const infoButtons = $derived(infoIsSteam ? 2 : 1);
+  const infoCanEnhance = $derived(infoTile?.kind === "app" && canEnhance(infoTile.app, infoTile.cat));
+  const infoEnhancement = $derived(apps.find((a) => a.id === infoTile?.id)?.enhancement ?? "off");
+  const infoButtons = $derived(infoIsSteam || infoCanEnhance ? 2 : 1);
+  // Saves run one after another: each writes the whole apps list, so they must land in order.
+  let enhancementSaved: Promise<void> = Promise.resolve();
+  function cycleEnhancement() {
+    const entry = cfg?.apps.find((a) => a.id === infoTile?.id);
+    if (!cfg || !entry) return;
+    entry.enhancement = nextEnhancement(entry.enhancement ?? "off");
+    const next = $state.snapshot(cfg.apps);
+    enhancementSaved = enhancementSaved
+      .then(() => api.saveApps(next))
+      .catch((e) => reportError("Couldn't save the enhancement", e));
+  }
   function showInfo() { holdStop(); if (catId === "settings") return; const t = items[focus]; if (t) { infoTile = t; infoFocus = 0; infoOpen = true; } }
   function infoMove(d: number) { infoFocus = clamp(infoFocus + d, 0, infoButtons - 1); }
   function infoLaunch() { const t = infoTile; infoOpen = false; if (t) launchTile(t); }
   function infoProperties() {
     if (infoTile?.kind === "game" && infoTile.game.source === "steam") api.gameProperties(infoTile.game.appid).catch((e) => reportError("Couldn't open Steam properties", e));
   }
-  function infoActivate() { holdStop(); if (infoFocus === 1 && infoIsSteam) infoProperties(); else infoLaunch(); }
+  function infoActivate() { holdStop(); if (infoFocus === 1 && infoIsSteam) infoProperties(); else if (infoFocus === 1 && infoCanEnhance) cycleEnhancement(); else infoLaunch(); }
   function appSource(a: App): string {
     const e = a.exec;
     if (e[0] === "flatpak") return "Flatpak · " + (e[2] ?? "");
@@ -1026,7 +1050,7 @@
       },
     },
     {
-      // Tile info sheet — arrows pick Launch / Steam properties, A/Enter runs it, B/Esc/I close
+      // Tile info sheet — arrows pick Launch / the second button, A/Enter runs it, B/Esc/I close
       open: () => infoOpen,
       key: (e) => {
         if (e.key === "ArrowLeft" || e.key === "ArrowUp") infoMove(-1);
@@ -1629,9 +1653,19 @@
           <dt>Source</dt><dd>{appSource(infoTile.app)}</dd>
         </dl>
         <div class="confirm-btns">
-          <button class="cbtn danger padfocus" onclick={infoLaunch}>▶ Launch</button>
+          <button class="cbtn danger" class:padfocus={infoFocus === 0} onmouseenter={() => (infoFocus = 0)} onclick={infoLaunch}>▶ Launch</button>
+          {#if infoCanEnhance}
+            <button class="cbtn" class:padfocus={infoFocus === 1} onmouseenter={() => (infoFocus = 1)} onclick={cycleEnhancement}>Enhancement: {enhancementLabel(infoEnhancement)}</button>
+          {/if}
         </div>
-        <p class="phint">✕ launch · ◯ close</p>
+        {#if infoCanEnhance}
+          {#if infoEnhancement !== "off"}
+            <p class="phint">Upscales a 1080p window to your display. Uses its own browser profile, so the first launch needs a new sign-in.</p>
+          {/if}
+          <p class="phint">←→ select · ✕ choose · ◯ close</p>
+        {:else}
+          <p class="phint">✕ launch · ◯ close</p>
+        {/if}
       {/if}
     </Modal>
   {/if}

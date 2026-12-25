@@ -11,9 +11,11 @@ import type { App } from "./bindings/App";
 import type { Appearance } from "./bindings/Appearance";
 import type { Capability } from "./bindings/Capability";
 import type { Config } from "./bindings/Config";
+import type { Enhancement } from "./bindings/Enhancement";
 import type { Game } from "./bindings/Game";
 import type { GamepadEvent } from "./bindings/GamepadEvent";
 import type { Gpu } from "./bindings/Gpu";
+import type { LaunchOutcome } from "./bindings/LaunchOutcome";
 import type { Library } from "./bindings/Library";
 import type { LibrarySummary } from "./bindings/LibrarySummary";
 import type { LiveApp } from "./bindings/LiveApp";
@@ -25,7 +27,7 @@ import type { Settings } from "./bindings/Settings";
 import type { SleepTimerStatus } from "./bindings/SleepTimerStatus";
 import type { Tier } from "./bindings/Tier";
 import type { UpdateInfo } from "./bindings/UpdateInfo";
-export type { App, Appearance, Capability, Config, Game, GamepadEvent, Gpu, Library, LibrarySummary, LiveApp, MediaInfo, MediaItem, MediaLibrary, MediaSections, Settings, SleepTimerStatus, Tier, UpdateInfo };
+export type { App, Appearance, Capability, Config, Enhancement, Game, GamepadEvent, Gpu, LaunchOutcome, Library, LibrarySummary, LiveApp, MediaInfo, MediaItem, MediaLibrary, MediaSections, Settings, SleepTimerStatus, Tier, UpdateInfo };
 
 // ---- command wrappers (typed returns; reject on backend Err — callers decide UX) ----
 export const getCapability = () => invoke<Capability>("get_capability");
@@ -49,7 +51,7 @@ export const launchGame = (appid: string, name: string, id?: string) =>
 export const launchLibraryGame = (gameId: string, name: string, launchId?: string) =>
   invoke<void>("launch_library_game", { id: gameId, name, launchId });
 export const launchCommand = (exec: string[], name: string, id?: string) =>
-  invoke<void>("launch_command", { exec, name, id });
+  invoke<LaunchOutcome>("launch_command", { exec, name, id });
 export const saveSettings = (settings: Settings) => invoke<void>("save_settings", { settings });
 export const saveAppearance = (appearance: Appearance) => invoke<void>("save_appearance", { appearance });
 export const saveApps = (apps: App[]) => invoke<void>("save_apps", { apps });

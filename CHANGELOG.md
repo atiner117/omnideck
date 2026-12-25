@@ -7,6 +7,13 @@ All notable changes to OmniDeck are documented here. Format follows
 ## [Unreleased] — 0.2.0
 
 ### Added
+- **Streaming enhancement for web tiles** (`enhance.rs`, off by default): a tile's info sheet
+  has an **Enhancement** button (Off, Auto, NIS, FSR, SGSR), saved as `enhancement` in its
+  `[[apps]]` entry. The tile then runs in its own nested gamescope: a 1080p browser upscaled
+  to the display. Auto goes by GPU vendor. Each enhanced tile gets its own browser profile, so
+  its window stays in a process group OmniDeck can switch to, freeze and close. A missing
+  gamescope, filter, GPU or Chromium-family browser, or a display of 1080p or less, means a
+  normal launch and a message saying why.
 - **SteamGridDB art for imported games** (`steamgriddb::box_art_by_name`): a Lutris or Heroic
   game with no local art gets a 600x900 box from SteamGridDB by title — taken only when a
   search hit's normalised title (letters + digits, lowercase) equals the game's, never the top

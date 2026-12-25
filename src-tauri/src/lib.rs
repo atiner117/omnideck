@@ -18,6 +18,7 @@ mod capability;
 mod cli;
 mod commands;
 mod config;
+mod enhance;
 mod gamepad;
 mod gpu;
 mod heroic;

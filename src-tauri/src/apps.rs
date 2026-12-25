@@ -24,6 +24,9 @@ pub struct App {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional = nullable))]
     pub art_hero: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub enhancement: Option<crate::enhance::Enhancement>,
 }
 
 fn app(id: &str, name: &str, icon: &str, accent: &str, category: &str, exec: Vec<String>) -> App {
@@ -37,16 +40,22 @@ fn app(id: &str, name: &str, icon: &str, accent: &str, category: &str, exec: Vec
         art_icon: None,
         art_box: None,
         art_hero: None,
+        enhancement: None,
     }
 }
 
-/// Persistent user-supplied artwork, independent of the evictable download caches.
-pub fn art_dir() -> Option<std::path::PathBuf> {
+/// OmniDeck's persistent data directory: `$XDG_DATA_HOME/omnideck`, else ~/.local/share/omnideck.
+pub fn data_dir() -> Option<std::path::PathBuf> {
     let base = std::env::var_os("XDG_DATA_HOME")
         .map(std::path::PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share")))?;
-    Some(base.join("omnideck/art"))
+    Some(base.join("omnideck"))
+}
+
+/// Persistent user-supplied artwork, independent of the evictable download caches.
+pub fn art_dir() -> Option<std::path::PathBuf> {
+    Some(data_dir()?.join("art"))
 }
 
 /// True when `bin` is on PATH (shared with commands::media_play's player pick).
