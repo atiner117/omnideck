@@ -24,12 +24,12 @@
 # the PC and the TV is the only way to close that last gap.
 #
 # Env: COUCHLAB_HOST (r2d2), COUCHLAB_RUNS (/tmp/couchlab), COUCHLAB_VLM_URL
-#      (https://llamaswap-r2d2.tiner.tech/v1), COUCHLAB_VLM_MODEL (qwen35b-hauhau),
+#      (OpenAI-compatible base URL, required for `judge`), COUCHLAB_VLM_MODEL (qwen35b-hauhau),
 #      COUCHLAB_PAD (path of virtual-pad on the host; default = the host's release build)
 set -u
 HOST="${COUCHLAB_HOST:-r2d2}"
 RUNS="${COUCHLAB_RUNS:-/tmp/couchlab}"
-VLM_URL="${COUCHLAB_VLM_URL:-https://llamaswap-r2d2.tiner.tech/v1}"
+VLM_URL="${COUCHLAB_VLM_URL:-}"
 VLM_MODEL="${COUCHLAB_VLM_MODEL:-qwen35b-hauhau}"
 PAD="${COUCHLAB_PAD:-\$HOME/Projects/omnideck/src-tauri/target/release/examples/virtual-pad}"
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST")
@@ -132,6 +132,7 @@ REMOTE
 cmd_judge() {
   local img="$1"; shift; local q="${*:-You are checking a TV frame from a media launcher. Describe it in two sentences. Then, on the last line alone, classify it as exactly one of: CLEAN_UI (a coherent app/launcher/video frame, dark themes count as CLEAN_UI), BLACK (nothing drawn at all except maybe a tiny clock), WHITE (mostly white/blank), BANDS (content torn into shifted horizontal strips), BLOCKS (content duplicated or displaced in rectangular blocks), SPARKLE (random coloured dots/noise), OTHER.}"
   [ -f "$img" ] || die "judge: no such image $img"
+  [ -n "$VLM_URL" ] || die "judge: set COUCHLAB_VLM_URL to an OpenAI-compatible base URL"
   local tmp; tmp=$(mktemp --suffix=.jpg); magick "$img" -resize 1280x720 -quality 80 "$tmp"
   python3 - "$tmp" "$q" "$VLM_URL" "$VLM_MODEL" <<'PY'
 import sys,json,base64,urllib.request

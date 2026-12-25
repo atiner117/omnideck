@@ -844,7 +844,7 @@ mod tests {
     }
 
     // A real /proc/<pid>/cmdline of Steam's launch wrapper (r2d2, 2026-09-13).
-    const REAPER: &[u8] = b"/home/atiner/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=2552450 -- /mnt/games/Steam/steamapps/common/SteamLinuxRuntime_4/_v2-entry-point ";
+    const REAPER: &[u8] = b"/home/me/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=2552450 -- /mnt/games/Steam/steamapps/common/SteamLinuxRuntime_4/_v2-entry-point ";
 
     #[test]
     fn reaper_cmdline_matches_exact_appid_only() {

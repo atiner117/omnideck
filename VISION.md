@@ -30,7 +30,7 @@ the source of candidate work, in rough priority order:
 ## Guardrails / non-goals for the loop
 - **One coherent increment per iteration** — small enough to review in the morning.
 - **Never touch `main` directly**; never merge; never force-push. Output is a reviewable draft PR.
-- **No new runtime dependencies** without justifying it in the PR body and the night-log.
+- **No new runtime dependencies** without justifying it in the PR body.
 - **Respect the quality NOTES** above — an increment that regresses a11y/perf/security is not shippable.
 - **Don't refactor broadly** or rename across many files unprompted; prefer additive, contained change.
 - Security features (PINs, etc.) are **deterrence, not access control** — never imply otherwise.
