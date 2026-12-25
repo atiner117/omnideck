@@ -30,7 +30,8 @@ jobs:
             libsoup-3.0-dev \
             libudev-dev \
             pkg-config \
-            build-essential curl wget file libssl-dev
+            build-essential curl wget file libssl-dev \
+            lua5.4
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -70,9 +71,18 @@ jobs:
         working-directory: src-tauri
         run: cargo clippy --release --all-targets -- -D warnings
 
+      # lua5.4 (apt above) + python3 run the mpv-script behaviour tests; without an interpreter
+      # they would skip, so make that a failure here.
       - name: Rust tests
         working-directory: src-tauri
+        env:
+          OMNIDECK_REQUIRE_SCRIPT_TESTS: "1"
         run: cargo test --release
+
+      # The session client wrapper (thaws switcher-frozen apps after OmniDeck exits) against
+      # a gamescopereaper stand-in — no gamescope or display needed.
+      - name: Session wrapper tests (shell)
+        run: bash packaging/test-session-thaw.sh
 
       # The Rust structs are the source of truth for the TS types (ts-rs). Regenerate and
       # fail if the committed bindings drifted — a struct change must ship its bindings.

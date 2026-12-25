@@ -12,6 +12,9 @@
 #   4. kbd-close   Ctrl+Alt+End closes it              (watchdog pgid kill)
 #   5. category    app→Home and overview Home reset the selected category (when OCR available)
 #   6. mapped-back already-viewable app behind Home receives X focus on return
+#      whose-*     the same for apps whose window is hard to attribute: in a container, in a
+#                  session of its own, without a pid, started by a script that has ended, or
+#                  nobody's at all
 #   7. pad-home    Guide tap hides the app; next tap restores it without relaunch
 #   8. pad-deck    Guide hold opens overview AT the threshold; app stays alive
 #   9. pad-pick    A on the focused recent-app card brings it back
@@ -25,6 +28,10 @@
 # Needs: gamescope, xdotool, imagemagick, cargo (test tools), /dev/uinput write access
 # (input group). Optional: tesseract for visual Home dashboard assertions. Steam note: the virtual pad is a real evdev device — a running desktop
 # Steam may also see its Guide presses; close Steam for a clean run.
+#
+# The virtual pad is a real input device for the whole desktop. OmniDeck's own virtual keyboard
+# and mouse (navpad.rs) would be too, and would type into whichever desktop window has focus
+# while the pad drives the stub app, so OMNIDECK_NAVPAD=0 keeps them off here.
 #
 # Usage: ./packaging/test-session.sh [/path/to/omnideck-binary]
 set -u
@@ -83,7 +90,8 @@ trap cleanup EXIT
 echo "── nested gamescope session (1280x720 window will appear) ──"
 # gamepad=debug exposes the normalized axis values in the log for the stick check.
 # The harness pad is uinput (virtual): keep it even when a real pad is plugged into this box.
-OMNIDECK_TEST_CONTROL="$FIFO" OMNIDECK_ALLOW_VIRTUAL_PADS=1 RUST_LOG="info,omnideck_lib::gamepad=debug" \
+OMNIDECK_NAVPAD=0 OMNIDECK_TEST_CONTROL="$FIFO" OMNIDECK_ALLOW_VIRTUAL_PADS=1 \
+  RUST_LOG="info,omnideck_lib::gamepad=debug" \
   gamescope -W 1280 -H 720 --xwayland-count 1 \
   -- "$BIN" >"$GSLOG" 2>&1 &
 GS_PID=$!
@@ -153,7 +161,7 @@ stable() { eval "$1" >/dev/null 2>&1 && sleep 0.5 && eval "$1" >/dev/null 2>&1; 
 toggle_expect() {
   local press="$1" want="$2" cond deadline
   # "shown" means in FRONT, not merely mapped: a mapped app behind Big Picture is the bug.
-  [ "$want" = hidden ] && cond="! stub_visible" || cond="stub_visible && active_stub"
+  case $want in hidden) cond="! stub_visible" ;; shown) cond="stub_visible && active_stub" ;; *) cond=$want ;; esac
   eval "$press"
   deadline=$((SECONDS + 6))
   until stable "$cond"; do
@@ -253,6 +261,43 @@ if stub_launch; then
 else
   bad "mapped-back: stub app never appeared"
 fi
+
+# Whose window is it? OmniDeck launched all of these, but the window does not say so. Guide
+# did nothing in any of them (Flatpak apps, Lutris games, glxgears).
+echo "── whose window is it ──"
+send() { echo "$1" > "$FIFO"; }   # not the chords: this is about windows, not keys
+script() { printf '#!/bin/sh\n%s\n' "$2" > "$RUN/$1"; chmod +x "$RUN/$1"; }
+S="$STUB_BIN omnideck-harness-stub"
+script plain "exec $S"
+script no-pid "exec $S no-pid"
+script container "exec bwrap --dev-bind / / --proc /proc --unshare-pid $S"
+script session "setsid $S & trap \"kill \$!\" TERM; wait; wait"   # as umu does it
+script starter "$S & sleep 1"
+script nobodys "setsid -f $S"
+whose() { # whose NAME KEPT-BY-CLOSE
+  echo "launch $RUN/$1" > "$FIFO"
+  if ! wait_for 10 "stable active_stub"; then bad "whose-$1: stub app never appeared"; return; fi
+  STUB_PID="$(pgrep -n -x x11-stub)"   # the window's own pid is missing or from inside a container
+  sleep 2                              # past the end of the starter
+  toggle_expect "send tap" "$2" && wait_for 5 "stable active_deck" \
+    && toggle_expect "send tap" shown && ok "whose-$1: Home and back" || bad "whose-$1: Home and back"
+  send hold
+  wait_for 6 "stable active_deck" && sleep 0.5 && $KEY Escape && wait_for 6 "stable active_stub" \
+    && ok "whose-$1: closing the overview returns to it" || bad "whose-$1: closing the overview returns to it"
+}
+for how in plain no-pid container session starter; do
+  [ $how != container ] || bwrap --dev-bind / / --unshare-pid true 2>/dev/null || { echo "  – skipped whose-container: no bwrap"; continue; }
+  whose $how hidden
+  send close
+  if wait_for 8 "! stub_alive"; then ok "whose-$how: close reaches it"; else bad "whose-$how: still running after close"; stub_kill; fi
+  wait_for 6 "active_deck"; $KEY Escape; sleep 0.5
+done
+# Not ours: Home covers it without hiding it, and close leaves it alone.
+behind() { stub_visible && active_deck; }
+whose nobodys behind
+send close; sleep 1
+if stub_alive; then ok "whose-nobodys: close leaves it alone"; else bad "whose-nobodys: close killed a foreign app"; fi
+stub_kill; wait_for 6 "active_deck"; $KEY Escape; sleep 0.5
 
 # Steam client coexistence (couch bug 2026-09-29): Steam Big Picture is an UNOWNED window,
 # stamped STEAM_GAME=769, mapped after OmniDeck. Without `-e`, gamescope gives every window an

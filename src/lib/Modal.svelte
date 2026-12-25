@@ -25,7 +25,8 @@
 </script>
 
 <button class="prefs-backdrop" aria-label={backdropLabel} onclick={onclose}></button>
-<div class="prefs" role="dialog" aria-modal="true" aria-labelledby={labelledby} tabindex="-1" use:dialogFocus>
+<div class="prefs" class:sheet={labelledby === "dlg-help" || labelledby === "dlg-info"}
+  role="dialog" aria-modal="true" aria-labelledby={labelledby} tabindex="-1" use:dialogFocus>
   {#if showClose}
     <button class="prefs-close" title={closeLabel} aria-label={closeLabel} onclick={onclose}>✕</button>
   {/if}
@@ -60,6 +61,8 @@
   .prefs :global(.cbtn) { background: var(--surface); border: 1px solid var(--border); color: var(--text-soft); border-radius: 10px; padding: 9px 22px; cursor: pointer; font-size: clamp(13px, 1.4vw, 16px); font-weight: 700; }
   .prefs :global(.cbtn:hover) { border-color: var(--accent); }
   .prefs :global(.cbtn.danger) { background: var(--accent); color: #04121f; border-color: transparent; }
+  /* Controller focus on a button row (info sheet, launcher form): the pad never moves DOM focus. */
+  .prefs :global(.cbtn.padfocus) { outline: 2px solid var(--accent); outline-offset: 2px; }
   .prefs :global(.osk) { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin: 8px 0 4px; transition: opacity .15s; }
   .prefs :global(.osk.dim) { opacity: 0.35; }
   /* This is the one animated surface the page-level reduced-motion rules can't reach
@@ -81,4 +84,15 @@
      pointer users), a clear accent ring for keyboard users only. */
   .prefs-close:focus { outline: none; }
   .prefs-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .prefs.sheet {
+    box-sizing: border-box; width: min(44em, 94%); max-height: 94%;
+    font-size: max(14px, min(2.22vh, 1.34vw)); line-height: 1.25;
+    padding: 1.2em 1.5em; gap: .35em; border-radius: 1em;
+  }
+  .sheet :global(h2) { font-size: 1.45em; margin: 0 1.6em .4em 0; overflow-wrap: anywhere; }
+  .sheet :global(.phint) { font-size: .88em; color: var(--text-muted); margin-top: .6em; }
+  .sheet :global(.confirm-btns) { gap: .7em; flex-wrap: wrap; margin: .65em 0 0; }
+  .sheet :global(.cbtn) { font-size: 1em; padding: .55em 1em; border-radius: .5em; }
+  .sheet .prefs-close { font-size: 1em; top: 1em; right: 1em; width: 2em; height: 2em; border-radius: .5em; }
 </style>

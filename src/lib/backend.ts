@@ -37,19 +37,36 @@ export const getArt = (path: string) => invoke<string | null>("get_art", { path 
 /** Downscaled, cached copy of the custom wallpaper; resolves to an on-disk path for an omnideck:// URL (null → caller falls back to getArt). */
 export const bgImage = (path: string) => invoke<string | null>("bg_image", { path });
 export const gridArt = (appid: string) => invoke<string | null>("grid_art", { appid });
+/** SteamGridDB box art for an imported non-Steam game, by exact title match (backend-resolved). */
+export const gridArtFor = (gameId: string) => invoke<string | null>("grid_art_for", { id: gameId });
 export const appIcon = (url: string) => invoke<string | null>("app_icon", { url });
 export const mediaNowPlaying = () => invoke<MediaInfo | null>("media_now_playing");
 export const mediaControl = (action: string) => invoke<void>("media_control", { action });
 // `id` correlates a Now Playing entry with its exit event (the frontend passes the tile id).
 export const launchGame = (appid: string, name: string, id?: string) =>
   invoke<void>("launch_game", { appid, name, id });
+/** Launch an imported (non-Steam) game by its tile id; the backend resolves the argv itself. */
+export const launchLibraryGame = (gameId: string, name: string, launchId?: string) =>
+  invoke<void>("launch_library_game", { id: gameId, name, launchId });
 export const launchCommand = (exec: string[], name: string, id?: string) =>
   invoke<void>("launch_command", { exec, name, id });
-export const saveSettings = (settings: Settings) => invoke<void>("save_settings", { settings });
-export const saveAppearance = (appearance: Appearance) => invoke<void>("save_appearance", { appearance });
-export const saveApps = (apps: App[]) => invoke<void>("save_apps", { apps });
-export const saveFavorites = (favorites: string[]) => invoke<void>("save_favorites", { favorites });
-export const saveRecentApps = (recentApps: string[]) => invoke<void>("save_recent_apps", { recentApps });
+// ---- saving to config.toml ----
+// Each call says what CHANGED, never "here is my copy": the user may have edited the file since
+// we read it. One at a time, because the backend may run two commands in either order, and
+// "star" then "unstar" must not end up starred.
+let lastSave: Promise<unknown> = Promise.resolve();
+function save<T>(command: string, args: Record<string, unknown>): Promise<T> {
+  const saved = lastSave.then(() => invoke<T>(command, args));
+  lastSave = saved.catch(() => {});
+  return saved;
+}
+export const saveSettings = (patch: Partial<Settings>) => save<void>("save_settings", { patch });
+export const saveAppearance = (appearance: Appearance) => save<void>("save_appearance", { appearance });
+/** Add or remove a tile; resolves to the tiles now in the file, hand-made ones included. */
+export const addApp = (app: App) => save<App[]>("add_app", { app });
+export const removeApp = (id: string) => save<App[]>("remove_app", { id });
+export const setFavorite = (id: string, on: boolean) => save<void>("set_favorite", { id, on });
+export const addRecentApp = (id: string) => save<void>("add_recent_app", { id });
 export const gameProperties = (appid: string) => invoke<void>("game_properties", { appid });
 /** Write a sanitized TOML backup of config.toml to `dest`; resolves to the path written.
  *  Credentials (media-server token, SteamGridDB key) are excluded unless opted in. */
@@ -60,12 +77,16 @@ export const backupConfig = (dest: string, includeCredentials = false) =>
 export const restoreConfig = (src: string) => invoke<Config>("restore_config", { src });
 export const powerAction = (action: string) => invoke<void>("power_action", { action });
 export const closeCurrentApp = () => invoke<boolean>("close_current_app");
-export type SwitchResult = "home" | "app" | "unchanged";
+export type SwitchResult = "home" | "app" | "nothing" | "unchanged";
 /** Bring a launched app forward without closing it. With a launch id, shows THAT app's
  *  group (deck-card semantics); without one, toggle Home / last foreground owned app.
  *  The result tells the UI whether it actually returned to the dashboard. */
 export const switchApp = (id?: string) => invoke<SwitchResult>("switch_app", { id: id ?? null });
 export const inGamescopeSession = () => invoke<boolean>("in_gamescope_session");
+/** Idle power save (power_save.rs): `true` marks the deck idle, `false` active. With
+ *  `[display] vrr_games_only` (default) VRR is already off whenever no game is in front; without
+ *  it, this is what turns VRR off on an idle deck. Resolves whether VRR is now off because of us. */
+export const setPowerSave = (on: boolean) => invoke<boolean>("set_power_save", { on });
 export const quit = () => invoke<void>("quit");
 /** Check GitHub for a newer release. Cached for the process lifetime; `force` bypasses the
  *  cache (manual "Check now"). Gate the automatic boot-time call on `settings.check_updates`. */

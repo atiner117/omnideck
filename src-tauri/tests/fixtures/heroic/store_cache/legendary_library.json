@@ -1,0 +1,14 @@
+{
+  "library": [
+    {
+      "app_name": "fa4240e57a3c46b39f169041b7811293",
+      "title": "Hogwarts Legacy",
+      "runner": "legendary",
+      "is_installed": true,
+      "art_square": "https://cdn.example.invalid/epic/square.jpg",
+      "art_cover": "https://cdn.example.invalid/epic/cover.jpg",
+      "art_logo": ""
+    }
+  ],
+  "__timestamp": 0
+}

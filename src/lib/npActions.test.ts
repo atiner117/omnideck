@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, type Mock } from "vitest";
-import { cardActions, type NowCard, type NpAction } from "./npActions";
+import { cardActions, nowPlayingCards, overlayCard, type NowCard, type NpAction } from "./npActions";
 import type { MediaInfo } from "./bindings/MediaInfo";
 
 // npActions is the ONE definition of the Now Playing control set, consumed by both the card
@@ -55,7 +55,7 @@ describe("cardActions — which controls appear", () => {
   it("drops ⇄ outside a gamescope session — a desktop WM manages its own windows", () => {
     const a = cardActions(card(), opts({ inSession: false }));
     expect(labels(a)).toEqual(["Close & return", "Dismiss card"]);
-    expect(a.some((x) => x.icon === "⇄")).toBe(false);
+    expect(a.some((x) => x.icon === "swap")).toBe(false);
   });
 
   it("puts the transport group first when the card carries MPRIS metadata", () => {
@@ -78,10 +78,10 @@ describe("cardActions — which controls appear", () => {
   it("flips the play/pause icon on status, and only that icon", () => {
     const playing = pick(cardActions(card({ media: info({ status: "Playing" }) }), opts()), "Play / Pause");
     const paused = pick(cardActions(card({ media: info({ status: "Paused" }) }), opts()), "Play / Pause");
-    expect(playing.icon).toBe("⏸");
-    expect(paused.icon).toBe("▶");
+    expect(playing.icon).toBe("pause");
+    expect(paused.icon).toBe("play");
     // an unknown/stopped status must read as "not playing", not blank out the control
-    expect(pick(cardActions(card({ media: info({ status: "Stopped" }) }), opts()), "Play / Pause").icon).toBe("▶");
+    expect(pick(cardActions(card({ media: info({ status: "Stopped" }) }), opts()), "Play / Pause").icon).toBe("play");
     expect(paused.label).toBe(playing.label);
   });
 
@@ -104,7 +104,7 @@ describe("cardActions — what run() actually calls", () => {
   });
 
   it("passes THIS card's launch id to switchApp — the drift this module exists to prevent", () => {
-    cardActions(card({ id: "app-42" }), opts()).find((x) => x.icon === "⇄")!.run();
+    pick(cardActions(card({ id: "app-42" }), opts()), "Switch to app").run();
     expect(switchApp).toHaveBeenCalledWith("app-42");
   });
 
@@ -163,5 +163,42 @@ describe("cardActions — every failure path reaches onerror with its own contex
     for (const x of cardActions(card({ media: info() }), opts())) x.run();
     await flush();
     expect(onerror).not.toHaveBeenCalled();
+  });
+});
+
+describe("nowPlayingCards", () => {
+  const music = { id: "m#1", kind: "app", name: "Spotify", category: "music" };
+  const game = { id: "g#1", kind: "game", name: "Game", category: "games" };
+
+  it("puts the song on the launched media app, not on a second card", () => {
+    expect(nowPlayingCards([game, music], info()).map((c) => [c.id, c.media?.title])).toEqual([["g#1", undefined], ["m#1", "T"]]);
+  });
+  it("shows a player we did not launch only while it plays", () => {
+    expect(nowPlayingCards([game], info()).map((c) => c.id)).toEqual(["g#1", "media"]);
+    expect(nowPlayingCards([game], info({ status: "Paused" })).map((c) => c.id)).toEqual(["g#1"]);
+  });
+});
+
+describe("overlayCard — what the pad overlay controls", () => {
+  const app = card({ category: "music" });
+
+  it("opens on the first card, or on a paused player that has none", () => {
+    expect(overlayCard([app], info(), null)).toEqual(app);
+    expect(overlayCard([], info({ status: "Paused" }), null)?.media?.status).toBe("Paused");
+    expect(overlayCard([], null, null)).toBeNull();
+  });
+  it("keeps the same actions when the music stops or its player disappears", () => {
+    const opened = { ...app, media: info() };
+    const now = overlayCard([app], null, opened)!;
+    expect(now.media).toMatchObject({ status: "Stopped", title: "T" });
+    expect(labels(cardActions(now, opts()))).toEqual(labels(cardActions(opened, opts())));
+    const player = overlayCard([], info(), null)!;
+    expect(labels(cardActions(overlayCard([], null, player)!, opts()))).toEqual(["Previous", "Play / Pause", "Next"]);
+  });
+  it("stays on its own card when another one comes first", () => {
+    expect(overlayCard([card({ id: "new" }), app], null, app)?.id).toBe(app.id);
+  });
+  it("is null once the app has exited, even with other cards open", () => {
+    expect(overlayCard([card({ id: "other" })], info(), app)).toBeNull();
   });
 });

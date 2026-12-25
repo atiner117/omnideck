@@ -8,6 +8,7 @@
 //
 // The defaults below mirror `Settings::default()` / `defaults()` in src-tauri/src/config.rs —
 // screenshots should show the out-of-box look, not a look invented here.
+import type { SwitchResult } from "../../src/lib/backend";
 import type { App } from "../../src/lib/bindings/App";
 import type { Capability } from "../../src/lib/bindings/Capability";
 import type { Config } from "../../src/lib/bindings/Config";
@@ -42,12 +43,15 @@ export type Backend = {
   mediaBrowse: Record<string, Wire<MediaItem>[]>;
   nowPlaying: Wire<MediaInfo> | null;
   liveApps: Wire<LiveApp>[];
+  /** What a Guide tap did (`switch_app`). */
+  switchResult: SwitchResult;
   update: Wire<UpdateInfo>;
   /** `get_art` responses (data URLs), keyed by the on-disk path the UI asks for. */
   art: Record<string, string>;
-  /** `app_icon` responses (data URLs), keyed by the site URL. Empty = the emoji/accent tile. */
+  /** `app_icon` responses (data URLs), keyed by site URL. Empty = built-in fallback. */
   appIcons: Record<string, string>;
   inSession: boolean;
+  cef?: boolean;
 };
 
 const app = (
@@ -66,6 +70,10 @@ const web = (id: string, name: string, icon: string, url: string, accent: string
 // Fixed epoch seconds (Feb 2026) — deterministic "recently played" ordering on Home.
 const T = 1_770_000_000;
 const game = (appid: string, name: string, installdir: string, lastPlayed: number): Wire<Game> => ({
+  id: `steam:${appid}`,
+  source: "steam",
+  source_id: appid,
+  launch: { kind: "steam", appid },
   appid,
   name,
   installdir,
@@ -82,7 +90,31 @@ const game = (appid: string, name: string, installdir: string, lastPlayed: numbe
   art_logo: null,
 });
 
+/** A Lutris import, built the way `lutris::game_from_row` builds one. */
+const lutrisGame = (id: number, name: string, dir: string, lastPlayed: number): Wire<Game> => ({
+  ...game("", name, "", lastPlayed),
+  id: `lutris:${id}`,
+  source: "lutris",
+  source_id: String(id),
+  launch: { kind: "command", argv: ["lutris", `lutris:rungameid/${id}`] },
+  installdir: dir,
+  library_path: "",
+});
+
+/** A Heroic (Epic) import, built the way `heroic::game_from` builds one. */
+const epicGame = (appName: string, name: string, lastPlayed: number): Wire<Game> => ({
+  ...game("", name, "", lastPlayed),
+  id: `epic:${appName}`,
+  source: "epic",
+  source_id: appName,
+  launch: { kind: "command", argv: ["heroic", "--no-gui", `heroic://launch?appName=${appName}&runner=legendary`] },
+  installdir: `/home/deck/Games/Heroic/${name}`,
+  library_path: "",
+});
+
 const GAMES: Wire<Game>[] = [
+  epicGame("Fortnite", "Fortnite", 0),
+  lutrisGame(6, "Ys VIII: Lacrimosa of DANA", "/home/deck/Games/ys8", T - 7 * 86_400),
   game("1086940", "Baldur's Gate 3", "Baldurs Gate 3", T - 3_600),
   game("1245620", "ELDEN RING", "ELDEN RING", T - 86_400),
   game("1145360", "Hades", "Hades", T - 2 * 86_400),
@@ -200,6 +232,7 @@ export function defaultBackend(): Backend {
       vulkan_icds: ["/usr/share/vulkan/icd.d/nvidia_icd.json"],
       has_real_gpu: true,
       nvidia_present: true,
+      software_paint: false,
       nvidia_modeset_loaded: true,
       gamescope: true,
       gamescope_session_plus: false,
@@ -236,7 +269,8 @@ export function defaultBackend(): Backend {
         ambient_volume: 0.35,
         pin_hash: "",
         locked_categories: [],
-        check_updates: true,
+        check_updates: false,
+        fetch_remote_icons: false,
         overscan_pct: 0,
       },
       appearance: { layout: "rail" },
@@ -246,6 +280,7 @@ export function defaultBackend(): Backend {
         kind: "jellyfin",
         url: "http://media.lan:8096",
         token: "", // masked over IPC, exactly as get_config does
+        user_id: "",
         prefer_mpv: true,
         mpv_args: [],
         auto_profiles: true,
@@ -253,7 +288,8 @@ export function defaultBackend(): Backend {
         display_fps: 0,
         art_cache_mb: 200,
       },
-      screensaver: { enabled: true, idle_dim_secs: 60, ken_burns_secs: 180, blank_secs: 600 },
+      screensaver: { enabled: true, idle_dim_secs: 60, ken_burns_secs: 180, blank_secs: 600, power_save: true },
+      display: { vrr_games_only: true },
       remote: { enabled: false, port: 8777, token: "" },
       apps: APPS,
       favorites: ["steam:1245620", "jellyfin", "steam:413150"],
@@ -261,6 +297,7 @@ export function defaultBackend(): Backend {
       config_path: "/home/deck/.config/omnideck/config.toml",
       config_error: null,
       has_pin: false,
+      has_steamgriddb_key: false,
     },
     library: {
       steam_root: "/home/deck/.local/share/Steam",
@@ -277,10 +314,11 @@ export function defaultBackend(): Backend {
     mediaBrowse: MEDIA_BROWSE,
     nowPlaying: null,
     liveApps: [],
+    switchResult: "app",
     update: { current: "0.2.0", latest: "0.2.0", update_available: false, url: "", notes: "" },
     art: {},
     // No favicons: `app_icon` returns data URLs the backend fetched from the network, which
-    // this harness deliberately never does. Tiles fall back to emoji-on-accent — a real code
+    // this harness deliberately never does. Tiles fall back to their built-in marks — a real code
     // path, just not the network-warmed one. Drop entries here to pin specific icons.
     appIcons: {},
     inSession: false,

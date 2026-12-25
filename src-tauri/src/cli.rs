@@ -225,7 +225,17 @@ fn doctor(clear_art_cache: bool) {
     println!();
 
     println!("[library]");
-    println!("  steam games: {}", crate::library::scan().games.len());
+    let lib = crate::library::scan();
+    let count = |src| lib.games.iter().filter(|g| g.source == src).count();
+    println!("  steam games:  {}", count(crate::library::GameSource::Steam));
+    println!("  lutris games: {}", count(crate::library::GameSource::Lutris));
+    println!(
+        "  heroic games: {} (epic {}, gog {}, amazon {})",
+        count(crate::library::GameSource::Epic) + count(crate::library::GameSource::Gog) + count(crate::library::GameSource::Amazon),
+        count(crate::library::GameSource::Epic),
+        count(crate::library::GameSource::Gog),
+        count(crate::library::GameSource::Amazon)
+    );
     println!();
 
     // Artwork disk cache (artwork_cache.rs): posters served from disk across boots.
@@ -261,6 +271,10 @@ fn doctor(clear_art_cache: bool) {
             "no (bare launch; install a VapourSynth-enabled mpv for interpolation)"
         }
     );
+    // Optional GPU engines for F4 `ai` (interpolate-rife.vpy falls back to CPU without them).
+    for line in crate::media_profiles::interp_plugins_lines() {
+        println!("    {line}");
+    }
     println!();
 
     // Controllers, through the same gilrs path the app uses (evdev, no window needed).
@@ -298,6 +312,19 @@ pub fn handle() -> bool {
         CliCommand::Scan => {
             let lib = crate::library::scan();
             print!("{}", crate::library::report(&lib));
+            // What the UI will actually show: imports a hand-made [[apps]] tile already covers
+            // are dropped (library::dedupe_against_apps).
+            let mut shown = lib.games.clone();
+            crate::library::dedupe_against_apps(&mut shown, &crate::config::load_or_create().apps);
+            let covered: Vec<&str> = lib
+                .games
+                .iter()
+                .filter(|g| !shown.iter().any(|s| s.id == g.id))
+                .map(|g| g.id.as_str())
+                .collect();
+            if !covered.is_empty() {
+                println!("  covered by a launcher tile in config.toml (not shown twice): {}", covered.join(", "));
+            }
         }
         CliCommand::Config => {
             let cfg = crate::config::load_or_create();
@@ -377,16 +404,18 @@ pub fn handle() -> bool {
                                     println!("poster({}) -> {:?}", first.name, p);
                                     // One byte of the direct stream proves the play path
                                     // without downloading a movie. stream_url() carries no
-                                    // credential — auth is the X-Emby-Token header, same as
-                                    // the mpv launch path (commands::media_play).
+                                    // credential — the login is the same header mpv sends.
                                     let status = tauri::async_runtime::block_on(async {
-                                        crate::http::client()
-                                            .get(srv.stream_url(&first.id))
-                                            .header("X-Emby-Token", srv.token())
-                                            .header("Range", "bytes=0-0")
-                                            .send()
-                                            .await
-                                            .map(|r| r.status().to_string())
+                                        use reqwest::header::{HeaderMap, HeaderValue, RANGE};
+                                        let range = HeaderValue::from_static("bytes=0-0");
+                                        crate::http::server_send(
+                                            reqwest::Method::GET,
+                                            &srv.stream_url(&first.id),
+                                            srv.auth(),
+                                            HeaderMap::from_iter([(RANGE, range)]),
+                                        )
+                                        .await
+                                        .map(|r| r.status().to_string())
                                     });
                                     println!("stream({}) -> {:?}", first.name, status);
                                 }

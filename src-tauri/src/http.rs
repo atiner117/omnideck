@@ -4,10 +4,12 @@
 // connection but never sends or closes — can't wedge an async Tauri command (`grid_art`/
 // `app_icon` stay inflight forever, pinning the FE spinner) or freeze the whole process on the
 // `gridart` CLI path (`block_on`). Reusing one client also pools connections.
+use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, LOCATION};
 use std::sync::OnceLock;
 use std::time::Duration;
 
 static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static SERVER_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
 /// True if `host` (possibly `ip:port`) is a loopback/private/link-local address we must not
 /// probe — a crafted/imported config tile URL like `http://169.254.169.254` would otherwise
@@ -85,9 +87,17 @@ pub fn is_blocked_host_resolved(host: &str) -> bool {
     }
 }
 
-/// The shared client. Timeouts: connect 5s (TCP + TLS handshake), read 10s (inactivity between
-/// body reads — this is what kills the streaming `.chunk()` hang when a server accepts the
-/// connection but never sends), total 15s (whole-request budget, incl. `.json()`).
+/// Timeouts for every client here: connect 5s (TCP + TLS handshake), read 10s (inactivity
+/// between body reads — this is what kills the streaming `.chunk()` hang when a server accepts
+/// the connection but never sends), total 15s (whole-request budget, incl. `.json()`).
+fn builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .read_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(15))
+}
+
+/// The shared client for everything that is NOT the user's own media server.
 ///
 /// Built once. This deliberately does **not** fall back to `Client::default()`: that client
 /// carries neither the timeouts above nor the SSRF redirect policy below, so a silent fallback
@@ -96,7 +106,7 @@ pub fn is_blocked_host_resolved(host: &str) -> bool {
 /// error on every fetch anyway — there is no "usable" degraded mode to preserve. Fail loudly.
 pub fn client() -> &'static reqwest::Client {
     CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
+        builder()
             // Re-check each redirect hop against the SSRF blocklist — RESOLVED addresses
             // included (DNS rebinding): the initial-URL check in icons::favicon can't see a
             // public host redirecting to 169.254.169.254 or to a domain that resolves there.
@@ -110,12 +120,81 @@ pub fn client() -> &'static reqwest::Client {
                     attempt.follow()
                 }
             }))
-            .connect_timeout(Duration::from_secs(5))
-            .read_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(15))
             .build()
             .expect("HTTP client build failed (TLS backend init) — refusing a fallback client that would carry no timeouts and no SSRF redirect policy")
     })
+}
+
+/// Why a request to the media server got no response to look at.
+#[derive(Debug)]
+pub enum ServerError {
+    Net(reqwest::Error),
+    /// The server pointed us somewhere the login must not go.
+    Redirect(String),
+}
+
+impl ServerError {
+    /// A blip worth one more try (wifi, DNS), as opposed to an answer that will not change.
+    pub fn is_transient(&self) -> bool {
+        matches!(self, ServerError::Net(e) if e.is_timeout() || e.is_connect())
+    }
+}
+
+impl std::fmt::Display for ServerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ServerError::Net(e) => write!(f, "media server unreachable: {e}"),
+            ServerError::Redirect(to) => write!(
+                f,
+                "media server: redirects to {to}, which OmniDeck does not send its login to. If that is your server, use it as [media_server] url"
+            ),
+        }
+    }
+}
+
+/// Send a request, login included, to the media server the user configured.
+///
+/// Not `client()`: that one refuses redirects to private addresses, which is right for a tile's
+/// URL and wrong for a home server behind a proxy that answers http with a 301 to https. The
+/// server's address is the user's own choice, so what has to hold is only that the login stays
+/// with it: a redirect is followed to the SAME host, and never from https down to http.
+///
+/// Followed by hand because reqwest drops `Authorization` when the port changes (80 to 443) and
+/// turns a redirected POST into a GET. The same request is sent again instead, so callers may
+/// only use verbs that are safe to repeat.
+pub async fn server_send(
+    method: reqwest::Method,
+    url: &str,
+    auth: &HeaderValue,
+    headers: HeaderMap,
+) -> Result<reqwest::Response, ServerError> {
+    let client = SERVER_CLIENT.get_or_init(|| {
+        builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("HTTP client build failed (TLS backend init)")
+    });
+    let mut url = url.to_string();
+    for _ in 0..5 {
+        let resp = client
+            .request(method.clone(), &url)
+            .headers(headers.clone())
+            .header(AUTHORIZATION, auth)
+            .send()
+            .await
+            .map_err(ServerError::Net)?;
+        if !matches!(resp.status().as_u16(), 301 | 302 | 307 | 308) {
+            return Ok(resp);
+        }
+        let from = resp.url();
+        let location = resp.headers().get(LOCATION).and_then(|l| l.to_str().ok());
+        let Some(to) = location.and_then(|l| from.join(l).ok()) else { return Ok(resp) };
+        if to.host_str() != from.host_str() || (from.scheme() == "https" && to.scheme() != "https") {
+            return Err(ServerError::Redirect(to.origin().ascii_serialization()));
+        }
+        url = to.into();
+    }
+    Err(ServerError::Redirect("itself, again and again".into()))
 }
 
 #[cfg(test)]

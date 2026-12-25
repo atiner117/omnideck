@@ -10,9 +10,10 @@
 //   • `omnideck://` art (Steam box art, media posters, cached wallpapers) is a Tauri custom
 //     protocol — the browser can't resolve it, so the UI shows its name-tile fallback.
 //   • `app_icon` favicons are fetched by the backend over the network; the mock returns none
-//     by default, so app tiles render emoji-on-accent.
+//     by default, so app tiles render their built-in fallbacks.
 // Everything else — layout, nav, modals, settings, media browse — is the real code path.
 import type { Page } from "@playwright/test";
+import type { App } from "../../src/lib/bindings/App";
 import { type Backend, defaultBackend } from "./fixtures";
 
 /** Test-side handle the mock exposes on `window` (see `emit` / `unmocked`). */
@@ -65,25 +66,28 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       get_art: (a: { path: string }) => be.art[a.path] ?? null,
       bg_image: () => null,
       grid_art: () => null,
+      grid_art_for: () => null,
       app_icon: (a: { url: string }) => be.appIcons[a.url] ?? null,
       get_artwork: () => null,
       media_poster: () => null,
 
       // --- launching ---
       launch_game: accept,
+      launch_library_game: accept,
       launch_command: accept,
       game_properties: accept,
       close_current_app: () => false,
-      switch_app: () => false,
+      switch_app: () => be.switchResult,
       power_action: accept,
       quit: accept,
 
       // --- persistence ---
       save_settings: accept,
       save_appearance: accept,
-      save_apps: accept,
-      save_favorites: accept,
-      save_recent_apps: accept,
+      add_app: (a: { app: App }) => (be.config.apps = [...be.config.apps, a.app]),
+      remove_app: (a: { id: string }) => (be.config.apps = be.config.apps.filter((x) => x.id !== a.id)),
+      set_favorite: accept,
+      add_recent_app: accept,
       backup_config: (a: { dest: string }) => a.dest,
       restore_config: () => be.config,
 
@@ -109,6 +113,9 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       set_sleep_timer: (a: { minutes: number }) => ({ remaining_secs: a.minutes * 60, total_secs: a.minutes * 60 }),
       cancel_sleep_timer: () => false,
       get_sleep_timer: () => null,
+
+      // --- idle power save (no gamescope here: never engages) ---
+      set_power_save: () => false,
 
       // --- the event plugin behind listen()/unlisten() ---
       "plugin:event|listen": (a: { event: string; handler: number }) => {
@@ -145,7 +152,10 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       unregisterCallback(id: number) {
         callbacks.delete(id);
       },
-      convertFileSrc: (path: string) => path,
+      convertFileSrc(path: string, protocol = "asset") {
+        const base = be.cef ? `http://${protocol}.localhost` : `${protocol}://localhost`;
+        return `${base}/${encodeURIComponent(path)}`;
+      },
       invoke(cmd: string, args?: Record<string, unknown>) {
         calls.push(cmd);
         const handler = table[cmd];

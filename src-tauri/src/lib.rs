@@ -18,18 +18,22 @@ mod capability;
 mod cli;
 mod commands;
 mod config;
+mod config_edit;
 mod gamepad;
 mod gpu;
+mod heroic;
 mod hotkey;
 mod http;
 mod icons;
 mod library;
 mod logging;
+mod lutris;
 mod media_profiles;
 mod media_server;
 mod mpris;
 mod navpad;
 mod pin;
+mod power_save;
 mod proc;
 mod remote;
 mod session;
@@ -99,16 +103,19 @@ pub fn run() {
             commands::get_library,
             commands::get_art,
             commands::launch_game,
+            commands::launch_library_game,
             commands::get_apps,
             commands::get_config,
             commands::save_settings,
             commands::save_appearance,
             commands::launch_command,
             commands::grid_art,
+            commands::grid_art_for,
             commands::get_catalog,
-            commands::save_apps,
-            commands::save_favorites,
-            commands::save_recent_apps,
+            commands::add_app,
+            commands::remove_app,
+            commands::set_favorite,
+            commands::add_recent_app,
             commands::backup_config,
             commands::restore_config,
             commands::game_properties,
@@ -140,6 +147,7 @@ pub fn run() {
             pin::set_pin,
             pin::verify_pin,
             pin::set_locked_categories,
+            power_save::set_power_save,
             commands::check_update,
             commands::set_sleep_timer,
             commands::cancel_sleep_timer,
@@ -162,6 +170,8 @@ pub fn run() {
             // Test-only FIFO control channel — inert without OMNIDECK_TEST_CONTROL.
             testhook::spawn_if_enabled(app.handle().clone());
             watchdog::set_steam_game_atom_if_gamescope();
+            // Session-only: adaptive sync only while a game is in front ([display]).
+            power_save::spawn_if_session();
             // In a gamescope session take the whole output: a windowed (e.g. 1280x720)
             // toplevel gets scaled/letterboxed by gamescope, so request real fullscreen
             // and let the webview render at the monitor's native resolution. On the
@@ -182,6 +192,8 @@ pub fn run() {
             // SIGSTOPped process, so exiting without a CONT strands them stopped forever.
             if let tauri::RunEvent::Exit = event {
                 switcher::resume_stopped_groups();
+                // Hand VRR back if we turned it off (a no-op otherwise).
+                power_save::restore_on_exit();
             }
         })
 }

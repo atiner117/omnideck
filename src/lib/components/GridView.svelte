@@ -9,6 +9,8 @@
 -->
 <script lang="ts">
   import type { Tile } from "$lib/tiles";
+  import Icon from "$lib/Icon.svelte";
+  import TileMark from "./TileMark.svelte";
 
   let {
     items,
@@ -31,7 +33,7 @@
     iconBg: Record<string, string>;
     favorites: string[];
     onactivate: (i: number) => void;
-    onarterror: (appid: string) => void;
+    onarterror: (key: string) => void;
   } = $props();
 
   let root = $state<HTMLElement | null>(null);
@@ -51,7 +53,7 @@
 <div class="gwrap" class:compact bind:this={root} style="--gcols:{cols}">
   <div class="ggrid">
     {#each items as t, i (t.id)}
-      {@const artId = t.kind === "game" ? t.game.appid : `app:${t.app.id}`}
+      {@const artId = t.kind === "game" ? t.game.id : `app:${t.app.id}`}
       {@const cover = art[artId]}
       {@const hasArt = !!cover || (t.kind === "app" && !!appIcons[t.app.id])}
       <button
@@ -68,15 +70,15 @@
             <img class="appicon" src={appIcons[t.app.id]} alt="" decoding="async" loading="lazy" />
           </span>
         {:else}
-          <span class="gfall" style={t.kind === "app" && t.app.accent ? `background:${t.app.accent}` : ""}>
-            <span class="gemoji">{t.kind === "app" ? t.app.icon : "🎮"}</span>
+          <span class="gfall">
+            <span class="gmark"><TileMark tile={t} /></span>
             <span class="gfname">{tileName(t)}</span>
           </span>
         {/if}
         {#if hasArt}
-          <span class="gname">{tileName(t)}{#if favSet.has(t.id)} ⭐{/if}</span>
+          <span class="gname">{tileName(t)}{#if favSet.has(t.id)} <Icon name="star" />{/if}</span>
         {:else if favSet.has(t.id)}
-          <span class="gfav">⭐</span>
+          <span class="gfav"><Icon name="star" /></span>
         {/if}
       </button>
     {/each}
@@ -142,8 +144,8 @@
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     gap: 8px; padding: 8px; box-sizing: border-box; background: var(--surface-3, #1a2233);
   }
-  .gemoji { font-size: calc(1.8rem * var(--scale, 1)); }
-  .compact .gemoji { font-size: calc(1.3rem * var(--scale, 1)); }
+  .gmark { width: 52%; aspect-ratio: 1; border-radius: 18%; overflow: hidden; font-size: calc(1.2rem * var(--scale, 1)); }
+  .compact .gmark { font-size: calc(.82rem * var(--scale, 1)); }
   .gfname {
     color: var(--text, #c2cbdb); font-weight: 600; text-align: center;
     font-size: clamp(11px, 1vw, 15px); line-height: 1.25;

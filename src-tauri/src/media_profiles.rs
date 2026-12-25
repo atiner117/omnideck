@@ -15,6 +15,12 @@
 //     below 2× the source rate the .vpy passes through instead.
 //   * The GPU side (upscale, tone-map, deband, present at display rate) is cheap by
 //     comparison — mpv.conf `profile=high-quality` + `vo=gpu-next` own it.
+// Policy v2 adds an opt-in GPU mode (F4 `ai`, interpolate-rife.vpy): RIFE v4.6 via TensorRT
+// when the vsmlrt plugin AND a pre-built engine exist, else RIFE ncnn/Vulkan, else the BASIC
+// CPU path, else passthrough. Capability is detected at runtime inside the .vpy (and the Lua
+// preflight), never here on the play path: no config knob and no ts-rs type changes. Only
+// `report()` probes the plugins (`interp_plugins`). Numbers and decisions:
+// artifacts/gpu-interpolation/ (index.md addenda, measurements.md).
 // The display rate itself reaches the .vpy scripts at runtime via mpv's injected
 // `display_fps`, made deterministic by the `--display-fps-override` media_play passes
 // from the session's RandR mode — the profiles never bake a refresh rate in.
@@ -106,12 +112,122 @@ pub fn vapoursynth_available() -> bool {
     }
 }
 
+/// Optional GPU interpolation backends the system VapourSynth loads: RIFE ncnn/Vulkan
+/// (`core.rife`) and TensorRT (`core.trt` plus an importable `vsmlrt`). Report-only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InterpPlugins {
+    pub rife: bool,
+    pub trt: bool,
+}
+
+/// One line per probe answer (`rife=1` / `trt=0`); None unless both keys are present.
+fn parse_interp_plugins(stdout: &str) -> Option<InterpPlugins> {
+    let mut rife = None;
+    let mut trt = None;
+    for tok in stdout.split_whitespace() {
+        match tok.split_once('=') {
+            Some(("rife", v)) => rife = Some(v == "1"),
+            Some(("trt", v)) => trt = Some(v == "1"),
+            _ => {}
+        }
+    }
+    Some(InterpPlugins { rife: rife?, trt: trt? })
+}
+
+/// Which GPU interpolation plugins `python3` + VapourSynth can load. Same caching contract as
+/// [`vapoursynth_available`]: a definitive answer is cached for the process, a spawn failure or
+/// timeout is not (None). Creating a VapourSynth core autoloads every plugin, TensorRT's libs
+/// included (0.1 s on a warm RTX 3090 host, far more on a cold disk or a wedged driver) — so ONLY
+/// `report()` / the CLI call this. The play path never does: interpolate-rife.vpy detects the
+/// same plugins itself when it runs.
+pub fn interp_plugins() -> Option<InterpPlugins> {
+    static PLUGINS: std::sync::Mutex<Option<InterpPlugins>> = std::sync::Mutex::new(None);
+    let mut cached = crate::sync::lock_or_recover(&PLUGINS, "media_profiles.interp_plugins");
+    if let Some(v) = *cached {
+        return Some(v);
+    }
+    let mut cmd = std::process::Command::new("python3");
+    cmd.args(["-c", INTERP_PROBE]);
+    let o = crate::proc::output_with_timeout(cmd, std::time::Duration::from_secs(5))?;
+    let v = probe_answer(o.status.code(), &String::from_utf8_lossy(&o.stdout))?;
+    *cached = Some(v);
+    Some(v)
+}
+
+/// The probe's answer from its exit code (None = killed by a signal) and stdout. Only a normal
+/// exit is definitive: a python3 without the vapoursynth module exits non-zero ("no plugins"),
+/// but a crash while VapourSynth autoloads its plugins (the TensorRT segfault class) says nothing
+/// about them and must not be cached as "no".
+fn probe_answer(code: Option<i32>, stdout: &str) -> Option<InterpPlugins> {
+    match code? {
+        0 => parse_interp_plugins(stdout),
+        _ => Some(InterpPlugins { rife: false, trt: false }),
+    }
+}
+
+/// Where interpolate-rife.vpy looks for pre-built TensorRT engines (same order as the script:
+/// OMNIDECK_TRT_ENGINE_DIR > $XDG_CACHE_HOME/omnideck-trt > ~/.cache/omnideck-trt).
+fn trt_engine_dir() -> Option<PathBuf> {
+    let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    env("OMNIDECK_TRT_ENGINE_DIR")
+        .or_else(|| env("XDG_CACHE_HOME").map(|c| c.join("omnideck-trt")))
+        .or_else(|| env("HOME").map(|h| h.join(".cache/omnideck-trt")))
+}
+
+/// Pre-built engines (`*.engine`) in `dir`; 0 when it does not exist. Without one, `ai` never
+/// uses TensorRT even when the plugin loads.
+fn count_trt_engines(dir: &Path) -> usize {
+    std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.filter_map(Result::ok)
+                .filter(|e| e.file_name().to_string_lossy().ends_with(".engine"))
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+const INTERP_PROBE: &str = "import importlib.util, vapoursynth as vs\n\
+c = vs.core\n\
+print('rife=%d' % hasattr(c, 'rife'))\n\
+print('trt=%d' % (hasattr(c, 'trt') and importlib.util.find_spec('vsmlrt') is not None))\n";
+
+fn yes_no(b: bool) -> &'static str {
+    if b {
+        "yes"
+    } else {
+        "no"
+    }
+}
+
+/// The report lines for the GPU interpolation plugins (shared by `report()` and `doctor`).
+pub fn interp_plugins_lines() -> [String; 2] {
+    match interp_plugins() {
+        Some(p) => {
+            let trt = if p.trt {
+                match trt_engine_dir() {
+                    Some(dir) => format!(
+                        "yes ({} pre-built engines in {})",
+                        count_trt_engines(&dir),
+                        dir.display()
+                    ),
+                    None => "yes (engine dir unknown)".into(),
+                }
+            } else {
+                "no".into()
+            };
+            [format!("rife (ncnn) plugin: {}", yes_no(p.rife)), format!("trt (vsmlrt) plugin: {trt}")]
+        }
+        None => ["rife (ncnn) plugin: unknown (probe failed)".into(), "trt (vsmlrt) plugin: unknown".into()],
+    }
+}
+
 const TEMPLATES: &[(&str, &str)] = &[
     ("mpv.conf", include_str!("../profiles/mpv.conf")),
     ("input.conf", include_str!("../profiles/input.conf")),
     ("omnideck-toggles.lua", include_str!("../profiles/omnideck-toggles.lua")),
     ("interpolate-basic.vpy", include_str!("../profiles/interpolate-basic.vpy")),
     ("interpolate-ultra.vpy", include_str!("../profiles/interpolate-ultra.vpy")),
+    ("interpolate-rife.vpy", include_str!("../profiles/interpolate-rife.vpy")),
     ("denoise.vpy", include_str!("../profiles/denoise.vpy")),
 ];
 
@@ -218,6 +334,9 @@ pub fn report() -> String {
     let tier = probe_tier(crate::gpu::session_display_mode(), ms.display_fps, ms.audio_samplerate);
     let mut s = String::from("OmniDeck mpv profile set\n");
     s.push_str(&format!("  vapoursynth mpv: {}\n", vapoursynth_available()));
+    for line in interp_plugins_lines() {
+        s.push_str(&format!("  {line}\n"));
+    }
     s.push_str(&format!("  {}\n", tier_info(&tier)));
     match ensure_profiles(&tier) {
         Some(conf) => {
@@ -324,6 +443,135 @@ mod tests {
             .unwrap()
             .1;
         assert!(!basic.contains("/ 2"), "basic must keep the full display target");
+    }
+
+    fn template(name: &str) -> &'static str {
+        TEMPLATES.iter().find(|(n, _)| *n == name).unwrap_or_else(|| panic!("{name} not registered")).1
+    }
+
+    /// First interpreter of `names` on PATH. Script-driven tests skip (loudly) without one, unless
+    /// OMNIDECK_REQUIRE_SCRIPT_TESTS=1 makes the absence a failure (set it where CI installs them).
+    fn interpreter(names: &[&str]) -> Option<PathBuf> {
+        let found = std::env::var_os("PATH").and_then(|path| {
+            std::env::split_paths(&path)
+                .flat_map(|dir| names.iter().map(move |n| dir.join(n)))
+                .find(|p| p.is_file())
+        });
+        if found.is_none() {
+            assert!(
+                std::env::var("OMNIDECK_REQUIRE_SCRIPT_TESTS").as_deref() != Ok("1"),
+                "none of {names:?} on PATH"
+            );
+            eprintln!("SKIPPED: none of {names:?} on PATH");
+        }
+        found
+    }
+
+    fn run_script_test(cmd: &mut std::process::Command) {
+        let out = cmd.output().expect("spawn interpreter");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        println!("{stdout}");
+        assert!(out.status.success(), "script test failed:\n{stdout}\n{stderr}");
+    }
+
+    /// The rendered toggles script driven through a mock of mpv's Lua API
+    /// (tests/lua/toggles_harness.lua): F4 cycles from the selection when ai falls back, a fallback
+    /// really swaps the chain to the CPU script, status re-read after seeks, seek heal vs our own
+    /// refresh seeks, opt-in llm-guard, bounded subprocesses, size class from the demuxer.
+    #[test]
+    fn toggles_behaviour_harness() {
+        let Some(lua) = interpreter(&["luajit", "lua5.1", "lua5.2", "lua5.3", "lua5.4", "lua"]) else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("omnideck-toggles-harness-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["omnideck-toggles.lua", "interpolate-rife.vpy"] {
+            std::fs::write(dir.join(name), render(template(name), &dir, &tier_165())).unwrap();
+        }
+        let harness = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/lua/toggles_harness.lua");
+        run_script_test(std::process::Command::new(lua).arg(harness).arg(dir.join("omnideck-toggles.lua")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// interpolate-rife.vpy's target policy (clean_ks/pick_k) with its real CAP/HEADROOM constants,
+    /// executed in plain python3 (no VapourSynth needed). Expected k values match the TV runs in
+    /// artifacts/gpu-interpolation/measurements.md (1080p288: TRT fhd x4, sd x6, ncnn fhd x2).
+    #[test]
+    fn rife_target_policy() {
+        let Some(py) = interpreter(&["python3"]) else {
+            return;
+        };
+        const CHECK: &str = r##"
+import ast, re, sys
+src = sys.argv[1]
+code = src[src.index("def clean_ks"):src.index("# ---- TensorRT")]
+CAP = ast.literal_eval(re.search(r"^CAP = (\{.*?\}\})", src, re.S | re.M).group(1))
+HEADROOM = float(re.search(r"^HEADROOM = ([0-9.]+)", src, re.M).group(1))
+def k(hz, source, eng, cls, extra=None):
+    g = {"hz": hz, "source": source, "extra": extra or {}, "HEADROOM": HEADROOM}
+    exec(code, g)
+    return g["pick_k"](CAP[eng][cls])
+cases = [
+    ((287.927, 23.976, "trt", "fhd"), 4), ((287.927, 23.976, "trt", "sd"), 6),
+    ((287.927, 23.976, "ncnn", "fhd"), 2), ((143.963, 23.976, "trt", "fhd"), 3),
+    ((143.963, 23.976, "ncnn", "fhd"), 2), ((60.0, 29.97, "trt", "fhd"), 2),
+    ((60.0, 23.976, "trt", "fhd"), None), ((165.0, 23.976, "trt", "fhd"), None),
+    ((287.927, 23.976, "trt", "fhd", {"t": "95"}), 3), ((287.927, 23.976, "ncnn", "fhd", {"f": "95.9"}), 4),
+]
+bad = [(c, want, k(*c)) for c, want in cases if k(*c) != want]
+print("cases", len(cases), "bad", bad)
+sys.exit(1 if bad else 0)
+"##;
+        run_script_test(std::process::Command::new(py).args(["-c", CHECK, template("interpolate-rife.vpy")]));
+    }
+
+    /// Load-bearing lines that no behaviour test can reach without a GPU: each pins a measured
+    /// failure (Xid 13 at gpu_thread >= 2, the TRT re-load segfault, engine builds inside mpv,
+    /// the R81 _ColorRange alias) or the colour contract.
+    #[test]
+    fn rife_template_keeps_measured_guards() {
+        let rife = template("interpolate-rife.vpy");
+        assert!(rife.contains("NCNN_MODEL, NCNN_GPU_THREAD = 23, 1") && rife.contains("gpu_thread=NCNN_GPU_THREAD"));
+        assert!(rife.contains("\npin_trt_libraries()\n") && rife.contains("RTLD_NODELETE"));
+        assert!(rife.contains("vsmlrt.convert_model = refuse_build"));
+        assert!(!rife.contains("del p") && !rife.contains("range=legacy"));
+        assert!(rife.contains("format=src.format.id"), "synthesized frames must return to the source YUV");
+        assert!(!rife.contains("get_frame("), "no frame fetch at init (mpv hands a dummy)");
+        let tagged = rife.split("def scene_tagged(").nth(1).unwrap().split("\ndef ").next().unwrap();
+        assert!(tagged.contains("BlankClip(proxy, length=2) + proxy[2:]"), "mv.Analyse fetches frames 0-1 at init");
+        assert!(!rife.contains("write_status(**info)\n"), "no interim status: the Lua could take it for the final one");
+        assert!(rife.contains(r#"hasattr(core, "mv")"#), "the CPU path must not raise without MVTools");
+        assert!(!rife.contains("transfer="), "no PQ linearization");
+        // The Lua preflight parses this line; both sides must agree on the format.
+        assert!(rife.contains(r#"NEED_MIB_SPEC = "trt:"#));
+        let dir = Path::new("/cfg/omnideck/mpv-profiles");
+        assert!(render(rife, dir, &tier_165()).contains("float(\"165.000\")"), "rife: hint not baked");
+    }
+
+    #[test]
+    fn interp_plugin_probe_parses() {
+        assert_eq!(parse_interp_plugins("rife=1\ntrt=0\n"), Some(InterpPlugins { rife: true, trt: false }));
+        assert_eq!(parse_interp_plugins("rife=0\ntrt=1"), Some(InterpPlugins { rife: false, trt: true }));
+        assert_eq!(parse_interp_plugins("rife=1\n"), None, "a truncated answer is not definitive");
+        assert_eq!(parse_interp_plugins(""), None);
+        // exit 1 (no vapoursynth module) is a definitive "no"; death by signal is not cached
+        let none = InterpPlugins { rife: false, trt: false };
+        assert_eq!(probe_answer(Some(1), ""), Some(none));
+        assert_eq!(probe_answer(None, "rife=1\ntrt=1\n"), None);
+        assert_eq!(probe_answer(Some(0), "rife=1\ntrt=1\n"), Some(InterpPlugins { rife: true, trt: true }));
+    }
+
+    #[test]
+    fn trt_engines_are_counted_by_extension() {
+        let dir = std::env::temp_dir().join(format!("omnideck-trt-count-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["a.onnx.1920x1088_fp16.engine", "a.onnx.1920x1088_fp16.engine.cache", "b.engine.onnx", "c.engine"] {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        assert_eq!(count_trt_engines(&dir), 2);
+        assert_eq!(count_trt_engines(&dir.join("missing")), 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

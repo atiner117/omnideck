@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
-  SETTING_DEFS, ACCENTS, SEARCH_MODES, normalizeNum,
+  SETTING_DEFS, ACCENTS, SEARCH_MODES, normalizeNum, wavesConcealed,
   type SettingDef, type CycleDef, type NumDef, type TextDef,
 } from "./settings-defs";
 import type { Appearance, Settings } from "./backend";
@@ -33,7 +33,7 @@ function settings(over: Partial<Settings> = {}): Settings {
     background_default: "color", background_color: "#05070b", background_image: "",
     game_backgrounds: true, app_backgrounds: true, live_wallpaper: "waves",
     ambient: false, ambient_volume: 0.35, pin_hash: "", locked_categories: [],
-    check_updates: true, overscan_pct: 0, ...over,
+    check_updates: false, fetch_remote_icons: false, overscan_pct: 0, ...over,
   };
 }
 const appearance = (layout: string): Appearance => ({ layout });
@@ -81,10 +81,10 @@ describe("table integrity", () => {
   });
 
   it("action rows are exactly the ones the page can dispatch", () => {
-    // `doAction` (+page.svelte:481) is a string switch over these two keys — a new action row
+    // `doAction` (+page.svelte) is a string switch over these keys — a new action row
     // added without wiring it there would be a dead button.
     const actions = SETTING_DEFS.filter((d) => d.type === "action").map((d) => d.key);
-    expect(actions.sort()).toEqual(["addcustom", "overscan"]);
+    expect(actions.sort()).toEqual(["addcustom", "help", "overscan", "power"]);
   });
 
   it("every valued row renders a string from a plain config", () => {
@@ -208,12 +208,20 @@ describe("cycle rows", () => {
     }
   });
 
-  it("live wallpaper is a two-state cycle with a non-boolean field", () => {
+  it("live wallpaper cycles waves, waves on a plain background only, off", () => {
     const d = cyc("livewp");
     expect(d.value(settings({ live_wallpaper: "waves" }))).toBe("Waves");
+    expect(d.value(settings({ live_wallpaper: "waves-plain" }))).toBe("Waves, plain background only");
     expect(d.value(settings({ live_wallpaper: "off" }))).toBe("Off");
-    expect(d.cycle(settings({ live_wallpaper: "waves" }))).toEqual({ live_wallpaper: "off" });
+    expect(d.cycle(settings({ live_wallpaper: "waves" }))).toEqual({ live_wallpaper: "waves-plain" });
+    expect(d.cycle(settings({ live_wallpaper: "waves-plain" }))).toEqual({ live_wallpaper: "off" });
     expect(d.cycle(settings({ live_wallpaper: "off" }))).toEqual({ live_wallpaper: "waves" });
+  });
+
+  it("wavesConcealed: art always hides the wave, any other background only in waves-plain", () => {
+    const art = { art: true, imagery: true }, tint = { art: false, imagery: true }, plain = { art: false, imagery: false };
+    expect([art, tint, plain].map((bg) => wavesConcealed("waves", bg))).toEqual([true, false, false]);
+    expect([art, tint, plain].map((bg) => wavesConcealed("waves-plain", bg))).toEqual([true, true, false]);
   });
 
   it("background default, recents and sort cycle in order", () => {
@@ -386,5 +394,40 @@ describe("value formatting", () => {
     // Documented wart: a path with a trailing slash renders blank rather than "(none)" —
     // `split("/").pop()` yields "", which is not nullish so the ?? fallback never fires.
     expect(d.value(settings({ background_image: "/media/walls/" }))).toBe("");
+  });
+});
+
+// The Privacy rows are the in-app switch for every optional outbound lookup (README → Privacy).
+describe("Privacy settings rows", () => {
+  it("sit under a Privacy header", () => {
+    const keys = SETTING_DEFS.map((d) => d.key);
+    const hdr = keys.indexOf("hdr-privacy");
+    expect(hdr).toBeGreaterThanOrEqual(0);
+    expect(keys.slice(hdr + 1, hdr + 3)).toEqual(["siteicons", "updatecheck"]);
+  });
+
+  it("default to off, like the backend", () => {
+    expect(cyc("siteicons").value(settings())).toBe("off");
+    expect(cyc("updatecheck").value(settings())).toBe("off");
+  });
+
+  it("toggle fetch_remote_icons", () => {
+    const d = cyc("siteicons");
+    expect(d.cycle(settings({ fetch_remote_icons: false }))).toEqual({ fetch_remote_icons: true });
+    expect(d.value(settings({ fetch_remote_icons: true }))).toBe("on");
+    expect(d.cycle(settings({ fetch_remote_icons: true }))).toEqual({ fetch_remote_icons: false });
+  });
+
+  it("toggle check_updates", () => {
+    const d = cyc("updatecheck");
+    expect(d.value(settings({ check_updates: true }))).toBe("on");
+    expect(d.cycle(settings({ check_updates: true }))).toEqual({ check_updates: false });
+    expect(d.cycle(settings({ check_updates: false }))).toEqual({ check_updates: true });
+  });
+
+  it("never claim the update check runs at startup", () => {
+    // Nothing calls checkUpdate automatically yet (review P3 on #103) — the label must not
+    // promise a boot-time check.
+    expect(cyc("updatecheck").label.toLowerCase()).not.toContain("startup");
   });
 });

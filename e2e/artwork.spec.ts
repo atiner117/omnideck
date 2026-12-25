@@ -24,7 +24,7 @@ for (const gameBackgrounds of [true, false]) {
     } else {
       await expect(page.locator(".xbg.has")).toHaveCount(0);
     }
-    await expect(page.locator(".xitem.focused .xemoji")).toHaveText("🎮");
+    await expect(page.locator(".xitem.focused .xthumb")).toHaveText("HF");
     expect(await unmockedCommands(page)).toEqual([]);
   });
 }

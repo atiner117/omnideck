@@ -1,98 +1,126 @@
-<!-- Live wallpaper: the PSP/XMB-style wave — three translucent accent-tinted ribbons
-     drifting slowly across the lower half of the screen. Deliberately cheap: a half-
-     resolution canvas scaled up by CSS, capped at 30 fps, paused while the document is
-     hidden, and a single static frame under prefers-reduced-motion. Sits in the
-     background stack between the base color/image and the readability fade. -->
+<!-- Live wallpaper: the PSP/XMB-style wave — two accent-tinted silk ribbons drifting across
+     the lower half. The motion is a pure CSS transform on static SVGs (no per-frame JS), so
+     it follows the compositor's cadence. Where the webview paints on the CPU (`software`) the
+     drift would keep whole cores busy for as long as the deck is on screen, so it is one canvas
+     snapshot instead. A short startup probe watches requestAnimationFrame and does the same if
+     most frames take >24 ms. Paused while hidden;
+     static under prefers-reduced-motion. Sits between the base color/image and the fade. -->
 <script lang="ts">
-  let { accent }: { accent: string } = $props();
-  let canvas: HTMLCanvasElement | undefined = $state();
+  import { onMount } from "svelte";
 
-  function rgb(hex: string): [number, number, number] {
-    const m = /^#([0-9a-f]{6})$/i.exec(hex);
-    const n = m ? parseInt(m[1], 16) : 0x4cc2ff;
-    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-  }
+  const rear = "M0 60 C300 50 400 380 810 150 S1120 50 1200 70";
+  const front = "M0 195 C310 12 475 345 810 172 S1100 150 1200 145";
+  // `concealed`: fade the wave out (and stop its drift) while a game's hero art is the
+  // background, so the ribbons never paint over the artwork; with `waves-plain`, also over a
+  // custom image or an app's color wash (wavesConcealed in settings-defs.ts). Kept mounted so
+  // the startup frame probe and the canvas fallback are not redone on every focus change.
+  let { accent, concealed = false, software = false }: { accent: string; concealed?: boolean; software?: boolean } = $props();
+  let paused = $state(false);
+  let slowFrames = $state(false);
+  const limited = $derived(software || slowFrames);
+  let cache: HTMLCanvasElement | undefined = $state();
 
   $effect(() => {
-    const cv = canvas;
-    if (!cv) return;
-    const ctx = cv.getContext("2d");
-    if (!ctx) return;
-    const [r, g, b] = rgb(accent);
-    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const canvas = cache;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx) return;
+    canvas.width = Math.min(3840, canvas.clientWidth);
+    canvas.height = Math.min(2160, canvas.clientHeight);
+    ctx.scale(canvas.width / 1600, canvas.height / 900);
+    const glow = ctx.createRadialGradient(1250, 450, 0, 1250, 450, 1050);
+    glow.addColorStop(0, accent + "44");
+    glow.addColorStop(1, accent + "00");
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, 1600, 900);
+    ctx.transform(1.6, 0, 0, 1.28, -160, 266);
+    const silk = ctx.createLinearGradient(0, 70, 0, 420);
+    silk.addColorStop(0, accent + "77");
+    silk.addColorStop(1, accent + "00");
+    ctx.fillStyle = silk;
+    ctx.strokeStyle = accent + "aa";
+    for (const path of [rear, front]) {
+      ctx.fill(new Path2D(path + " V420 H0Z"));
+      ctx.stroke(new Path2D(path));
+      ctx.translate(0, 24);
+    }
+  });
 
-    let raf = 0;
-    let last = 0;
-    const size = () => {
-      // Half-resolution: the ribbons are soft gradients, upscaling is invisible and
-      // quarters the pixels touched per frame (kind to the software-compositing path).
-      cv.width = Math.max(320, Math.floor(window.innerWidth / 2));
-      cv.height = Math.max(180, Math.floor(window.innerHeight / 2));
+  onMount(() => {
+    let frame = 0, last = 0, samples = 0, slow = 0;
+    const sample = (time: number) => {
+      if (last && time - last > 24) slow++;
+      last = time;
+      if (++samples < 13) frame = requestAnimationFrame(sample);
+      else slowFrames = slow >= 8;
     };
-    size();
-
-    const draw = (t: number) => {
-      const w = cv.width, h = cv.height;
-      ctx.clearRect(0, 0, w, h);
-      // Three ribbons back to front; each is a base sine plus a slower harmonic so the
-      // crest undulates instead of scrolling rigidly.
-      for (let i = 2; i >= 0; i--) {
-        const yBase = h * (0.62 + 0.13 * i);
-        const amp = h * (0.055 + 0.035 * i);
-        const k = (Math.PI * 2) / (w * (1.15 - 0.18 * i));
-        const p1 = t * (0.00012 + 0.00005 * i);
-        const p2 = -t * 0.00007 + i * 2.1;
-        ctx.beginPath();
-        ctx.moveTo(0, h);
-        for (let x = 0; x <= w; x += 8) {
-          const y = yBase + amp * Math.sin(k * x + p1) + amp * 0.5 * Math.sin(k * 2.3 * x + p2);
-          ctx.lineTo(x, y);
-        }
-        ctx.lineTo(w, h);
-        ctx.closePath();
-        const grad = ctx.createLinearGradient(0, yBase - amp, 0, h);
-        grad.addColorStop(0, `rgba(${r},${g},${b},${0.16 - 0.04 * i})`);
-        grad.addColorStop(1, `rgba(${r},${g},${b},0.01)`);
-        ctx.fillStyle = grad;
-        ctx.fill();
-        // A faint brighter crest line sells the "ribbon" read.
-        ctx.strokeStyle = `rgba(255,255,255,${0.05 - 0.012 * i})`;
-        ctx.lineWidth = 1;
-        ctx.stroke();
+    const sync = () => {
+      paused = document.hidden;
+      cancelAnimationFrame(frame);
+      last = 0;
+      if (!paused && !software && samples < 13 && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        frame = requestAnimationFrame(sample);
       }
     };
-
-    if (still) {
-      draw(40000); // one pleasant static frame
-      const onResize = () => { size(); draw(40000); };
-      window.addEventListener("resize", onResize);
-      return () => window.removeEventListener("resize", onResize);
-    }
-
-    const loop = (t: number) => {
-      raf = requestAnimationFrame(loop);
-      if (t - last < 41) return; // ~24 fps is plenty for slow water (and kind to sw paint)
-      last = t;
-      draw(t);
-    };
-    raf = requestAnimationFrame(loop);
-    const onVis = () => {
-      cancelAnimationFrame(raf);
-      if (!document.hidden) raf = requestAnimationFrame(loop);
-    };
-    const onResize = () => size();
-    document.addEventListener("visibilitychange", onVis);
-    window.addEventListener("resize", onResize);
+    sync();
+    document.addEventListener("visibilitychange", sync);
     return () => {
-      cancelAnimationFrame(raf);
-      document.removeEventListener("visibilitychange", onVis);
-      window.removeEventListener("resize", onResize);
+      document.removeEventListener("visibilitychange", sync);
+      cancelAnimationFrame(frame);
     };
   });
 </script>
 
-<canvas bind:this={canvas} class="waves" aria-hidden="true"></canvas>
+<div class="waves" class:paused class:limited class:concealed aria-hidden="true">
+  {#if limited}
+    <canvas bind:this={cache} width="1600" height="900"></canvas>
+  {:else}
+  <svg viewBox="0 0 1200 420" preserveAspectRatio="none">
+    <defs>
+      <linearGradient id="silk" x2="0" y2="1">
+        <stop stop-color="currentColor" stop-opacity=".68" />
+        <stop offset=".36" stop-color="currentColor" stop-opacity=".22" />
+        <stop offset="1" stop-color="currentColor" stop-opacity="0" />
+      </linearGradient>
+      <linearGradient id="edge">
+        <stop stop-color="currentColor" stop-opacity=".3" />
+        <stop offset=".4" stop-color="currentColor" stop-opacity=".05" />
+        <stop offset=".72" stop-color="white" stop-opacity=".85" />
+        <stop offset="1" stop-color="currentColor" stop-opacity=".35" />
+      </linearGradient>
+    </defs>
+    <path d="{rear} V420 H0Z" fill="url(#silk)" opacity=".55" />
+    <path d={rear} fill="none" stroke="url(#edge)" />
+  </svg>
+  <svg viewBox="0 0 1200 420" preserveAspectRatio="none">
+    <path d="{front} V420 H0Z" fill="url(#silk)" />
+    <g fill="none" stroke="url(#edge)">
+      <path d={front} />
+      {#each [1, 2, 3, 4, 5, 6] as line}
+        <path d="M0 {195 + line * 8} C310 {12 - line * 8} 475 {345 + line * 12} 810 {172 - line * 3} S1100 {150 + line * 13} 1200 145" opacity={0.48 / line} />
+      {/each}
+    </g>
+  </svg>
+  {/if}
+</div>
 
 <style>
-  .waves { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; }
+  .waves {
+    position: absolute; inset: 0; overflow: hidden; pointer-events: none; color: var(--accent);
+    background: radial-gradient(ellipse 76% 50% at 82% 53%, color-mix(in srgb, currentColor 32%, transparent), transparent),
+      radial-gradient(ellipse 65% 70% at 30% 28%, color-mix(in srgb, currentColor 15%, transparent), transparent);
+  }
+  svg { position: absolute; left: -10%; width: 120%; height: 60%; top: 29%; animation: drift 17s ease-in-out infinite alternate; }
+  svg + svg { top: 32%; animation: drift 13s ease-in-out infinite alternate-reverse; }
+  @keyframes drift {
+    from { transform: translate3d(-7%, -4%, 0) scaleY(.92); }
+    to { transform: translate3d(7%, 4%, 0) scaleY(1.08); }
+  }
+  .paused svg { animation-play-state: paused; }
+  .waves { transition: opacity .35s ease; }
+  .concealed { opacity: 0; }
+  .concealed svg { animation-play-state: paused; }
+  .limited { background: none; }
+  canvas { width: 100%; height: 100%; }
+  @media (prefers-reduced-motion: reduce) { .waves svg { animation: none; } .waves { transition: none; } }
+  :global([data-theme="high-contrast"]) .waves:not(.concealed) { opacity: .25; }
 </style>

@@ -19,7 +19,7 @@ use std::sync::OnceLock;
 const MAX_BYTES: u64 = 32 * 1024 * 1024;
 
 /// Canonicalized directories art may legitimately come from: Steam's librarycache (local capsule/
-/// hero art), our own SteamGridDB art cache, the artwork cache (media posters, artwork_cache.rs),
+/// hero art), Lutris's coverart/banners caches, our own SteamGridDB art cache, the artwork cache (media posters, artwork_cache.rs),
 /// persistent custom-launcher artwork, and the downscaled-wallpaper cache (background.rs).
 /// Computed once. Favicons still stay on
 /// `data:`, so the icon cache is intentionally NOT a root yet.
@@ -35,6 +35,14 @@ fn roots() -> &'static Vec<PathBuf> {
         }
         if let Some(steam) = crate::library::steam_root() {
             if let Ok(p) = Path::new(&steam).join("appcache/librarycache").canonicalize() {
+                v.push(p);
+            }
+        }
+        // Lutris's own art cache (`coverart/`, `banners/` of each native/Flatpak install) —
+        // only those leaf dirs, never the Lutris data dir that also holds pga.db.
+        // Heroic's `images-cache/` (extensionless files — see `sniff_mime`).
+        for dir in crate::lutris::art_roots().into_iter().chain(crate::heroic::art_roots()) {
+            if let Ok(p) = dir.canonicalize() {
                 v.push(p);
             }
         }
@@ -77,6 +85,19 @@ fn mime_for(path: &Path) -> Option<&'static str> {
     }
 }
 
+/// Image MIME from magic bytes (PNG, JPEG, WebP), for extensionless cache files.
+fn sniff_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(b"\xFF\xD8\xFF") {
+        Some("image/jpeg")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
 /// The path the kernel resolved an open descriptor to. `readlink("/proc/self/fd/N")` returns the
 /// fully-resolved absolute path of the inode this handle points at — `..` and symlinks already
 /// collapsed — so it answers "what did I *actually* open" rather than "what would this path
@@ -115,7 +136,13 @@ fn resolve_and_read(raw_path: &str) -> Option<(Vec<u8>, &'static str)> {
     if !roots().iter().any(|root| canonical.starts_with(root)) {
         return None;
     }
-    let mime = mime_for(&canonical)?;
+    // An image extension decides the type. A file with NO extension (Heroic names its cache
+    // `<sha256>`) is typed by its magic bytes after the read instead; any other extension is
+    // refused outright, so this never serves e.g. a `.json` that happens to sit in a root.
+    let by_ext = mime_for(&canonical);
+    if by_ext.is_none() && canonical.extension().is_some() {
+        return None;
+    }
 
     let meta = f.metadata().ok()?; // fstat(2) on the handle, not a fourth path lookup
     if !meta.is_file() || meta.len() > MAX_BYTES {
@@ -126,6 +153,7 @@ fn resolve_and_read(raw_path: &str) -> Option<(Vec<u8>, &'static str)> {
     // between the fstat and the read must not grow past the cap in our buffer.
     let mut bytes = Vec::with_capacity(meta.len() as usize);
     f.by_ref().take(MAX_BYTES).read_to_end(&mut bytes).ok()?;
+    let mime = by_ext.or_else(|| sniff_mime(&bytes))?;
     Some((bytes, mime))
 }
 
@@ -256,6 +284,15 @@ mod tests {
         assert!(!served, "a FIFO is not a regular file and must never be served");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extensionless_files_are_typed_by_magic_bytes_only() {
+        assert_eq!(sniff_mime(b"\x89PNG\r\n\x1a\nrest"), Some("image/png"));
+        assert_eq!(sniff_mime(b"\xFF\xD8\xFF\xE0jfif"), Some("image/jpeg"));
+        assert_eq!(sniff_mime(b"RIFF\0\0\0\0WEBPVP8 "), Some("image/webp"));
+        assert_eq!(sniff_mime(b"{\"json\": true}"), None);
+        assert_eq!(sniff_mime(b""), None);
     }
 
     #[test]

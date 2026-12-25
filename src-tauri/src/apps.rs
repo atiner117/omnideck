@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct App {
+    // Optional in a hand-written entry: `fill_missing_ids` derives it from `name` on load.
+    #[serde(default)]
     pub id: String,
     pub name: String,
     pub icon: String,
@@ -24,6 +26,31 @@ pub struct App {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional = nullable))]
     pub art_hero: Option<String>,
+}
+
+/// Give every entry without an `id` one made from its name ("Big Picture" → "big-picture"), so
+/// one forgotten line does not make the whole config unreadable. The same name always gets the
+/// same id, because favorites and recents refer to it. Ids that are already set never change.
+pub fn fill_missing_ids(apps: &mut [App]) {
+    for i in 0..apps.len() {
+        if !apps[i].id.trim().is_empty() {
+            continue;
+        }
+        let words: Vec<String> = apps[i]
+            .name
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+            .collect();
+        let base = if words.is_empty() { "app".to_string() } else { words.join("-") };
+        let mut id = base.clone();
+        let mut n = 2;
+        while apps.iter().any(|a| a.id == id) {
+            id = format!("{base}-{n}");
+            n += 1;
+        }
+        apps[i].id = id;
+    }
 }
 
 fn app(id: &str, name: &str, icon: &str, accent: &str, category: &str, exec: Vec<String>) -> App {
@@ -187,6 +214,19 @@ fn detected_apps() -> Vec<App> {
     out
 }
 
+/// Is this tile in the Games category? `category` is optional in the config, so an entry without
+/// one falls back like the UI's `catOf` (+page.svelte): the catalog's, then the two ids it knows.
+/// `catalog` is only consulted for such an entry.
+pub fn is_game_tile(a: &App, catalog: impl FnOnce() -> Vec<App>) -> bool {
+    if !a.category.is_empty() {
+        return a.category == "games";
+    }
+    match catalog().into_iter().find(|c| c.id == a.id) {
+        Some(c) => c.category == "games",
+        None => a.id == "steam-bpm" || a.id == "heroic",
+    }
+}
+
 /// Built-in catalog: installed native/flatpak apps first, then browser app-mode entries
 /// for mainstream services (the "BROWSER" token resolves to the host browser at launch).
 pub fn catalog() -> Vec<App> {
@@ -228,6 +268,34 @@ pub fn catalog() -> Vec<App> {
 #[cfg(test)]
 mod artwork_tests {
     use super::App;
+
+    #[test]
+    fn a_tile_without_a_category_is_classed_like_the_ui_does() {
+        let tile = |id: &str, category: &str| super::app(id, id, "", "", category, vec![]);
+        let catalog = || vec![tile("retroarch", "games"), tile("kodi", "video")];
+        assert!(super::is_game_tile(&tile("x", "games"), || panic!("no lookup needed")));
+        assert!(!super::is_game_tile(&tile("retroarch", "apps"), catalog), "an explicit category wins");
+        assert!(super::is_game_tile(&tile("retroarch", ""), catalog));
+        assert!(!super::is_game_tile(&tile("kodi", ""), catalog));
+        assert!(super::is_game_tile(&tile("heroic", ""), catalog));
+        assert!(!super::is_game_tile(&tile("my-app", ""), catalog));
+    }
+
+    #[test]
+    fn entries_without_an_id_get_a_stable_unique_one() {
+        let mut apps: Vec<App> = [
+            ("", "Big Picture"), ("kodi", "Kodi"), ("", "Big  Picture!"), ("", "🎮"), ("", "Kodi"), ("  ", "Größe"),
+        ]
+        .into_iter()
+        .map(|(id, name)| super::app(id, name, "", "", "", vec![]))
+        .collect();
+        super::fill_missing_ids(&mut apps);
+        let ids = |apps: &[App]| apps.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&apps), ["big-picture", "kodi", "big-picture-2", "app", "kodi-2", "größe"]);
+        let before = ids(&apps);
+        super::fill_missing_ids(&mut apps);
+        assert_eq!(ids(&apps), before, "a second load must not rename anything");
+    }
 
     #[test]
     fn legacy_launchers_and_local_artwork_round_trip() {

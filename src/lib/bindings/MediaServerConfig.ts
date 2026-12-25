@@ -3,7 +3,13 @@
 /**
  * `[media_server]` in config.toml. Empty kind/url = unconfigured (shim fallback applies).
  */
-export type MediaServerConfig = { kind: string, url: string, token: string, prefer_mpv: boolean, 
+export type MediaServerConfig = { kind: string, url: string, token: string, 
+/**
+ * Whose library to show. Only needed when `token` is an API key: a key belongs to no
+ * user, so the server cannot tell us. It is the `userId=` in the address bar when you
+ * open the user under Dashboard > Users.
+ */
+user_id: string, prefer_mpv: boolean, 
 /**
  * Extra mpv flags for direct-play, e.g. `["--include=~/.config/jellyfin-mpv-shim/mpv.conf"]`
  * to reuse an existing profile set (VapourSynth interpolation/denoise, keybinds).

@@ -27,6 +27,7 @@ export const SEARCH_MODES = [
 ];
 const SIZE_MODES = ["small", "medium", "large", "huge", "custom"];
 const BG_DEFAULTS = ["color", "image"];
+const LIVE_WALLPAPERS = ["waves", "waves-plain", "off"];
 const BG_COLORS = ["#05070b", "#0d1117", "#161b26", "#1a1a2e", "#000000", "#14110a"];
 const RECENTS_MODES = ["both", "games", "apps"];
 // Volume presets (mirrors the Size presets): Off / Low / Med / High / Custom.
@@ -46,6 +47,10 @@ const nextIn = (list: readonly string[], cur: string, fallbackIdx: number) => {
   const c = list.indexOf(cur);
   return list[((c < 0 ? fallbackIdx : c) + 1) % list.length];
 };
+/** Whether the live wallpaper is hidden over the current background. Game art always hides it;
+ *  `waves-plain` also hides it over a custom image or an app's color wash (any `imagery`). */
+export const wavesConcealed = (mode: string, bg: { art: boolean; imagery: boolean }) =>
+  bg.art || (mode === "waves-plain" && bg.imagery);
 function soundLabel(s: Settings): string {
   if (!s.sound) return "Off";
   return SOUND_PRESETS.find((p) => p.on && Math.abs(p.vol - (s.sound_volume ?? 0.6)) < 0.001)?.label ?? "Custom";
@@ -152,8 +157,8 @@ export const SETTING_DEFS: SettingDef[] = [
   { key: "hdr-bg", label: "Background", type: "header" },
   {
     key: "livewp", label: "Live wallpaper", type: "cycle",
-    value: (s) => ((s.live_wallpaper ?? "waves") === "waves" ? "Waves" : "Off"),
-    cycle: (s) => ({ live_wallpaper: (s.live_wallpaper ?? "waves") === "waves" ? "off" : "waves" }),
+    value: (s) => ({ "waves-plain": "Waves, plain background only", off: "Off" }[s.live_wallpaper as string] ?? "Waves"),
+    cycle: (s) => ({ live_wallpaper: nextIn(LIVE_WALLPAPERS, s.live_wallpaper ?? "waves", 0) }),
   },
   {
     key: "bgdefault", label: "Default background", type: "cycle",
@@ -277,6 +282,24 @@ export const SETTING_DEFS: SettingDef[] = [
     get: (s) => s?.search_provider ?? "",
     set: (v) => ({ search_provider: v }),
   },
+  // Privacy: every optional outbound lookup is a row here, all off by default (README → Privacy).
+  { key: "hdr-privacy", label: "Privacy", type: "header" },
+  {
+    key: "siteicons", label: "Fetch site icons", type: "cycle",
+    value: (s) => (s.fetch_remote_icons ? "on" : "off"),
+    cycle: (s) => ({ fetch_remote_icons: !s.fetch_remote_icons }),
+  },
+  {
+    key: "updatecheck", label: "Update checks", type: "cycle",
+    value: (s) => (s.check_updates ? "on" : "off"),
+    cycle: (s) => ({ check_updates: !s.check_updates }),
+  },
   { key: "hdr-launchers", label: "Launchers", type: "header" },
   { key: "addcustom", label: "Add custom launcher", type: "action" },
+  // Pad-only reachability (pad audit D1/D5): before these rows, Help needed ?/F1 and the power
+  // menu needed a mouse on the top-bar button, so the couch could neither read the controls
+  // nor suspend/shut down the box.
+  { key: "hdr-system", label: "System", type: "header" },
+  { key: "help", label: "Controls & help", type: "action" },
+  { key: "power", label: "Power", type: "action" },
 ];

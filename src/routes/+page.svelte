@@ -1,16 +1,18 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import * as api from "$lib/backend";
+  import { padWake } from "$lib/saver";
   import type { App, Game, Config, Capability, MediaInfo, Settings, LiveApp } from "$lib/backend";
   import { clamp, railWindow } from "$lib/nav";
   import { mintLaunchId, baseId } from "$lib/launchId";
   import { artUrl } from "$lib/art";
-  import { cardActions, type NpAction } from "$lib/npActions";
+  import { cardActions, nowPlayingCards, overlayCard, type NowCard, type NpAction } from "$lib/npActions";
   import Modal from "$lib/Modal.svelte";
   import NowPlaying from "$lib/NowPlaying.svelte";
   import Wizard from "$lib/Wizard.svelte";
   import HelpModal from "$lib/HelpModal.svelte";
   import Icon from "$lib/Icon.svelte";
+  import type { IconName } from "$lib/icons";
   import Waves from "$lib/Waves.svelte";
   import MediaModal from "$lib/MediaModal.svelte";
   import { MediaNav } from "$lib/medianav.svelte";
@@ -23,12 +25,13 @@
   import { ambientApply, ambientStop } from "$lib/ambient";
   import { OSK_ROWS, OSK_FLAT, OSK_COLS } from "$lib/osk";
   import { splitArgv } from "$lib/argv";
-  import type { Tile } from "$lib/tiles";
-  import { SETTING_DEFS, ACCENTS, normalizeNum, type SettingDef, type CycleDef, type NumDef, type TextDef } from "$lib/settings-defs";
+  import { gameSourceLabel, type Tile } from "$lib/tiles";
+  import { SETTING_DEFS, ACCENTS, normalizeNum, wavesConcealed, type SettingDef, type CycleDef, type NumDef, type TextDef } from "$lib/settings-defs";
   import { applyTheme } from "$lib/themes/themes";
   import GridView from "$lib/components/GridView.svelte";
   import ListView from "$lib/components/ListView.svelte";
   import LayoutPicker from "$lib/components/LayoutPicker.svelte";
+  import TileMark from "$lib/components/TileMark.svelte";
   import { LAYOUT_MODES, normalizeLayout, isGridLayout, gridColumns, gridMoveRow, gridMoveCol, type LayoutId } from "$lib/components/layouts";
 
   const CATEGORIES = [
@@ -47,6 +50,11 @@
     { key: "poweroff", label: "Shut down", icon: "power" },
   ] as const;
   const CATORDER: Record<string, number> = { games: 0, video: 1, music: 2, apps: 3 };
+  const settingIcons: Partial<Record<string, IconName>> = {
+    theme: "contrast", size: "type", custom: "type", layout: "apps", gridcols: "apps",
+    accent: "color", bgcolor: "color", overscan: "bounds", livewp: "waves", power: "power",
+    recents: "home", search: "search", sound: "music", ambient: "music", help: "help",
+  };
   // Display value for a settings row — headers/actions have none, everything else reads its def.
   function settingValue(d: SettingDef): string {
     const s = cfg?.settings;
@@ -65,21 +73,7 @@
   type NowEntry = { id: string; kind: string; name: string; category: string };
   let nowList = $state<NowEntry[]>([]);
   let media = $state<MediaInfo | null>(null);
-  // One card per launch entry; a media app's card shows its song. If something is playing
-  // that we didn't launch (e.g. music already open), show a standalone media card too.
-  let nowCards = $derived.by(() => {
-    const out: Array<NowEntry & { media: MediaInfo | null }> = [];
-    let mediaShown = false;
-    for (const e of nowList) {
-      const isMedia = e.category === "music" || e.category === "video";
-      if (isMedia && media) { out.push({ ...e, media }); mediaShown = true; }
-      else out.push({ ...e, media: null });
-    }
-    // standalone card for media we didn't launch (phone via KDE Connect, etc.): only while
-    // actively playing, so a paused background player doesn't leave a card lingering.
-    if (media && media.status === "Playing" && !mediaShown) out.push({ id: "media", kind: "media", name: media.player || "Media", category: "music", media });
-    return out.slice(0, 3);
-  });
+  let nowCards = $derived(nowPlayingCards(nowList, media));
 
   // Now Playing transport overlay: the bottom-right card stack is pointer/navpad-clickable, but
   // a controller on the dashboard had no way to reach its prev/play-pause/next/switch/close
@@ -88,24 +82,32 @@
   // `N` key when something's playing), never a global chord — while a launched app is in front
   // the pad drives the app, not this, so common buttons aren't consumed there.
   let npOpen = $state(false);
-  let npFocus = $state(0);
+  let npOpened = $state<NowCard | null>(null); // the card it was opened on
+  const npCard = $derived(overlayCard(nowCards, media, npOpen ? npOpened : null));
+  let npSel = $state(""); // the focused action's label: a position could turn into another action
   const npActions = $derived.by<NpAction[]>(() => {
-    const c = nowCards[0];
-    if (!c) return [];
+    if (!npCard) return [];
     // The same builder the corner card stack renders (NowPlaying.svelte) — one control
     // set, two surfaces. `after` closes the overlay on the terminal actions.
-    return cardActions(c, {
+    return cardActions(npCard, {
       inSession,
       onerror: reportError,
       ondismiss: (id) => (nowList = nowList.filter((x) => x.id !== id)),
       after: () => (npOpen = false),
     });
   });
-  function openNowPlaying() { if (nowCards.length) { npFocus = 0; npOpen = true; } }
-  function npMove(d: number) { if (npActions.length) npFocus = clamp(npFocus + d, 0, npActions.length - 1); }
-  function npActivate() { npActions[npFocus]?.run(); }
-  // If the underlying card set empties (media stopped, app closed) while open, dismiss the overlay.
-  $effect(() => { if (npOpen && npActions.length === 0) npOpen = false; else if (npOpen) npFocus = clamp(npFocus, 0, Math.max(0, npActions.length - 1)); });
+  const npFocus = $derived(npActions.findIndex((a) => a.label === npSel));
+  function openNowPlaying() {
+    if (!npCard) return;
+    holdStop();
+    npOpened = npCard;
+    npSel = npActions[0]?.label ?? "";
+    npOpen = true;
+  }
+  function npMove(d: number) { if (npActions.length) npSel = npActions[clamp(npFocus + d, 0, npActions.length - 1)].label; }
+  // Never closes by itself: the press meant for it would reach the tile behind. When its app has
+  // exited it says so, and the next press closes it.
+  function npActivate() { if (npActions.length) npActions[npFocus]?.run(); else npOpen = false; }
 
   let allGames = $state<Game[]>([]);
   let favorites = $state<string[]>([]);
@@ -113,7 +115,8 @@
   let catSel = $state(1);
   let focusRaw = $state(0); // raw cursor — read via the clamped `focus` $derived below
   let status = $state("Loading…");
-  let fps = $state(0); // current (500ms window) frame rate
+  let diagnostics = $state(false);
+  let fps = $state(0);
   let fpsAvg = $state(0); // smoothed average
   let fpsLo = $state(9999); // worst frame since reset (the dips)
   let fpsHi = $state(0); // best frame since reset
@@ -147,7 +150,8 @@
   let iconColor = $state<Record<string, string>>({}); // dominant "r,g,b" per fetched icon (app bg gradient)
   let searchEngineIcon = $state(""); // favicon of the configured web-search provider
   const iconTried = new Set<string>();
-  const artFailed = new Set<string>(); // appids whose local art file 404'd (don't re-request)
+  let iconEpoch = $state(0); // bumped when site-icon fetching is enabled → icon effects re-run
+  const artFailed = new Set<string>(); // art keys (tile ids) whose local art file 404'd (don't re-request)
   const iconInflight = new Set<string>(); // ids with an in-flight fetch (avoid duplicate IPC calls)
   // native apps with no launch URL but a known site to pull an icon from
   const ICON_DOMAIN: Record<string, string> = {
@@ -200,16 +204,22 @@
       return;
     }
     const url = iconSource(a); if (!url) return;
+    const epoch = iconEpoch; // which site-icon setting this request was asked under
+    let stale = false;
     iconInflight.add(a.id);
     try {
       const d = await api.appIcon(url);
       if (d) { appIcons = { ...appIcons, [a.id]: d }; computeIconBg(a.id, d, a.accent); }
-      iconTried.add(a.id); // got a definitive answer (icon or "none") — don't refetch
+      // got a definitive answer (icon or "none") — don't refetch. Except a "none" from before
+      // fetching was turned on: iconTried was cleared since, and the re-run effect skipped
+      // this id while it was in flight, so ask again below instead of sticking on "none".
+      if (d || epoch === iconEpoch) iconTried.add(a.id); else stale = true;
     } catch {
       // transient (IPC/network) failure: leave un-tried so a later pass can retry the icon
     } finally {
       iconInflight.delete(a.id);
     }
+    if (stale) loadAppIcon(a);
   }
   function hexLum(hex: string): number {
     const m = /^#?([0-9a-f]{6})$/i.exec((hex ?? "").trim());
@@ -266,7 +276,7 @@
     if (a.id === "jellyfin") return "video";
     return "apps";
   }
-  let gameTiles = $derived<Tile[]>(games.map((g) => ({ kind: "game", id: "steam:" + g.appid, cat: "games", game: g })));
+  let gameTiles = $derived<Tile[]>(games.map((g) => ({ kind: "game", id: g.id, cat: "games", game: g })));
   let appTiles = $derived<Tile[]>(apps.map((a) => ({ kind: "app", id: a.id, cat: catOf(a), app: a })));
   let allTiles = $derived<Tile[]>([...gameTiles, ...appTiles]);
   let catId = $derived(CATEGORIES[catSel].id);
@@ -392,7 +402,7 @@
     if (catId === "settings") return null;
     const t = items[settledFocus];
     if (t?.kind === "game" && (cfg?.settings?.game_backgrounds ?? true)) {
-      const u = heroes[t.game.appid]; return u ? { kind: "art", url: u } : null;
+      const u = heroes[t.game.id]; return u ? { kind: "art", url: u } : null;
     }
     if (t?.kind === "app") {
       const enabled = t.cat === "games"
@@ -407,25 +417,49 @@
   });
   let baseImageShown = $derived(bgDefault === "image" && !!bgImageUrl);
   let hasImagery = $derived(!!overlay || baseImageShown);
+  let liveWallpaper = $derived(cfg?.settings?.live_wallpaper);
 
   // ---- synthesized navigation sounds (moved to $lib/sfx — reads the live settings) ----
   initSfx(() => ({ on: !!cfg?.settings?.sound, volume: cfg?.settings?.sound_volume ?? 0.6 }));
 
   function tileName(t: Tile) { return t.kind === "app" ? t.app.name : t.game.name; }
-  let lastNav = 0;
-  function navGate() { const n = performance.now(); if (n - lastNav < 100) return false; lastNav = n; return true; }
+  function tileSource(tile: Tile) {
+    if (tile.kind === "game") return gameSourceLabel(tile.game);
+    if (tile.id === "media-library") return "Browse library";
+    if (tile.id.startsWith("lutris:") || tile.app.exec[0] === "lutris") return "Lutris";
+    if (tile.app.exec[0] === "BROWSER") return "Web app";
+    if (tile.app.exec[0] === "flatpak") return "Flatpak";
+    return "Application";
+  }
+  function slide(node: HTMLElement, index: number) {
+    return {
+      update(next: number) {
+        node.classList.toggle("jump", Math.abs(next - index) > 2);
+        index = next;
+      },
+    };
+  }
+  let lastNav = -Infinity;
+  function navGate(repeat = true) {
+    const now = performance.now();
+    if (repeat && now - lastNav < 100) return false;
+    lastNav = now;
+    return true;
+  }
 
   // Gamepad hold-to-repeat: gilrs emits one button_pressed per press (no auto-repeat like
   // the keyboard). Run the action once, then repeat while the direction is held.
   let heldCode = "";
   let heldDelay: ReturnType<typeof setTimeout> | undefined;
-  let heldRepeat: ReturnType<typeof setInterval> | undefined;
-  function holdStop() { clearTimeout(heldDelay); clearInterval(heldRepeat); heldCode = ""; }
+  function holdStop() { clearTimeout(heldDelay); heldCode = ""; }
   function holdStart(code: string, fn: () => void) {
     holdStop();
     heldCode = code;
-    fn();
-    heldDelay = setTimeout(() => { heldRepeat = setInterval(() => { if (heldCode === code) fn(); else holdStop(); }, 110); }, 360);
+    const step = (delay: number) => {
+      fn();
+      if (heldCode === code) heldDelay = setTimeout(() => step(110), delay);
+    };
+    step(350);
   }
   // One-shot timers tracked so onMount cleanup can cancel any still pending — avoids reactive
   // state writes after the component is gone (matters under HMR / any future routing).
@@ -437,28 +471,47 @@
   }
   // The manifest's art path can go stale (Steam moved/GC'd its librarycache): drop the 404'd
   // URL so the styled name-tile fallback shows, and tombstone the id so loadArt doesn't loop.
-  function artError(appid: string) {
-    artFailed.add(appid);
+  function artError(key: string) {
+    artFailed.add(key);
     const rest = { ...art };
-    delete rest[appid];
+    delete rest[key];
     art = rest;
   }
 
   async function loadArt(g: Game) {
-    if (!art[g.appid] && !artFailed.has(g.appid)) {
+    // Keyed by the tile id (`steam:<appid>`, `lutris:<id>`): appids are only unique within Steam.
+    const k = g.id;
+    if (!art[k] && !artFailed.has(k)) {
       const p = g.art_box || g.art_header || g.art_hero;
-      if (p) art = { ...art, [g.appid]: artUrl(p) }; // local art: serve the file directly (no IPC)
+      if (p) art = { ...art, [k]: artUrl(p) }; // local art: serve the file directly (no IPC)
     }
-    if (!g.art_box && !gridBox[g.appid] && cfg?.settings?.steamgriddb_key) {
-      try { const path = await api.gridArt(g.appid); if (path) { art = { ...art, [g.appid]: artUrl(path) }; gridBox = { ...gridBox, [g.appid]: true }; } } catch { /* SteamGridDB best-effort (no key / network) */ }
+    // SteamGridDB fills a missing box: by appid for Steam, by exact title for other sources.
+    // The key itself never reaches the webview — only whether one is set.
+    if (!g.art_box && !gridBox[k] && cfg?.has_steamgriddb_key) {
+      gridBox = { ...gridBox, [k]: true }; // one attempt per session, hit or miss
+      try {
+        const path = g.source === "steam" ? await api.gridArt(g.appid) : await api.gridArtFor(g.id);
+        if (path) art = { ...art, [k]: artUrl(path) };
+      } catch { /* SteamGridDB best-effort (no key / network) */ }
     }
-    if (g.art_hero && !heroes[g.appid]) heroes = { ...heroes, [g.appid]: artUrl(g.art_hero) }; // hero bg: serve directly
+    if (g.art_hero && !heroes[k]) heroes = { ...heroes, [k]: artUrl(g.art_hero) }; // hero bg: serve directly
   }
 
   // ---- navigation (XMB: left/right = category, up/down = item) ----
   // Entry focus for the current category: settings starts past its leading section header.
-  function resetFocus() { focusRaw = catId === "settings" && visibleSettings[0]?.type === "header" ? 1 : 0; }
-  function moveCat(d: number) { const n = CATEGORIES.length; catSel = (catSel + d + n) % n; resetFocus(); sfxMove(); }
+  const positions = new Map<string, string>();
+  function selectCategory(index: number, reset = false) {
+    if (items[focus]) positions.set(catId, items[focus].id);
+    settingsEditing = false;
+    catSel = index;
+    const previous = reset ? undefined : positions.get(catId);
+    focusRaw = catId === "settings" && visibleSettings[0]?.type === "header" ? 1
+      : previous ? Math.max(0, items.findIndex(tile => tile.id === previous)) : 0;
+  }
+  function moveCat(d: number) {
+    selectCategory((catSel + d + CATEGORIES.length) % CATEGORIES.length);
+    sfxMove();
+  }
   function moveItem(d: number) {
     settingsEditing = false;
     if (!itemCount) return;
@@ -485,11 +538,12 @@
   // Apply a partial settings change by MUTATING the reactive cfg.settings in place. Svelte 5
   // $state is fine-grained, so only the touched keys signal — this avoids the old cfg={...cfg}
   // full-rebuild that re-ran every derived (games re-sort, etc.) and re-fetched the background
-  // image on every nudge. Snapshot before sending so Tauri serializes a plain object, not a proxy.
-  function patchSettings(patch: Partial<Settings>) {
-    if (!cfg) return;
+  // image on every nudge. Only the patch is sent, so a save cannot undo a hand edit of another key.
+  // Resolves once the save has landed (callers that need the backend to see the new value).
+  function patchSettings(patch: Partial<Settings>): Promise<void> {
+    if (!cfg) return Promise.resolve();
     Object.assign(cfg.settings, patch);
-    api.saveSettings($state.snapshot(cfg.settings)).catch((e) => reportError("Couldn't save settings", e));
+    return api.saveSettings(patch).catch((e) => reportError("Couldn't save settings", e));
   }
   // D-pad ◀▶ nudge on a numeric row: step by the row's meta, then its side effect (volume blip).
   function adjustSetting(d: NumDef, dir: number) {
@@ -501,6 +555,8 @@
     holdStop(); // a held D-pad press that opens this modal must not keep auto-repeating behind it
     if (key === "addcustom") formOpen = true; // LauncherForm owns its drafts; mounting resets them
     else if (key === "overscan") overscanOpen = true; // OverscanCalibration owns its draft too
+    else if (key === "help") helpOpen = true;
+    else if (key === "power") openPower();
   }
   // numeric settings: also typeable via a real <input> while editing
   function setNum(d: NumDef, raw: number) {
@@ -665,7 +721,11 @@
     const id = mintLaunchId(t.id);
     try {
       const category = t.kind === "game" ? "games" : catOf(t.app);
-      if (t.kind === "game") { status = `▶ Launching ${name}…`; await api.launchGame(t.game.appid, name, id); }
+      if (t.kind === "game") {
+        status = `▶ Launching ${name}…`;
+        if (t.game.launch.kind === "steam") await api.launchGame(t.game.appid, name, id);
+        else await api.launchLibraryGame(t.game.id, name, id);
+      }
       else { status = `▶ ${name}…`; await api.launchCommand(t.app.exec, name, id); recordRecentApp(t.app.id); }
       nowList = [{ id, kind: t.kind, name, category }, ...nowList.filter((e) => e.id !== id)].slice(0, 3);
     } catch (e) { status = `launch error: ${e}`; return; }
@@ -673,16 +733,28 @@
   }
   function recordRecentApp(id: string) {
     recentApps = [id, ...recentApps.filter((x) => x !== id)].slice(0, 20);
-    api.saveRecentApps(recentApps).catch((e) => reportError("Couldn't save recents", e));
+    api.addRecentApp(id).catch((e) => reportError("Couldn't save recents", e));
   }
-  function gotoSettings() { catSel = CATEGORIES.findIndex((c) => c.id === "settings"); resetFocus(); }
-  function goHome() { catSel = CATEGORIES.findIndex((c) => c.id === "dashboard"); resetFocus(); }
+  function gotoSettings() { selectCategory(CATEGORIES.findIndex((c) => c.id === "settings"), true); }
+  function goHome() { selectCategory(CATEGORIES.findIndex((c) => c.id === "dashboard"), true); }
 
   // ---- in-app info panel (games + apps) ----
   let infoOpen = $state(false);
   let helpOpen = $state(false); // controls reference (the old footer hint wall)
   let infoTile = $state<Tile | null>(null);
-  function showInfo() { holdStop(); if (catId === "settings") return; const t = items[focus]; if (t) { infoTile = t; infoOpen = true; } }
+  // Pad focus across the sheet's buttons (pad audit D4: they were mouse-only, and Steam
+  // properties is the main reason to open info on a game). 0 = Launch, 1 = Steam properties.
+  let infoFocus = $state(0);
+  // Steam properties exists only for Steam games (Lutris/Heroic imports have no appid in Steam).
+  const infoIsSteam = $derived(infoTile?.kind === "game" && infoTile.game.source === "steam");
+  const infoButtons = $derived(infoIsSteam ? 2 : 1);
+  function showInfo() { holdStop(); if (catId === "settings") return; const t = items[focus]; if (t) { infoTile = t; infoFocus = 0; infoOpen = true; } }
+  function infoMove(d: number) { infoFocus = clamp(infoFocus + d, 0, infoButtons - 1); }
+  function infoLaunch() { const t = infoTile; infoOpen = false; if (t) launchTile(t); }
+  function infoProperties() {
+    if (infoTile?.kind === "game" && infoTile.game.source === "steam") api.gameProperties(infoTile.game.appid).catch((e) => reportError("Couldn't open Steam properties", e));
+  }
+  function infoActivate() { holdStop(); if (infoFocus === 1 && infoIsSteam) infoProperties(); else infoLaunch(); }
   function appSource(a: App): string {
     const e = a.exec;
     if (e[0] === "flatpak") return "Flatpak · " + (e[2] ?? "");
@@ -702,8 +774,11 @@
     if (!cfg) return;
     if (d.key === "layout") { cycleLayout(); return; } // appearance.layout — its own save path
     const patch = d.cycle(cfg.settings);
-    patchSettings(patch);
+    const saved = patchSettings(patch);
     if (patch.accent) accent = patch.accent;
+    // Site icons just turned on: once the backend can see the setting, forget the "no icon"
+    // answers it gave while fetching was off and let the icon effects ask again.
+    if (patch.fetch_remote_icons) saved.then(() => { iconTried.clear(); iconEpoch++; });
   }
   // Mouse click on a settings row (headers aren't rendered as buttons, so they never get here).
   function settingRowClick(d: SettingDef, i: number) {
@@ -717,8 +792,9 @@
   function favCurrent() {
     if (catId === "settings") return;
     const t = items[focus]; if (!t) return;
-    favorites = isFav(t.id) ? favorites.filter((x) => x !== t.id) : [...favorites, t.id];
-    api.saveFavorites(favorites).catch((e) => reportError("Couldn't save favorites", e));
+    const on = !isFav(t.id);
+    favorites = on ? [...favorites, t.id] : favorites.filter((x) => x !== t.id);
+    api.setFavorite(t.id, on).catch((e) => reportError("Couldn't save favorites", e));
   }
 
   // ---- add-apps catalog ----
@@ -727,31 +803,44 @@
   let powerFocus = $state(0);
   let confirmAct = $state<{ key: string; label: string } | null>(null);
   let formOpen = $state(false); // custom-launcher form ($lib/LauncherForm.svelte owns the fields)
+  const powerLabel = (p: (typeof POWER)[number]) => (p.key === "exit" && inSession ? "Log out" : p.label);
   function openPower() { holdStop(); powerOpen = true; powerFocus = 0; }
   function powerMove(d: number) { powerFocus = clamp(powerFocus + d, 0, POWER.length - 1); }
   function powerActivate() {
     holdStop(); // stop any in-progress hold-repeat when moving to the confirm/exit step
     const key = POWER[powerFocus].key;
     powerOpen = false;
-    if (key === "exit") api.quit().catch((e) => reportError("Couldn't exit", e));
-    else if (key === "suspend") api.powerAction("suspend").catch((e) => reportError("Suspend failed", e));
-    else confirmAct = { key, label: POWER[powerFocus].label };
+    // Exit is the row the menu opens on, so it needs the confirm step too: without it a double
+    // tap on the Power tile ended the session.
+    if (key === "suspend") api.powerAction("suspend").catch((e) => reportError("Suspend failed", e));
+    else confirmAct = { key, label: powerLabel(POWER[powerFocus]) };
   }
   function doConfirm() {
     if (!confirmAct) return;
-    api.powerAction(confirmAct.key).catch((e) => reportError("Power action failed", e));
+    if (confirmAct.key === "exit") api.quit().catch((e) => reportError("Couldn't exit", e));
+    else api.powerAction(confirmAct.key).catch((e) => reportError("Power action failed", e));
     confirmAct = null;
   }
-  // LauncherForm hands back the built App; the page owns persistence and the collision toast.
-  function addLauncher(app: App, collided: boolean) {
-    if (!cfg) { formOpen = false; return; }
-    const next = [...apps, app];
+  // Show the change at once, then what the file really holds after it: tiles added by hand, or
+  // another id for this one. Only the last of several quick changes may do that.
+  let appsSave = 0;
+  async function saveApps(shown: App[], save: () => Promise<App[]>) {
+    if (!cfg) return;
     // Mutate in place like every other cfg writer (patchSettings, setLayout): replacing the
     // whole object makes a FRESH $state proxy, so any in-flight closure holding the old
     // cfg.settings (a pending patchSettings .catch) would write to a detached object and
     // silently lose the setting — and the wholesale swap re-runs every cfg-derived.
-    cfg.apps = next;
-    api.saveApps(next).catch((e) => reportError("Couldn't save apps", e));
+    cfg.apps = shown;
+    const mine = ++appsSave;
+    try {
+      const saved = await save();
+      if (mine === appsSave) cfg.apps = saved;
+    } catch (e) { reportError("Couldn't save apps", e); }
+  }
+  // LauncherForm hands back the built App; the page owns persistence and the collision toast.
+  function addLauncher(app: App, collided: boolean) {
+    if (!cfg) { formOpen = false; return; }
+    saveApps([...apps, app], () => api.addApp(app));
     if (collided) { status = `Added "${app.name}" (a similar name already existed)`; later(() => (status = ""), 3000); }
     formOpen = false;
   }
@@ -821,11 +910,10 @@
   function toggleCatalog() { holdStop(); catalogOpen = !catalogOpen; catFocusRaw = 0; }
   function catMove(d: number) { catFocusRaw = clamp(catFocus + d, 0, displayedCatalog.length - 1); queueMicrotask(() => document.querySelector(`[data-cat="${catFocus}"]`)?.scrollIntoView({ block: "nearest" })); }
   function isAdded(id: string) { return apps.some((a) => a.id === id); }
-  async function catToggle(i: number) {
-    const e = displayedCatalog[i]; if (!e || !cfg) return;
-    const next = isAdded(e.id) ? apps.filter((a) => a.id !== e.id) : [...apps, e];
-    cfg.apps = next; // in place — see addLauncher for why cfg is never wholesale-replaced
-    try { await api.saveApps(next); } catch (e) { reportError("Couldn't save apps", e); }
+  function catToggle(i: number) {
+    const e = displayedCatalog[i]; if (!e) return;
+    if (isAdded(e.id)) saveApps(apps.filter((a) => a.id !== e.id), () => api.removeApp(e.id));
+    else saveApps([...apps, e], () => api.addApp(e));
   }
 
   // ---- first-run wizard ----
@@ -886,8 +974,8 @@
       open: () => deckOpen,
       key: (e) => {
         if (["ArrowLeft", "ArrowRight", "Enter", "Delete", "Backspace", "Escape"].includes(e.key)) e.preventDefault();
-        if (e.key === "ArrowLeft" && navGate()) deckMove(-1);
-        else if (e.key === "ArrowRight" && navGate()) deckMove(1);
+        if (e.key === "ArrowLeft") deckMove(-1);
+        else if (e.key === "ArrowRight") deckMove(1);
         else if (e.key === "Enter") {
           // Enter on a keyboard-focused Close button must not also open its card.
           const close = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-deck-close]");
@@ -913,8 +1001,8 @@
       // closes. Sits right after the deck, matching the pre-roster handler's precedence.
       open: () => npOpen,
       key: (e) => {
-        if (e.key === "ArrowLeft" && navGate()) npMove(-1);
-        else if (e.key === "ArrowRight" && navGate()) npMove(1);
+        if (e.key === "ArrowLeft") npMove(-1);
+        else if (e.key === "ArrowRight") npMove(1);
         else if (e.key === "Enter") npActivate();
         else if (e.key === "Escape") npOpen = false;
       },
@@ -932,8 +1020,8 @@
       key: (e) => {
         if (e.key === "Enter") wizardNext();
         else if (e.key === "Escape") wizardPrev();
-        else if (e.key === "ArrowLeft" && wizardStep === 1 && navGate()) wizardAccent(-1);
-        else if (e.key === "ArrowRight" && wizardStep === 1 && navGate()) wizardAccent(1);
+        else if (e.key === "ArrowLeft" && wizardStep === 1) wizardAccent(-1);
+        else if (e.key === "ArrowRight" && wizardStep === 1) wizardAccent(1);
       },
       pad: (c) => {
         if (c === "South") wizardNext();
@@ -943,10 +1031,22 @@
       },
     },
     {
-      // Tile info sheet — any accept/back input closes it
+      // Tile info sheet — arrows pick Launch / Steam properties, A/Enter runs it, B/Esc/I close
       open: () => infoOpen,
-      key: (e) => { if (e.key === "Escape" || e.key === "Enter" || e.key === "i" || e.key === "I") infoOpen = false; },
-      pad: (c) => { if (c === "East" || c === "South") infoOpen = false; },
+      key: (e) => {
+        if (e.key === "ArrowLeft" || e.key === "ArrowUp") infoMove(-1);
+        else if (e.key === "ArrowRight" || e.key === "ArrowDown") infoMove(1);
+        else if (e.key === "Enter") infoActivate();
+        else if (e.key === "Escape" || e.key === "i" || e.key === "I") infoOpen = false;
+      },
+      pad: (c) => {
+        if (c === "DPadLeft" || c === "DPadUp") infoMove(-1);
+        else if (c === "DPadRight" || c === "DPadDown") infoMove(1);
+        else if (c === "South") infoActivate();
+        else if (c === "East" || c === "RightTrigger") infoOpen = false;
+      },
+      stickX: infoMove,
+      stickY: infoMove,
     },
     {
       // Help sheet
@@ -980,8 +1080,8 @@
       // Power menu
       open: () => powerOpen,
       key: (e) => {
-        if (e.key === "ArrowUp" && navGate()) powerMove(-1);
-        else if (e.key === "ArrowDown" && navGate()) powerMove(1);
+        if (e.key === "ArrowUp") powerMove(-1);
+        else if (e.key === "ArrowDown") powerMove(1);
         else if (e.key === "Enter") powerActivate();
         else if (e.key === "Escape") powerOpen = false;
       },
@@ -998,8 +1098,8 @@
       // Media library
       open: () => mediaNav.open,
       key: (e) => {
-        if (e.key === "ArrowUp" && navGate()) mediaNav.move(-1);
-        else if (e.key === "ArrowDown" && navGate()) mediaNav.move(1);
+        if (e.key === "ArrowUp") mediaNav.move(-1);
+        else if (e.key === "ArrowDown") mediaNav.move(1);
         else if (e.key === "Enter") mediaNav.activate();
         else if (e.key === "w" || e.key === "W") mediaNav.toggleWatched();
         else if (e.key === "Escape" || e.key === "Backspace") mediaNav.back();
@@ -1045,8 +1145,8 @@
       // App catalog
       open: () => catalogOpen,
       key: (e) => {
-        if (e.key === "ArrowUp" && navGate()) catMove(-1);
-        else if (e.key === "ArrowDown" && navGate()) catMove(1);
+        if (e.key === "ArrowUp") catMove(-1);
+        else if (e.key === "ArrowDown") catMove(1);
         else if (e.key === "Enter") catToggle(catFocus);
         else if (e.key === "Tab") { e.preventDefault(); catSort = catSort === "group" ? "alpha" : "group"; }
         else if (e.key === "Escape") { if (catQuery) catQuery = ""; else catalogOpen = false; }
@@ -1066,9 +1166,6 @@
     },
   ];
   const topOverlay = () => OVERLAYS.find((o) => o.open());
-  // Single source of truth: is any modal/overlay open? Gates base navigation and stops
-  // hold-repeat the instant a modal opens (derives straight from the roster).
-  const anyModal = $derived(OVERLAYS.some((o) => o.open()));
 
   function onKey(e: KeyboardEvent) {
     // F5 retries a failed boot from anywhere (the panel's keyboard twin) — cheap and global,
@@ -1089,23 +1186,25 @@
     // Allow hold-to-repeat for arrows (throttled by navGate); ignore auto-repeat for
     // action keys so holding Enter can't launch a dozen times.
     if (e.repeat && !arrow) return;
+    if (arrow && !navGate(e.repeat)) return;
     const ov = topOverlay();
     // "?" opens Help even on top of the list modals (which type their own charsets and never
     // consume it) — but not over the deck/wizard/info/help, which own all their input.
     if ((e.key === "?" || e.key === "F1") && (!ov || ov.allowHelp)) { e.preventDefault(); holdStop(); helpOpen = true; return; }
     if (ov) { ov.key(e); return; }
+    if (e.key === "F3") { e.preventDefault(); diagnostics = !diagnostics; return; }
     if (e.key === "/") { e.preventDefault(); openSearch(); return; }
     if (e.key === "a" || e.key === "A") { toggleCatalog(); return; }
     if (e.key === "p" || e.key === "P") { gotoSettings(); return; }
     if (e.key === "h" || e.key === "H") { goHome(); return; }
     if (e.key === "f" || e.key === "F") { favCurrent(); return; }
     if (e.key === "i" || e.key === "I") { showInfo(); return; }
-    if ((e.key === "n" || e.key === "N") && nowCards.length) { openNowPlaying(); return; }
+    if ((e.key === "n" || e.key === "N") && npCard) { openNowPlaying(); return; }
     if (e.key === "Escape") { settingsEditing = false; return; }
-    if (e.key === "ArrowLeft" && navGate()) horiz(-1);
-    else if (e.key === "ArrowRight" && navGate()) horiz(1);
-    else if (e.key === "ArrowUp" && navGate()) moveItem(-1);
-    else if (e.key === "ArrowDown" && navGate()) moveItem(1);
+    if (e.key === "ArrowLeft") horiz(-1);
+    else if (e.key === "ArrowRight") horiz(1);
+    else if (e.key === "ArrowUp") moveItem(-1);
+    else if (e.key === "ArrowDown") moveItem(1);
     else if (e.key === "Enter") activate();
   }
 
@@ -1152,39 +1251,53 @@
     if (bootErrors.config || bootErrors.library) loadConfigAndLibrary();
   }
 
+  $effect(() => {
+    if (!diagnostics) return;
+    resetFpsStats();
+    fps = 0;
+    let frame = 0, frames = 0, start = 0, previous = 0, slowest = 0, fastest = Infinity;
+    const sample = (time: number) => {
+      if (!previous) start = time;
+      else if (time > previous) {
+        frames++;
+        slowest = Math.max(slowest, time - previous);
+        fastest = Math.min(fastest, time - previous);
+        if (time - start >= 500) {
+          fps = Math.round(frames * 1000 / (time - start));
+          fpsAvg = fpsAvg ? Math.round(fpsAvg * .7 + fps * .3) : fps;
+          fpsLo = Math.min(fpsLo, Math.round(1000 / slowest));
+          fpsHi = Math.max(fpsHi, Math.round(1000 / fastest));
+          start = time; frames = slowest = 0; fastest = Infinity;
+        }
+      }
+      previous = time;
+      frame = requestAnimationFrame(sample);
+    };
+    const sync = () => {
+      cancelAnimationFrame(frame);
+      previous = frames = slowest = 0; fastest = Infinity;
+      if (!document.hidden) frame = requestAnimationFrame(sample);
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      document.removeEventListener("visibilitychange", sync);
+      cancelAnimationFrame(frame);
+    };
+  });
+
   onMount(() => {
     window.addEventListener("keydown", onKey);
+    window.addEventListener("blur", holdStop);
+    const formatter = new Intl.DateTimeFormat([], { hour: "2-digit", minute: "2-digit" });
+    const tick = () => { clock = formatter.format(new Date()); };
+    tick();
+    const clockTimer = setInterval(tick, 1000);
     loadCapability();
     api.mediaAvailable().then((v) => (mediaAvail = v)).catch(() => {}); // optional; missing = no tile
     api.inGamescopeSession().then((v) => (inSession = v)).catch((e) => console.debug("[omnideck] inGamescopeSession probe failed", e));
     loadCatalog();
     loadConfigAndLibrary();
-
-    // Per-frame sampling catches brief dips a 500ms average smooths away; we only commit the
-    // numbers to reactive state once per 500ms window so the tracker adds no per-frame cost.
-    let raf = 0, frames = 0, winStart = performance.now(), lastFrame = winStart;
-    const warmupEnd = winStart + 600; // skip the first frames (long initial frame) for lo/hi
-    let loAcc = 9999, hiAcc = 0, avgAcc = 0, avgN = 0;
-    const loop = (t: number) => {
-      const dt = t - lastFrame; lastFrame = t;
-      if (dt > 0 && t > warmupEnd) {
-        const inst = Math.min(1000 / dt, 240);
-        if (inst < loAcc) loAcc = inst;
-        if (inst > hiAcc) hiAcc = inst;
-        avgAcc += inst; avgN++;
-      }
-      frames++;
-      if (t - winStart >= 500) {
-        fps = Math.round((frames * 1000) / (t - winStart));
-        if (avgN) fpsAvg = fpsAvg ? Math.round(fpsAvg * 0.7 + (avgAcc / avgN) * 0.3) : Math.round(avgAcc / avgN);
-        if (loAcc < fpsLo) fpsLo = Math.round(loAcc); // session watermarks (persist until reset)
-        if (hiAcc > fpsHi) fpsHi = Math.round(hiAcc);
-        loAcc = 9999; hiAcc = 0; avgAcc = 0; avgN = 0; frames = 0; winStart = t;
-        clock = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      }
-      raf = requestAnimationFrame(loop);
-    };
-    raf = requestAnimationFrame(loop);
 
     const off: Array<() => void> = [];
     // We add to nowList when we launch (we know game vs app there); the backend tells us when
@@ -1201,6 +1314,8 @@
       if (deckOpen) closeDeck();
       else if (!deckBusy) api.switchApp().then((target) => {
         if (target === "home") goHome();
+        // Nothing to go back to is a normal press on Home, not an error. Don't cover a launch toast.
+        else if (target === "nothing") { if (!status) { status = "No app is open"; later(() => (status = ""), 2500); } }
         else if (target === "unchanged") reportError("Couldn't switch app", "No supported app could be brought to the foreground.");
       }).catch((e) => reportError("Couldn't switch app", e));
     }).then((u) => off.push(u));
@@ -1208,20 +1323,28 @@
     // MPRIS Now Playing is event-driven (backend zbus watcher). One initial fetch covers the
     // window between mount and the listener attaching; after that, `media-changed` pushes
     // every track/status change in ms (works for native players + browser PWAs).
-    const applyMedia = (m: MediaInfo | null) => { media = m && m.status !== "Stopped" ? m : null; };
+    const applyMedia = (m: MediaInfo | null) => {
+      media = m && m.status !== "Stopped" ? m : null;
+      if (media && npOpened?.media) npOpened = { ...npOpened, media }; // its last known song
+    };
     api.mediaNowPlaying().then(applyMedia).catch((e) => console.debug("[omnideck] media fetch failed", e));
     api.onMediaChanged((e) => applyMedia(e.payload)).then((u) => off.push(u));
     api.onGamepad((e) => {
       const p = e.payload;
+      // A press on a blanked screen only wakes it; it must not launch the tile underneath.
+      if (padWake() && p.kind !== "button_released") return;
+      if (p.kind === "disconnected") { holdStop(); return; } // no release follows: a held direction would repeat forever
       if (p.kind === "button_pressed") {
         const ov = topOverlay();
         if (ov) { ov.pad(p.code); return; }
         if (p.code === "North") { toggleCatalog(); return; }
         if (p.code === "Select") { openSearch(); return; }
-        if (p.code === "Start") { goHome(); return; }
+        // Start = Home, and also the pad twin of F5 while the boot-error panel is up (pad audit
+        // D6: Retry was F5/mouse only, so a failed boot stranded the couch).
+        if (p.code === "Start") { if (Object.keys(bootErrors).length) retryBoot(); goHome(); return; }
         if (p.code === "West") { favCurrent(); return; }
         if (p.code === "RightTrigger") { showInfo(); return; }
-        if (p.code === "LeftTrigger" && nowCards.length) { openNowPlaying(); return; } // L1 → Now Playing transport
+        if (p.code === "LeftTrigger" && npCard) { openNowPlaying(); return; } // L1 → Now Playing transport
         if (p.code === "East") { settingsEditing = false; return; }
         if (p.code === "DPadLeft") holdStart(p.code, () => horiz(-1));
         else if (p.code === "DPadRight") holdStart(p.code, () => horiz(1));
@@ -1253,7 +1376,8 @@
 
     return () => {
       window.removeEventListener("keydown", onKey);
-      cancelAnimationFrame(raf);
+      window.removeEventListener("blur", holdStop);
+      clearInterval(clockTimer);
       clearTimeout(toastErrTimer);
       clearTimeout(bgTimer);
       pendingTimers.forEach(clearTimeout);
@@ -1265,9 +1389,9 @@
 
   // fetch site icons for web/app tiles — windowed like game art, so a rail keypress costs
   // O(window) and a large library doesn't fan out icon IPC for every off-screen tile
-  $effect(() => { for (const t of winItems) if (t.kind === "app") loadAppIcon(t.app); });
+  $effect(() => { void iconEpoch; for (const t of winItems) if (t.kind === "app") loadAppIcon(t.app); });
   // the add-apps catalog is the one full-list pass (it's small + scrollable) — only while open
-  $effect(() => { if (!catalogOpen) return; for (const c of displayedCatalog) loadAppIcon(c); });
+  $effect(() => { void iconEpoch; if (!catalogOpen) return; for (const c of displayedCatalog) loadAppIcon(c); });
   // game art only for windowed rows — scrolling pulls art in just ahead of visibility
   $effect(() => { for (const t of winItems) if (t.kind === "game") loadArt(t.game); });
   // load the custom background image (data URL) when that mode is selected
@@ -1292,6 +1416,7 @@
   let provSeq = 0;
   $effect(() => {
     const prov = cfg?.settings?.search_provider;
+    void iconEpoch; // re-ask once site-icon fetching is turned on
     if (prov) { const seq = ++provSeq; api.appIcon(prov).then((d) => { if (seq === provSeq) searchEngineIcon = d ?? ""; }).catch((e) => console.debug("[omnideck] search-engine favicon fetch failed", e)); }
   });
 </script>
@@ -1303,41 +1428,42 @@
     style={overlay?.kind === "art" ? `background-image:url(${overlay.url})`
       : overlay?.kind === "wash" ? `background-image:radial-gradient(120% 90% at 75% 25%, rgba(${overlay.color},0.55) 0%, rgba(${overlay.color},0.18) 38%, transparent 72%)`
       : ""}></div>
-  {#if cfg?.settings?.live_wallpaper === "waves"}<Waves {accent} />{/if}
+  {#if liveWallpaper === "waves" || liveWallpaper === "waves-plain"}<Waves {accent} concealed={wavesConcealed(liveWallpaper, { art: overlay?.kind === "art", imagery: hasImagery })} software={cap?.software_paint} />{/if}
   <div class="xbg-fade" class:dim={!hasImagery}></div>
 
   <header>
-    <div class="brand">OMNIDECK</div>
+    <div class="brand"><Icon name="mark" size="1.55em" />OMNIDECK</div>
     <div class="meta">
-      <span class="clock">{clock}</span>
       <button class="badge gear" onclick={openSearch} title="Search (/)" aria-label="Search"><Icon name="search" /></button>
       <button class="badge gear" onclick={toggleCatalog} title="Add apps (A / Triangle)" aria-label="Add apps"><Icon name="plus" /></button>
       <button class="badge gear" onclick={gotoSettings} title="Settings (P)" aria-label="Settings"><Icon name="settings" /></button>
       <button class="badge gear" onclick={openPower} title="Power" aria-label="Power menu"><Icon name="power" /></button>
+      <button class="clock" title="Toggle frame diagnostics (F3)" aria-pressed={diagnostics} onclick={() => diagnostics = !diagnostics}>{clock}</button>
     </div>
   </header>
 
   <!-- XMB cross -->
   <div class="xmb">
-    <div class="xcats" style="transform: translateX(calc(30vw - {catSel} * var(--cw)))">
+    <div class="xcats" use:slide={catSel} style="transform: translate3d(calc(var(--axis) - {catSel + .5} * var(--cw)), 0, 0)">
       {#each CATEGORIES as c, i}
-        <button class="xcat" class:sel={i === catSel} onclick={() => { catSel = i; resetFocus(); }}>
+        <button class="xcat" class:sel={i === catSel} aria-current={i === catSel ? "true" : undefined} onclick={() => selectCategory(i)}>
           <span class="xcicon"><Icon name={c.icon} /></span>
-          {#if i === catSel}<span class="xclabel">{c.label}</span>{/if}
+          <span class="xclabel">{c.label}</span>
         </button>
       {/each}
     </div>
 
-    <div class="xitems-wrap" onwheel={onWheel}>
+    {#key catId}
+    <div class="xitems-wrap" class:cascade={layout === "rail" || catId === "settings"} onwheel={onWheel}>
       {#if catId === "settings"}
-        <div class="xitems" style="transform: translateY(calc({-focus} * var(--ih)))">
+        <div class="xitems" use:slide={focus} style="transform: translate3d(0, calc({-focus} * var(--ih)), 0)">
           {#each visibleSettings as s, i}
             {#if s.type === "header"}
               <div class="xitem xshead" aria-hidden="true"><span class="xthumb settings hollow"></span><span class="xsheadlbl">{s.label}</span></div>
             {:else}
-            <button class="xitem" class:focused={i === focus} class:editing={settingsEditing && i === focus && (s.type === "num" || s.type === "text")}
+            <button class="xitem near" class:focused={i === focus} class:editing={settingsEditing && i === focus && (s.type === "num" || s.type === "text")}
               onclick={() => settingRowClick(s, i)}>
-              <span class="xthumb settings"><span class="xemoji">{s.type === "action" ? "+" : "›"}</span></span>
+              <span class="xthumb settings"><Icon name={settingIcons[s.key] ?? (s.type === "action" ? "chevron" : "sliders")} /></span>
               <span class="xname">{s.label}
                 {#if s.type === "num" && settingsEditing && i === focus}
                   <input class="numedit" type="number" use:focusSelect value={s.get(cfg?.settings)} step={s.step} min={s.lo} max={s.hi}
@@ -1371,28 +1497,33 @@
         <GridView {items} {focus} cols={gcols} compact={layout === "grid-compact"} {art} {appIcons} {iconBg} {favorites}
           onactivate={(i) => { focusRaw = i; launchTile(items[i]); }} onarterror={artError} />
       {:else}
-        <div class="xitems" style="transform: translateY(calc({-focus} * var(--ih)))">
+        <div class="xitems" use:slide={focus} style="transform: translate3d(0, calc({-focus} * var(--ih)), 0)">
           {#if winLo > 0}<div class="xpad" style="height: calc({winLo} * var(--ih))" aria-hidden="true"></div>{/if}
           {#each winItems as t, wi (t.id)}
             {@const i = wi + winLo}
-            {@const coverId = t.kind === "game" ? t.game.appid : `app:${t.app.id}`}
+            {@const coverId = t.kind === "game" ? t.game.id : `app:${t.app.id}`}
             <button class="xitem" class:focused={i === focus} class:near={Math.abs(i - focus) <= 4}
+              aria-current={i === focus ? "true" : undefined}
               onclick={() => { focusRaw = i; launchTile(t); }}>
-              <span class="xthumb" style={t.kind === "app" ? `background:${appIcons[t.app.id] ? (iconBg[t.app.id] ?? "#f4f5f8") : t.app.accent}` : ""}>
+              <span class="xthumb" style={t.kind === "app" && appIcons[t.app.id] ? `background:${iconBg[t.app.id] ?? "#f4f5f8"}` : ""}>
                 {#if art[coverId]}
                   <img src={art[coverId]} alt="" decoding="async" onerror={() => artError(coverId)} />
                 {:else if t.kind === "app" && appIcons[t.app.id]}
                   <img class="appicon" src={appIcons[t.app.id]} alt="" decoding="async" />
                 {:else}
-                  <span class="xemoji">{t.kind === "app" ? t.app.icon : "🎮"}</span>
+                  <TileMark tile={t} />
                 {/if}
               </span>
-              <span class="xname">{tileName(t)}{#if isFav(t.id)}<span class="xfav">⭐</span>{/if}</span>
+              <span class="xtitle">
+                <span class="xname"><span class="title-text">{tileName(t)}</span>{#if isFav(t.id)}<span class="xfav" role="img" aria-label="Favorite"><Icon name="star" /></span>{/if}</span>
+                {#if i === focus}<span class="source">{tileSource(t)}</span>{/if}
+              </span>
             </button>
           {/each}
         </div>
       {/if}
     </div>
+    {/key}
   </div>
 
   {#if searchOpen}
@@ -1459,18 +1590,17 @@
     <div class="np-scrim" role="button" tabindex="-1" aria-label="Close Now Playing"
          onclick={() => (npOpen = false)} onkeydown={(e) => { if (e.key === "Escape") npOpen = false; }}></div>
     <section class="np-transport" aria-label="Now Playing controls">
-      {#if nowCards[0]}
-        <div class="np-t-title">
-          {nowCards[0].media?.title ?? nowCards[0].name}{#if nowCards[0].media?.artist}<span class="np-t-sub"> — {nowCards[0].media.artist}</span>{/if}
-        </div>
-      {/if}
+      <div class="np-t-title">
+        {#if npCard}{npCard.media?.title || npCard.name}{#if npCard.media?.artist}<span class="np-t-sub"> — {npCard.media.artist}</span>{/if}
+        {:else}{npOpened?.name} has closed{/if}
+      </div>
       <div class="np-t-row">
         {#each npActions as a, i (a.label)}
           <button class="np-t-btn" class:sel={i === npFocus} title={a.label} aria-label={a.label}
-            onclick={() => { npFocus = i; a.run(); }} onmouseenter={() => (npFocus = i)}>{a.icon}</button>
+            onclick={() => { npSel = a.label; a.run(); }} onmouseenter={() => (npSel = a.label)}><Icon name={a.icon} /></button>
         {/each}
       </div>
-      <p class="np-t-hint">{npActions[npFocus]?.label ?? ""} · A activate · B close</p>
+      <p class="np-t-hint">{#if npActions.length}{npActions[npFocus]?.label ?? ""} · A activate · {/if}B close</p>
     </section>
   {/if}
 
@@ -1478,18 +1608,29 @@
     <Modal labelledby="dlg-info" backdropLabel="Close info" closeLabel="Close info" onclose={() => (infoOpen = false)}>
       {#if infoTile.kind === "game"}
         <h2 id="dlg-info">{infoTile.game.name}</h2>
+        {@const steam = infoTile.game.source === "steam"}
         <dl class="infogrid">
-          <dt>Type</dt><dd>Steam game</dd>
-          <dt>App ID</dt><dd>{infoTile.game.appid}</dd>
-          <dt>Installed in</dt><dd>{infoTile.game.library_path}/steamapps/common/{infoTile.game.installdir}</dd>
+          <dt>Type</dt><dd>{gameSourceLabel(infoTile.game)} game</dd>
+          <dt>{steam ? "App ID" : "Game ID"}</dt><dd>{infoTile.game.source_id}</dd>
+          {#if steam}
+            <dt>Installed in</dt><dd>{infoTile.game.library_path}/steamapps/common/{infoTile.game.installdir}</dd>
+          {:else if infoTile.game.installdir}
+            <dt>Installed in</dt><dd>{infoTile.game.installdir}</dd>
+          {/if}
           <dt>Last played</dt><dd>{fmtPlayed(infoTile.game.last_played)}</dd>
           <dt>Status</dt><dd>{infoTile.game.installed ? "Installed" : "Not installed"}</dd>
         </dl>
         <div class="confirm-btns">
-          <button class="cbtn danger" onclick={() => { const t = infoTile; infoOpen = false; if (t) launchTile(t); }}>▶ Launch</button>
-          <button class="cbtn" onclick={() => { if (infoTile?.kind === "game") api.gameProperties(infoTile.game.appid).catch((e) => reportError("Couldn't open Steam properties", e)); }}>Steam properties</button>
+          <button class="cbtn danger" class:padfocus={infoFocus === 0} onmouseenter={() => (infoFocus = 0)} onclick={infoLaunch}>▶ Launch</button>
+          {#if steam}
+            <button class="cbtn" class:padfocus={infoFocus === 1} onmouseenter={() => (infoFocus = 1)} onclick={infoProperties}>Steam properties</button>
+          {/if}
         </div>
-        <p class="phint">Steam properties opens Steam (for launch options / verify). Esc/◯ close.</p>
+        {#if steam}
+          <p class="phint">Steam properties opens Steam (for launch options / verify). ←→ select · ✕ choose · ◯ close</p>
+        {:else}
+          <p class="phint">✕ launch · ◯ close</p>
+        {/if}
       {:else}
         <h2 id="dlg-info">{infoTile.app.name}</h2>
         <dl class="infogrid">
@@ -1497,9 +1638,9 @@
           <dt>Source</dt><dd>{appSource(infoTile.app)}</dd>
         </dl>
         <div class="confirm-btns">
-          <button class="cbtn danger" onclick={() => { const t = infoTile; infoOpen = false; if (t) launchTile(t); }}>▶ Launch</button>
+          <button class="cbtn danger padfocus" onclick={infoLaunch}>▶ Launch</button>
         </div>
-        <p class="phint">Esc/◯ close · □/F favorite</p>
+        <p class="phint">✕ launch · ◯ close</p>
       {/if}
     </Modal>
   {/if}
@@ -1511,7 +1652,7 @@
         {#each POWER as p, i}
           <button type="button" class="crow" class:focused={i === powerFocus} onmouseenter={() => (powerFocus = i)} onclick={() => { powerFocus = i; powerActivate(); }}>
             <span class="cicon" style="background:#22304a"><Icon name={p.icon} /></span>
-            <span class="cname">{p.key === "exit" && inSession ? "Log out" : p.label}</span>
+            <span class="cname">{powerLabel(p)}</span>
           </button>
         {/each}
       </div>
@@ -1522,7 +1663,10 @@
   {#if confirmAct}
     <Modal labelledby="dlg-confirm" backdropLabel="Cancel" showClose={false} onclose={() => (confirmAct = null)}>
       <h2 id="dlg-confirm">{confirmAct.label}?</h2>
-      <p class="wlead">This will {confirmAct.key === "reboot" ? "restart" : "shut down"} the computer.</p>
+      <p class="wlead">
+        {#if confirmAct.key === "exit"}This will close OmniDeck{inSession ? " and end the session" : ""}.
+        {:else}This will {confirmAct.key === "reboot" ? "restart" : "shut down"} the computer.{/if}
+      </p>
       <div class="confirm-btns">
         <button class="cbtn" onclick={() => (confirmAct = null)}>Cancel</button>
         <button class="cbtn danger" onclick={doConfirm}>{confirmAct.label}</button>
@@ -1560,13 +1704,26 @@
       <ul>
         {#each Object.entries(bootErrors) as [key, msg] (key)}<li>{msg}</li>{/each}
       </ul>
-      <button class="boot-retry" onclick={retryBoot}>Retry (F5)</button>
+      <button class="boot-retry" onclick={retryBoot}>Retry (Start / F5)</button>
     </div>
   {/if}
 
   <footer>
-    <span class="fdiag"><button class="fpsbtn" title="frame rate (current · avg · low · high) — click to reset lo/hi" onclick={resetFpsStats}>fps {fps} · avg {fpsAvg} · lo {fpsLo > 999 ? "—" : fpsLo} · hi {fpsHi}</button> · {cap?.tier ?? "?"}</span>
-    <span class="fhints"><b>Enter/✕</b> select · <b>Esc/◯</b> back · <button class="fhelp" onclick={() => { holdStop(); helpOpen = true; }}><b>?</b> help</button></span>
+    {#if diagnostics}
+      <button class="fpsbtn" title="Webview frames · click to reset" onclick={resetFpsStats}>{fps} fps · avg {fpsAvg} · lo {fpsLo > 999 ? "—" : fpsLo} · hi {fpsHi} · {cap?.tier ?? "?"}</button>
+    {:else if catId !== "settings" && itemCount}
+      <span class="position"><b>{String(focus + 1).padStart(2, "0")}</b><span class="track"><span style:width={`${100 * (focus + 1) / itemCount}%`}></span></span>{String(itemCount).padStart(2, "0")}</span>
+    {/if}
+    <div class="fhints">
+      {#if itemCount}
+        <button title="Enter" onclick={activate}><b><Icon name="cross" /></b>{catId === "settings" ? "Select" : "Open"}</button>
+        {#if catId !== "settings" && !diagnostics}
+          <button title="F" onclick={favCurrent}><b><Icon name="square" /></b>{isFav(items[focus].id) ? "Unfavorite" : "Favorite"}</button>
+          <button title="I" onclick={showInfo}><b class="shoulder">R1</b>Info</button>
+        {/if}
+      {/if}
+      <button title="F1" onclick={() => { holdStop(); helpOpen = true; }}><b>?</b>Controls</button>
+    </div>
   </footer>
 </main>
 
@@ -1593,10 +1750,12 @@
     position: relative; height: 100vh; box-sizing: border-box; display: flex; flex-direction: column;
     color: #eef2f8; font-family: "Inter", system-ui, sans-serif; overflow: hidden;
     --scale: 1.08;
-    /* base sizes are viewport-aware (clamp) so a small window degrades gracefully;
-       at full-screen they hit the rem cap, so the primary use is unchanged. */
-    --cw: calc(clamp(4.2rem, 8.5vw, 7rem) * var(--scale));
-    --ih: calc(clamp(2.8rem, 5.2vh, 4.4rem) * var(--scale));
+    --axis: calc(2.55 * var(--cw));
+    --cw: clamp(8vw, 10.8vh * var(--scale), (100vw - 2vw * var(--overscan)) / 9.25);
+    --ih: clamp(54px, 5.45vh * var(--scale), 14vh);
+    --thumb: calc(var(--ih) * .72);
+    --ease: cubic-bezier(.22,.75,.25,1);
+    --shine: color-mix(in srgb, var(--accent) 35%, white);
   }
   /* TV safe-area inset (--overscan = % per edge, from settings.overscan_pct or the live
      calibration preview): shrink the whole UI into the safe rect. The transform makes
@@ -1618,49 +1777,70 @@
   /* sharp art; dark only under the item list (left), clear on the right so the art reads */
   .xbg-fade { position: absolute; inset: 0; z-index: 0; background: linear-gradient(90deg, #05070bfa 0%, #05070bf0 26%, #05070b9e 55%, #05070b33 100%), linear-gradient(180deg, #05070b59 0%, transparent 32%, #05070b99 100%); }
   /* solid-color mode: only a light left-edge darken for item legibility, color shows elsewhere */
-  .xbg-fade.dim { background: linear-gradient(90deg, #00000066 0%, transparent 55%); }
+  .xbg-fade.dim { background: radial-gradient(ellipse 41% 62% at 37% 60%, #0008, transparent), linear-gradient(transparent 68%, #0006); }
   header, .xmb, .toast, footer { position: relative; z-index: 2; }
 
-  header { display: flex; align-items: center; justify-content: space-between; padding: 1.8vh 2.4vw 1vh; }
-  .brand { font-size: clamp(20px, 2.4vw, 36px); font-weight: 800; letter-spacing: 3px; color: var(--accent); }
-  .meta { display: flex; gap: 10px; align-items: center; }
-  .clock { color: var(--text-soft); font-weight: 700; font-variant-numeric: tabular-nums; font-size: calc(clamp(13px, 1.5vw, 19px) * var(--scale)); margin-right: 4px; }
-  .badge { background: #121a2b99; border: 1px solid #25324d; border-radius: 999px; padding: 5px 14px; color: var(--text-muted); font-size: clamp(11px, 1.2vw, 14px); }
-  .gear { cursor: pointer; font-size: 1.05em; line-height: 1; }
-
-  .xmb { flex: 1; position: relative; min-height: 0; }
-  /* horizontal category axis */
-  .xcats { position: absolute; top: 16%; left: 0; display: flex; gap: 0; will-change: transform; transition: transform .16s cubic-bezier(.2,.7,.2,1); }
-  .xcat { width: var(--cw); flex: 0 0 var(--cw); background: none; border: 0; color: #8392ab; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 8px; position: relative; }
-  .xcat .xcicon { font-size: calc(clamp(28px, 3.2vw, 46px) * var(--scale)); opacity: .55; transition: opacity .2s, transform .2s; }
-  .xcat.sel .xcicon { opacity: 1; transform: scale(1.45); filter: drop-shadow(0 0 18px color-mix(in srgb, var(--accent) 70%, transparent)); }
-  .xclabel { position: absolute; top: calc(4.2rem * var(--scale)); white-space: nowrap; color: #fff; font-weight: 700; font-size: calc(clamp(14px, 1.5vw, 20px) * var(--scale)); }
-
-  /* vertical item cascade, focused item parked at the cross line */
-  /* Anchor the list below the category label using the SAME rem*scale unit the label
-     uses (.xclabel sits at 4.2rem*scale), so they never collide on short viewports
-     (720p, or a 1280x800 handheld). A bare 34% clipped the top icon at small heights. */
-  .xitems-wrap { position: absolute; top: calc(16% + 7rem * var(--scale)); left: 30vw; right: 4vw; bottom: 0; overflow: hidden; }
-  .xitems { display: flex; flex-direction: column; gap: 0; will-change: transform; transition: transform .12s cubic-bezier(.2,.7,.2,1); }
-  .xpad { flex: 0 0 auto; } /* offset spacer for rows above the rendered window */
-  .xitem { height: var(--ih); display: flex; align-items: center; gap: 1rem; background: none; border: 0; color: #c2cbdb; cursor: pointer; text-align: left; opacity: .42; transition: opacity .12s, transform .12s; padding: 0 10px; border-radius: 12px; }
-  .xitem.near { opacity: .72; }
-  .xitem.focused { opacity: 1; transform: translateX(14px) scale(1.2); transform-origin: left center; }
+  header, footer { display: flex; align-items: center; justify-content: space-between; padding: 0 4vw; }
+  header { height: 10vh; min-height: 48px; }
+  .brand { display: flex; align-items: center; gap: .6em; font-size: max(16px, 2.55vh); font-weight: 750; letter-spacing: .18em; }
+  .brand :global(svg) { color: var(--accent); }
+  .meta { display: flex; align-items: center; gap: .7vw; font-size: max(19px, 2.85vh); }
+  .clock, .gear { color: inherit; border: none; background: none; cursor: pointer; font: inherit; }
+  .clock { font-weight: 550; font-variant-numeric: tabular-nums; margin-left: .5em; padding: 0 0 0 1em; border-left: 1px solid #93a4c477; }
+  .gear { display: grid; place-items: center; width: 1.65em; height: 1.65em; padding: 0; border-radius: 50%; color: var(--text-soft); }
+  .gear:hover, .gear:focus-visible { background: color-mix(in srgb, var(--accent) 25%, transparent); color: inherit; }
+  .xmb { flex: 1; min-height: 0; --rail-top: 10%; --icon-size: min(var(--cw) * .43, 7.8vh); }
+  .xcats { position: absolute; top: var(--rail-top); left: 0; display: flex; transition: transform 165ms var(--ease); }
+  .xcat {
+    flex: 0 0 var(--cw); width: var(--cw); padding: 0; background: none; border: 0;
+    cursor: pointer; display: grid; justify-items: center; gap: 2vh; color: var(--text-soft);
+    opacity: .62; transition: opacity 130ms;
+  }
+  .xcicon { display: grid; place-items: center; font-size: var(--icon-size); transition: transform 165ms var(--ease); }
+  .xcicon :global(svg) { stroke-width: 1.65; }
+  .xcat.sel, .xcat:hover { opacity: 1; color: inherit; }
+  .xcat.sel .xcicon { transform: scale(1.32); filter: drop-shadow(0 0 1.2vh color-mix(in srgb, var(--accent) 60%, transparent)); }
+  .xclabel { white-space: nowrap; font-weight: 550; font-size: min(1.18vw, 2.15vh); }
+  .sel .xclabel { font-weight: 700; }
+  .xitems-wrap {
+    position: absolute; top: calc(var(--rail-top) + var(--icon-size) + 8vh); bottom: 0; overflow: hidden;
+    left: calc(var(--axis) - var(--thumb) / 2 - 1.6vh); right: 4vw;
+  }
+  .cascade { mask-image: linear-gradient(black 79%, transparent); }
+  main:has(:global(.waves.limited)) .xbg-fade.dim { background: none; }
+  main:has(:global(.waves.limited)) .cascade { mask-image: none; }
+  main:has(:global(.waves.limited)) .xcat.sel .xcicon { filter: none; }
+  .xitems { display: flex; flex-direction: column; transition: transform 110ms var(--ease); }
+  .xitems:global(.jump), .xcats:global(.jump) { transition-duration: 0s; }
+  .xpad { flex: none; }
+  .xitem {
+    box-sizing: border-box; height: var(--ih); flex: none; display: flex; align-items: center;
+    gap: calc(var(--ih) * .32); padding: 0 1.6vh; border: 0; text-align: left; background: none;
+    color: var(--text-soft); opacity: .55; cursor: pointer; transition: opacity 110ms; border-radius: .7vh;
+  }
+  .xitem.near { opacity: .82; }
+  .xitem.focused, .xitem:hover { opacity: 1; color: inherit; }
   .xitem.editing { background: color-mix(in srgb, var(--accent) 16%, transparent); }
-  .xthumb { width: calc(3.1rem * var(--scale)); height: calc(3.1rem * var(--scale)); border-radius: 10px; flex: 0 0 auto; overflow: hidden; display: grid; place-items: center; background: #1a2233; box-shadow: 0 4px 14px #0007; }
-  /* Settings section headers: one row slot (the column transform positions by focus × --ih),
-     label aligned with row names via an invisible thumb-width spacer. */
+  .xthumb {
+    width: var(--thumb); height: var(--thumb); border-radius: 20%; flex: none; overflow: hidden;
+    display: grid; place-items: center; background: var(--surface-card); font-size: calc(var(--thumb) * .39);
+    box-shadow: 0 .3vh 1vh #0004; transition: transform 110ms var(--ease);
+  }
+  .xthumb.settings { color: var(--text-soft); font-size: calc(var(--thumb) * .5); background: color-mix(in srgb, var(--text-soft) 9%, transparent); }
   .xthumb.hollow { background: none; box-shadow: none; }
-  .xitem.xshead { opacity: 1; cursor: default; align-items: flex-end; padding-bottom: 6px; }
-  .xsheadlbl { color: var(--text-label); font-size: clamp(11px, 1.1vw, 13px); text-transform: uppercase; letter-spacing: 2px; font-weight: 700; }
+  .xitem.xshead { opacity: 1; cursor: default; align-items: flex-end; padding-bottom: .5vh; }
+  .xsheadlbl { color: var(--text-muted); font-size: max(12px, 1.9vh); text-transform: uppercase; letter-spacing: .14em; font-weight: 700; }
   .xthumb img { width: 100%; height: 100%; object-fit: cover; }
-  .xthumb img.appicon { object-fit: contain; padding: 18%; box-sizing: border-box; }
-  .xthumb .xemoji { font-size: calc(1.5rem * var(--scale)); }
-  .xitem.focused .xthumb { box-shadow: 0 0 0 2px var(--accent), 0 8px 24px #000a; }
-  .xname { font-size: calc(clamp(16px, 1.7vw, 24px) * var(--scale)); font-weight: 600; display: flex; align-items: center; gap: 10px; }
-  .xitem.focused .xname { font-weight: 800; }
-  .xname .xsub { color: var(--accent); font-weight: 700; font-size: .8em; }
-  .xfav { font-size: .8em; }
+  .xthumb img.appicon { object-fit: contain; padding: 14%; box-sizing: border-box; }
+  .focused .xthumb { transform: scale(1.14); box-shadow: 0 0 0 .22vh var(--shine), 0 0 1.2vh color-mix(in srgb, var(--accent) 55%, transparent); }
+  .xtitle { position: relative; min-width: 0; width: 78%; transform-origin: left; transition: transform 110ms var(--ease); }
+  .focused .xtitle { transform: translateY(calc(var(--ih) * -.14)) scale(1.22); }
+  .xname { min-width: 0; display: flex; align-items: center; gap: .45em; font-size: clamp(17px, var(--ih) * .36, 4vh); font-weight: 500; letter-spacing: -.025em; }
+  .title-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .focused .xname { font-weight: 700; }
+  .source { position: absolute; left: 0; top: 100%; font-size: max(12px, var(--ih) * .18); color: var(--text-soft); font-weight: 500; margin-top: .12em; }
+  .xname .xsub { color: var(--shine); font-weight: 600; font-size: .8em; }
+  .xfav { display: inline-flex; color: #ffd27d; font-size: .76em; }
   .swatch { width: 30px; height: 18px; border-radius: 5px; display: inline-block; border: 1px solid #ffffff44; }
   .numedit { width: 5em; background: var(--surface-card); border: 1px solid var(--accent); color: #fff; border-radius: 7px; padding: 2px 8px; font-size: .8em; font-weight: 700; }
   .textedit { width: 18em; max-width: 40vw; background: var(--surface-card); border: 1px solid var(--accent); color: #fff; border-radius: 7px; padding: 2px 8px; font-size: .8em; }
@@ -1674,7 +1854,7 @@
   .numedit:focus-visible, .textedit:focus-visible,
   .badge:focus-visible, .fpsbtn:focus-visible,
   .xcat:focus-visible, .xitem:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .xempty { position: absolute; top: calc(16% + 7rem * var(--scale)); left: 30vw; right: 4vw; color: #8a96ab; font-size: clamp(15px, 1.8vw, 22px); }
+  .xempty { padding: 1.6vh; color: var(--text-soft); font-size: max(16px, 2.8vh); }
   .xempty b { color: var(--accent); }
 
   /* z-index 70: toasts are transient alerts and must clear every overlay — the deck (40/41),
@@ -1701,9 +1881,9 @@
   .cwheel::-webkit-color-swatch-wrapper { padding: 0; }
   .cwheel::-webkit-color-swatch { border: none; border-radius: 4px; }
 
-  .infogrid { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 6px 0 8px; }
-  .infogrid dt { color: var(--text-dim); font-size: clamp(12px, 1.2vw, 14px); font-weight: 700; }
-  .infogrid dd { margin: 0; color: #dde5f0; font-size: clamp(12px, 1.3vw, 15px); word-break: break-word; }
+  .infogrid { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .65em 1.5em; margin: .25em 0; align-items: baseline; }
+  .infogrid dt { color: var(--text-muted); font-size: .94em; font-weight: 600; }
+  .infogrid dd { margin: 0; overflow-wrap: anywhere; }
   /* .confirm-btns / .cbtn moved to the shared modal vocabulary in $lib/Modal.svelte
      (the info + confirm dialogs here and LauncherForm all draw from it); .frow lives
      in $lib/LauncherForm.svelte. */
@@ -1711,39 +1891,47 @@
   /* wizard styles live in $lib/Wizard.svelte; .wlead stays — the confirm modal uses it too */
   .wlead { margin: 0; color: #aab6c9; font-size: clamp(15px, 1.7vw, 21px); max-width: 34em; line-height: 1.5; }
 
-  footer { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 7px 2.4vw; color: #8a96ab; font-size: clamp(10px, 0.95vw, 13px); border-top: 1px solid #141d2e44; background: #05070b66; }
-  footer b { color: #93a0b6; font-weight: 600; }
-  .fdiag { opacity: 0.75; }
-  .fhints { white-space: nowrap; }
-  .fhelp { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; }
-  .fhelp:hover b, .fhelp:hover { color: var(--accent); }
-  .fhelp:focus { outline: none; }
-  .fhelp:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  footer { height: 9vh; min-height: 42px; font-size: max(13px, 2.15vh); color: var(--text-soft); gap: 1em; }
+  .position, .fhints, .fhints button { display: flex; align-items: center; }
+  .position { gap: .8em; font-variant-numeric: tabular-nums; }
+  .track { width: 6vw; background: #8392ab55; }
+  .track span { display: block; min-width: 2px; height: max(2px, .25vh); background: var(--accent); }
+  .fhints { margin-left: auto; gap: 2vw; }
+  .fhints button { padding: .25em 0; gap: .58em; border: 0; background: none; cursor: pointer; color: inherit; font: inherit; font-weight: 550; }
+  .fhints b { display: grid; place-items: center; border: .085em solid; border-radius: 50%; width: 1.32em; height: 1.32em; }
+  .fhints .shoulder { font-size: .85em; width: 1.9em; border-radius: .45em; }
+  .fhints button:hover, .clock:hover { color: var(--accent); }
+  @media (max-aspect-ratio: 5/4) {
+    .fhints button[title="F"], .fhints button[title="I"] { display: none; }
+    .xmb { --axis: 18vw; --cw: 14vw; }
+    .xclabel { font-size: 1.8vw; }
+  }
   .fpsbtn { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 0; font-variant-numeric: tabular-nums; }
   .fpsbtn:hover { color: var(--accent); }
 
   /* --- Now Playing transport overlay (controller-reachable media/app controls) --- */
-  .np-scrim { position: fixed; inset: 0; z-index: 44; background: rgba(3,5,11,0.72); border: 0; }
+  .np-scrim { position: fixed; inset: 0; z-index: 44; background: radial-gradient(ellipse 58% 44%, #080d19 36%, #03050bbd); border: 0; }
   .np-transport { position: fixed; inset: 0; z-index: 45; display: flex; flex-direction: column;
-    align-items: center; justify-content: center; gap: 22px; pointer-events: none; }
+    align-items: center; justify-content: center; gap: 1.25em; pointer-events: none;
+    font-size: clamp(2.5vh, min(2vh, 1.1vw) * var(--scale), 4vh); }
   .np-t-title { pointer-events: none; color: #fff; font-weight: 700; max-width: 80vw; text-align: center;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(22px * var(--scale)); }
-  .np-t-sub { color: var(--text-muted); font-weight: 500; }
-  .np-t-row { display: flex; gap: 18px; pointer-events: auto; }
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .np-t-sub { color: #beccdf; font-weight: 500; }
+  .np-t-row { display: flex; gap: .6em; pointer-events: auto; }
   .np-t-btn { display: flex; align-items: center; justify-content: center;
-    width: calc(72px * var(--scale)); height: calc(72px * var(--scale)); border-radius: 18px;
+    width: min(2.8em, 11vw); aspect-ratio: 1; padding: 0; border-radius: .42em;
     border: 2px solid rgba(255,255,255,0.10); background: linear-gradient(160deg, #141a26, #0c1119);
-    color: #e7ecf6; cursor: pointer; font-size: calc(28px * var(--scale));
+    color: #e7ecf6; cursor: pointer; font-size: 1.2em;
     transition: transform .16s cubic-bezier(.2,.7,.2,1), border-color .16s, box-shadow .16s; }
-  .np-t-btn.sel { transform: translateY(-8px) scale(1.08); border-color: var(--accent);
-    box-shadow: 0 16px 44px color-mix(in srgb, var(--accent) 45%, transparent); }
-  .np-t-hint { pointer-events: none; color: #8a94a6; font-size: calc(14px * var(--scale)); letter-spacing: .02em; }
+  .np-t-btn.sel { transform: translateY(-.15em) scale(1.08); border-color: var(--shine);
+    box-shadow: 0 0 0 .06em var(--accent), 0 .3em .9em color-mix(in srgb, var(--accent) 45%, transparent); }
+  .np-t-hint { pointer-events: none; color: #cdd7e6; font-size: max(2.1vh, .68em); letter-spacing: .02em; margin: 0; }
   @media (prefers-reduced-motion: reduce) { .np-t-btn { transition: none !important; } }
 
   /* Respect reduced-motion: stop the looping Now-Playing spinner/EQ and the XMB slide/scale
      transitions for vestibular-sensitive users (the UI stays fully functional, just static).
      (The deck switcher's own reduced-motion rule lives in DeckSwitcher.svelte.) */
   @media (prefers-reduced-motion: reduce) {
-    .xcats, .xitems, .xbg, .xitem, .xcat .xcicon { transition: none !important; }
+    .xcats, .xitems, .xbg, .xitem, .xcat, .xcicon, .xthumb, .xtitle { transition: none !important; }
   }
 </style>

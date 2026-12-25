@@ -11,15 +11,18 @@
 //      user already paired the shim, OmniDeck adopts the same server + token, zero setup.
 //
 // Secrets: the token lives in config.toml (same plaintext, single-user posture as
-// steamgriddb_key), is sent as an `X-Emby-Token` header (not in URLs) for API calls — the
-// mpv stream included, via `--http-header-fields` — and is NEVER logged or echoed to the
-// webview (get_config blanks it; posters go through the rooted omnideck:// protocol so the
-// frontend never sees an authenticated URL). Keeping the token out of the URL keeps it out
-// of URL-shaped surfaces (mpv's log/OSD/IPC, watch-later state, HTTP access logs); the mpv
-// argv itself is still visible in the local process list, accepted for v1 like the rest of
-// the single-user threat model.
+// steamgriddb_key), is sent as an `Authorization: MediaBrowser Token="…"` header (never in a
+// URL) and is NEVER logged or echoed to the webview (get_config blanks it; posters go through
+// the rooted omnideck:// protocol so the frontend never sees an authenticated URL). mpv reads
+// the same header from an owner-only file (`mpv_login_file`), so the token is neither on its
+// command line, where every process list shows it, nor in its log/OSD/IPC, watch-later state
+// or the server's access log.
+//
+// That header is the only login Jellyfin 12 accepts: `X-Emby-Token`, `api_key=` and the `Emby`
+// scheme are legacy there and off by default. 10.x takes it as well.
+use reqwest::header::{HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, RwLock};
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -76,7 +79,11 @@ pub struct MediaSections {
 pub struct MediaServerConfig {
     pub kind: String,  // "" | "jellyfin"  (emby/plex are future impls of the same shape)
     pub url: String,   // http(s)://host[:port]
-    pub token: String, // Jellyfin API key or user access token; blanked over IPC
+    pub token: String, // a user's access token or a Jellyfin API key; blanked over IPC
+    /// Whose library to show. Only needed when `token` is an API key: a key belongs to no
+    /// user, so the server cannot tell us. It is the `userId=` in the address bar when you
+    /// open the user under Dashboard > Users.
+    pub user_id: String,
     pub prefer_mpv: bool,
     /// Extra mpv flags for direct-play, e.g. `["--include=~/.config/jellyfin-mpv-shim/mpv.conf"]`
     /// to reuse an existing profile set (VapourSynth interpolation/denoise, keybinds).
@@ -110,6 +117,7 @@ impl Default for MediaServerConfig {
             kind: String::new(),
             url: String::new(),
             token: String::new(),
+            user_id: String::new(),
             prefer_mpv: false,
             mpv_args: Vec::new(),
             auto_profiles: true,
@@ -139,7 +147,11 @@ impl MediaServerConfig {
 
 pub struct JellyfinServer {
     base: String,
-    token: String,
+    /// The whole `Authorization` value. Marked sensitive, so its Debug output is hidden.
+    auth: HeaderValue,
+    /// Where the server really answers, when `base` turned out to redirect (http to https).
+    /// mpv gets this one: it drops the login on a redirect to another port.
+    direct_base: OnceLock<String>,
     user_id: OnceLock<String>, // resolved lazily via /Users/Me; only SUCCESSES are cached
     preknown_user: Option<String>,
 }
@@ -150,6 +162,18 @@ pub struct JellyfinServer {
 /// strings, and these ids are interpolated straight into URLs.
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// The login header for `token`, or None if this cannot be a Jellyfin token (they are hex).
+/// The charset is what keeps it a single value in the header and in mpv's comma-separated list.
+fn auth_header(token: &str) -> Option<HeaderValue> {
+    let ok = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.');
+    if token.is_empty() || !token.bytes().all(ok) {
+        return None;
+    }
+    let mut value = HeaderValue::from_str(&format!("MediaBrowser Token=\"{token}\"")).ok()?;
+    value.set_sensitive(true);
+    Some(value)
 }
 
 /// Cached resolution: outer `None` = "not resolved yet / invalidated", inner `None` =
@@ -183,12 +207,12 @@ pub fn invalidate() {
 fn resolve() -> Option<Arc<JellyfinServer>> {
     let ms = crate::config::load_or_create().media_server;
     if ms.kind == "jellyfin" && !ms.url.is_empty() && !ms.token.is_empty() {
-        return Some(Arc::new(JellyfinServer {
-            base: ms.url.trim_end_matches('/').to_string(),
-            token: ms.token,
-            user_id: OnceLock::new(),
-            preknown_user: None,
-        }));
+        let user = Some(ms.user_id.trim().to_string()).filter(|u| !u.is_empty());
+        let srv = JellyfinServer::new(&ms.url, ms.token.trim(), user);
+        if srv.is_none() {
+            tracing::warn!("media: [media_server] token has characters no Jellyfin token has");
+        }
+        return srv.map(Arc::new);
     }
     shim_pairing().map(Arc::new)
 }
@@ -203,26 +227,41 @@ fn shim_pairing() -> Option<JellyfinServer> {
         .iter()
         .find(|s| s.get("connected").and_then(|c| c.as_bool()).unwrap_or(false))
         .or_else(|| servers.first())?;
-    let base = s.get("address")?.as_str()?.trim_end_matches('/').to_string();
-    let token = s.get("AccessToken")?.as_str()?.to_string();
-    if !base.starts_with("http") || token.is_empty() {
+    let base = s.get("address")?.as_str()?;
+    if !base.starts_with("http") {
         return None;
     }
-    tracing::info!("media: adopted jellyfin-mpv-shim pairing for {base}");
-    Some(JellyfinServer {
-        base,
-        token,
-        user_id: OnceLock::new(),
-        preknown_user: s.get("UserId").and_then(|u| u.as_str()).map(str::to_string),
-    })
+    let user = s.get("UserId").and_then(|u| u.as_str()).map(str::to_string);
+    let srv = JellyfinServer::new(base, s.get("AccessToken")?.as_str()?, user)?;
+    tracing::info!("media: adopted jellyfin-mpv-shim pairing for {}", srv.base);
+    Some(srv)
 }
 
 impl JellyfinServer {
+    fn new(base: &str, token: &str, preknown_user: Option<String>) -> Option<Self> {
+        Some(JellyfinServer {
+            base: base.trim_end_matches('/').to_string(),
+            auth: auth_header(token)?,
+            direct_base: OnceLock::new(),
+            user_id: OnceLock::new(),
+            preknown_user,
+        })
+    }
+
     async fn get(&self, path: &str) -> Result<serde_json::Value, String> {
-        let url = format!("{}{path}", self.base);
-        let resp = self.send(reqwest::Method::GET, &url).await?;
-        if !resp.status().is_success() {
-            return Err(format!("media server: HTTP {} on {path}", resp.status()));
+        let resp = self.send(reqwest::Method::GET, path).await?;
+        match resp.status().as_u16() {
+            200..=299 => {}
+            401 => {
+                return Err(format!(
+                    "media server: login refused (HTTP 401 on {path}). The token is wrong or was revoked"
+                ))
+            }
+            // What Jellyfin answers here for a key without a user, in every version.
+            400 if path == "/Users/Me" => {
+                return Err("media server: this token is an API key, which belongs to no user. Set user_id in [media_server] as well".into())
+            }
+            _ => return Err(format!("media server: HTTP {} on {path}", resp.status())),
         }
         resp.json().await.map_err(|e| format!("media server: bad JSON: {e}"))
     }
@@ -231,41 +270,24 @@ impl JellyfinServer {
     /// box's wifi/DNS can blip, and a single retry turns a spurious empty section into a normal
     /// load. HTTP status errors are deterministic and are NOT retried.
     ///
-    /// Retrying is only safe because every verb this sends is idempotent: GET reads, and
-    /// `PlayedItems` POST/DELETE set an *absolute* watched state rather than incrementing a
-    /// counter, so a replayed request lands on the same result. Keep that true of anything
-    /// added here — a non-idempotent verb would be double-applied by the retry.
-    async fn send(&self, method: reqwest::Method, url: &str) -> Result<reqwest::Response, String> {
-        let once = || {
-            crate::http::client()
-                .request(method.clone(), url)
-                .header("X-Emby-Token", &self.token)
-                .send()
-        };
+    /// Retrying, and repeating the verb behind a redirect (`http::server_send`), is only safe
+    /// because every verb this sends is idempotent: GET reads, and `PlayedItems` POST/DELETE set
+    /// an *absolute* watched state rather than incrementing a counter, so a replayed request
+    /// lands on the same result. Keep that true of anything added here — a non-idempotent verb
+    /// would be double-applied by the retry.
+    async fn send(&self, method: reqwest::Method, path: &str) -> Result<reqwest::Response, String> {
+        let url = format!("{}{path}", self.base);
+        let once = || crate::http::server_send(method.clone(), &url, &self.auth, HeaderMap::new());
         let resp = match once().await {
-            Ok(r) => r,
-            Err(e) if e.is_timeout() || e.is_connect() => {
+            Err(e) if e.is_transient() => {
                 tracing::debug!("media server: transient error on {url}, retrying once: {e}");
-                once().await.map_err(|e| format!("media server unreachable: {e}"))?
+                once().await
             }
-            Err(e) => return Err(format!("media server unreachable: {e}")),
-        };
-        // The shared client follows redirects, and a 301/302/303 hop rewrites the method
-        // to GET (reqwest's standard redirect behaviour). Reads tolerate that — an
-        // http→https reverse proxy keeps every browse working — but it silently turns a
-        // mutating verb into a no-op read of the redirect target. Fail loudly instead of
-        // letting the read path and the write path diverge exactly where the couch can't
-        // see it: the base URL is a configured known host, so a redirect here means the
-        // config points at the wrong address.
-        if method != reqwest::Method::GET {
-            let requested = reqwest::Url::parse(url)
-                .map_err(|e| format!("media server: bad URL {url}: {e}"))?;
-            if *resp.url() != requested {
-                return Err(format!(
-                    "media server: {method} was redirected to {} (redirects downgrade it to GET, so the change was NOT applied) — point media_server.url at the server's canonical address",
-                    resp.url()
-                ));
-            }
+            r => r,
+        }
+        .map_err(|e| e.to_string())?;
+        if let Some(b) = resp.url().as_str().strip_suffix(path).filter(|b| *b != self.base) {
+            let _ = self.direct_base.set(b.to_string());
         }
         Ok(resp)
     }
@@ -407,7 +429,7 @@ impl JellyfinServer {
             ));
         }
         let (method, path) = played_request(&user, id, played);
-        let resp = self.send(method, &format!("{}{path}", self.base)).await?;
+        let resp = self.send(method, &path).await?;
         if !resp.status().is_success() {
             return Err(format!("media server: HTTP {} marking watched", resp.status()));
         }
@@ -448,17 +470,36 @@ impl JellyfinServer {
 
     /// Direct-play URL for mpv. `static=true` asks the server for the untranscoded file —
     /// the whole point: mpv + hwdec does the 4K work, not a server transcode. Carries NO
-    /// credential: callers must authenticate with the `X-Emby-Token` header (see `token()`),
-    /// which keeps the token out of URL-shaped surfaces (module comment).
+    /// credential: the caller sends `auth()` or gives mpv `mpv_login_file()` with it.
     pub fn stream_url(&self, id: &str) -> String {
-        format!("{}/Videos/{id}/stream?static=true", self.base)
+        let base = self.direct_base.get().unwrap_or(&self.base);
+        format!("{base}/Videos/{id}/stream?static=true")
     }
 
-    /// The raw token, for callers that hand `stream_url()` to an external player and must
-    /// pass the `X-Emby-Token` auth alongside it (mpv `--http-header-fields`, the CLI's
-    /// debug probe). Don't log it, don't put it in a URL.
-    pub fn token(&self) -> &str {
-        &self.token
+    /// The `Authorization` value for a request to this server. Don't log it.
+    pub fn auth(&self) -> &HeaderValue {
+        &self.auth
+    }
+
+    /// Write the login for mpv to an owner-only file and return its path, for `--include`.
+    /// On the command line every process list and pasted diagnostics would show the token.
+    /// The file goes to the runtime directory (memory, gone at logout), or next to config.toml,
+    /// which holds the same secret with the same mode.
+    pub fn mpv_login_file(&self) -> Result<PathBuf, String> {
+        let dir = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .filter(|d| d.is_dir())
+            .or_else(|| Some(crate::config::config_base()?.join("omnideck")))
+            .ok_or("no place for mpv's login file")?;
+        self.write_mpv_login(&dir.join("omnideck-mpv-login.conf"))
+    }
+
+    fn write_mpv_login(&self, path: &Path) -> Result<PathBuf, String> {
+        let auth = self.auth.to_str().map_err(|e| e.to_string())?;
+        let text = format!("http-header-fields=Authorization: {auth}\n");
+        crate::config::write_atomic_with(path, text.as_bytes(), crate::config::WriteMode::Sealed)
+            .map_err(|e| format!("could not write mpv's login file: {e}"))?;
+        Ok(path.to_path_buf())
     }
 
     /// The server base URL (scheme://host[:port], no trailing slash) — the trust anchor
@@ -480,7 +521,7 @@ impl JellyfinServer {
         if !valid_id(id) {
             return None;
         }
-        crate::artwork_cache::get(&self.poster_url(id), Some(("X-Emby-Token", &self.token))).await
+        crate::artwork_cache::get(&self.poster_url(id), Some(&self.auth)).await
     }
 
     /// Warm the poster cache for `ids` in the background (artwork_cache::prefetch, 4
@@ -488,8 +529,7 @@ impl JellyfinServer {
     /// tiles scroll into view — no pop-in on the next cold boot either.
     pub fn prefetch_posters(self: &Arc<Self>, ids: impl IntoIterator<Item = String>) {
         let urls: Vec<String> = ids.into_iter().map(|id| self.poster_url(&id)).collect();
-        let auth = Some(("X-Emby-Token".to_string(), self.token.clone()));
-        crate::artwork_cache::prefetch(urls, auth, 4);
+        crate::artwork_cache::prefetch(urls, Some(self.auth.clone()), 4);
     }
 }
 
@@ -568,19 +608,162 @@ fn items_of(v: &serde_json::Value) -> Vec<MediaItem> {
 #[cfg(test)]
 mod tests {
     use super::{
-        is_container, items_of, played_request, ticks_to_secs, valid_id, JellyfinServer,
-        MediaServerConfig,
+        auth_header, is_container, items_of, played_request, ticks_to_secs, valid_id,
+        JellyfinServer, MediaServerConfig,
     };
+    use std::sync::{Arc, Mutex};
+
+    type Seen = Arc<Mutex<Vec<String>>>;
+
+    /// An HTTP server on `host`: `reply` gets the request head and returns status line,
+    /// extra headers and body. Returns its base URL and the heads it saw.
+    fn mock(
+        host: &str,
+        reply: impl Fn(&str) -> (&'static str, String, String) + Send + 'static,
+    ) -> (String, Seen) {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind((host, 0)).unwrap();
+        let base = format!("http://{host}:{}", listener.local_addr().unwrap().port());
+        let seen = Seen::default();
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for mut s in listener.incoming().flatten() {
+                let lines = BufReader::new(&s).lines().map_while(Result::ok);
+                let head = lines.take_while(|l| !l.is_empty()).collect::<Vec<_>>().join("\n");
+                let (status, headers, body) = reply(&head);
+                log.lock().unwrap().push(head);
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 {status}\r\n{headers}content-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        (base, seen)
+    }
+
+    /// Jellyfin 12 with its default settings: only `Authorization: MediaBrowser` is a login,
+    /// and `/Users/Me` has no answer for an API key ("key").
+    fn jellyfin12(host: &str) -> (String, Seen) {
+        mock(host, |head| {
+            let auth = head.lines().find_map(|l| l.strip_prefix("authorization: "));
+            let user = auth == Some("MediaBrowser Token=\"tok\"");
+            if !user && auth != Some("MediaBrowser Token=\"key\"") {
+                return ("401 Unauthorized", String::new(), String::new());
+            }
+            let path = head.split(' ').nth(1).unwrap().split('?').next().unwrap();
+            let film = r#"{"Id":"f1","Name":"Film","Type":"Movie","IsFolder":false}"#;
+            let body = match path {
+                "/Users/Me" if !user => return ("400 Bad Request", String::new(), String::new()),
+                "/Users/Me" => r#"{"Id":"u1"}"#.to_string(),
+                "/Users/u1/Views" => {
+                    r#"{"Items":[{"Id":"lib","Name":"Films","CollectionType":"movies"}]}"#.into()
+                }
+                "/Users/u1/Items/Latest" => format!("[{film}]"),
+                "/Users/u1/Items/f1" => film.into(),
+                "/Users/u1/PlayedItems/f1" => r#"{"Played":true}"#.into(),
+                _ => format!(r#"{{"Items":[{film}]}}"#),
+            };
+            ("200 OK", String::new(), body)
+        })
+    }
+
+    #[test]
+    fn logs_in_the_way_jellyfin_12_accepts() {
+        let (base, seen) = jellyfin12("127.0.0.1");
+        let srv = JellyfinServer::new(&base, "tok", None).unwrap();
+        tauri::async_runtime::block_on(async {
+            let s = srv.sections().await.unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!((s.libraries.len(), s.resume.len(), s.latest.len()), (1, 1, 1));
+            assert_eq!(srv.browse("lib").await.map(|v| v.len()), Ok(1));
+            srv.set_played("f1", true).await.unwrap();
+        });
+        assert!(!seen.lock().unwrap().iter().any(|h| h.to_lowercase().contains("x-emby")));
+
+        let wrong = JellyfinServer::new(&base, "old", None).unwrap();
+        let e = tauri::async_runtime::block_on(wrong.sections()).err().unwrap();
+        assert!(e.contains("login refused (HTTP 401"), "{e}");
+    }
+
+    #[test]
+    fn an_api_key_asks_for_the_user_and_then_works() {
+        let (base, _) = jellyfin12("127.0.0.1");
+        let bare = JellyfinServer::new(&base, "key", None).unwrap();
+        let e = tauri::async_runtime::block_on(bare.sections()).err().unwrap();
+        assert!(e.contains("API key") && e.contains("user_id"), "{e}");
+
+        let with_user = JellyfinServer::new(&base, "key", Some("u1".into())).unwrap();
+        let s = tauri::async_runtime::block_on(with_user.sections());
+        assert_eq!(s.map(|s| s.libraries.len()), Ok(1));
+    }
+
+    #[test]
+    fn follows_the_servers_own_redirect_with_login_and_verb() {
+        let (real, seen) = jellyfin12("127.0.0.1");
+        let to = real.clone();
+        let (front, _) = mock("127.0.0.1", move |head| {
+            let path = head.split(' ').nth(1).unwrap();
+            ("301 Moved Permanently", format!("location: {to}{path}\r\n"), String::new())
+        });
+        let srv = JellyfinServer::new(&front, "tok", None).unwrap();
+        assert!(srv.stream_url("f1").starts_with(&front));
+        tauri::async_runtime::block_on(async {
+            assert_eq!(srv.sections().await.map(|s| s.libraries.len()), Ok(1));
+            srv.set_played("f1", true).await.unwrap();
+        });
+        // Not downgraded to a GET, which would have changed nothing.
+        assert!(seen.lock().unwrap().iter().any(|h| h.starts_with("POST /Users/u1/PlayedItems/f1")));
+        // mpv drops the login on a redirect, so it gets the address behind it.
+        assert_eq!(srv.stream_url("f1"), format!("{real}/Videos/f1/stream?static=true"));
+    }
+
+    #[test]
+    fn never_takes_the_login_to_another_host() {
+        let (other, seen) = jellyfin12("127.0.0.2");
+        let to = other.clone();
+        let (front, _) = mock("127.0.0.1", move |_| {
+            ("302 Found", format!("location: {to}/Users/Me\r\n"), String::new())
+        });
+        let srv = JellyfinServer::new(&front, "tok", None).unwrap();
+        let e = tauri::async_runtime::block_on(srv.sections()).err().unwrap();
+        assert!(e.contains(&other) && e.contains("[media_server] url"), "{e}");
+        assert!(seen.lock().unwrap().is_empty(), "the other host must not be contacted");
+    }
+
+    #[test]
+    fn mpv_reads_the_login_from_an_owner_only_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("omnideck-mpv-login-{}", std::process::id()));
+        let path = dir.join("login.conf");
+        std::fs::create_dir_all(&dir).unwrap();
+        // Left readable by an earlier run or another program: tightened, not kept.
+        std::fs::write(&path, "x").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let srv = JellyfinServer::new("http://jf", "tok", None).unwrap();
+        srv.write_mpv_login(&path).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "http-header-fields=Authorization: MediaBrowser Token=\"tok\"\n"
+        );
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(!srv.stream_url("f1").contains("tok"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_plausible_token_becomes_a_header() {
+        assert!(auth_header("0123456789abcdef0123456789abcdef").is_some());
+        // A comma would split mpv's header list, a newline would add an mpv option.
+        for bad in ["", "a,b", "a\"b", "a b", "a\nvo=null"] {
+            assert!(auth_header(bad).is_none(), "{bad:?}");
+        }
+        assert!(!format!("{:?}", auth_header("secret").unwrap()).contains("secret"));
+    }
 
     /// A server whose base points at a loopback port nothing listens on: any request that
     /// escapes a guard surfaces "unreachable" instead of the guard's message.
     fn srv(user: &str) -> JellyfinServer {
-        JellyfinServer {
-            base: "http://127.0.0.1:9".into(),
-            token: "t".into(),
-            user_id: std::sync::OnceLock::new(),
-            preknown_user: Some(user.into()),
-        }
+        JellyfinServer::new("http://127.0.0.1:9", "t", Some(user.into())).unwrap()
     }
 
     #[test]

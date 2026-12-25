@@ -58,10 +58,12 @@ profiles when the hardware can handle it.
   panel's real refresh rate** (read from the session's display, e.g. 165 Hz — not a
   hardcoded 60). During playback the controls are independent **toggles**, one key per
   dimension (they compose — no preset combo-profiles): `F4` interpolation
-  off → smooth (full display rate) → ultra (optical flow; deliberately display/2 above
-  100 Hz + a per-CPU pixel-rate budget — full-rate optical flow starves even fast CPUs
-  and desyncs, and a 4K source can max a modest CPU even at 60 Hz, so ultra declines
-  those rather than drift) · `F5` upscaling high/regular/off · `F6` tone smoothing
+  off → smooth (CPU, full display rate) → ai (RIFE on the GPU, if its VapourSynth plugins
+  are installed; otherwise it says why and runs smooth) → ultra (optical flow; deliberately
+  display/2 above 100 Hz + a per-CPU pixel-rate budget — full-rate optical flow starves even
+  fast CPUs and desyncs, and a 4K source can max a modest CPU even at 60 Hz, so ultra
+  declines those rather than drift) · `F5` upscaling high/regular/off, plus FSRCNNX and
+  ravu shaders if they are installed · `F6` tone smoothing
   (deband, the 8→10-bit gradient reconstruction) · `F3` denoise · `F2` stretch-to-fill ·
   `F1` reset · `F9` status. Seeking while interpolating **self-heals** (the filter is
   rebuilt after every seek — no more audio drift after skipping around on ultra).
@@ -130,6 +132,21 @@ profiles when the hardware can handle it.
   GAMESCOPE_FLAGS="-W 2560 -H 1440 -r 165 -O DP-3"   # connector names: ls /sys/class/drm
   ```
 
+  For a TV advertising 3840×2160 at 144 Hz on HDMI-A-1, use
+  `GAMESCOPE_FLAGS="-W 3840 -H 2160 -r 144 -O HDMI-A-1"` instead. If `session.conf`
+  hands off to a custom wrapper, set the mode there. Check `session display mode:` in the
+  startup log for the actual session rate. `F3` or clicking the clock shows webview frame
+  timing, not panel Hz. Waves follow compositor timing and stop under reduced motion,
+  and are a still image where the webview paints on the CPU (NVIDIA by default, or no GPU).
+  On NVIDIA, software compositing can limit UI cadence. If WebKitGTK supports shared-memory
+  rendering, test these three variables together in a temporary launch before persisting them.
+  Do not enable the DMA-BUF path alone: some drivers show a blank window. Keep a second login
+  available to remove the overrides if rendering fails.
+
+  ```bash
+  OMNIDECK_GPU_COMPOSITING=1 OMNIDECK_WEBKIT_DMABUF=1 WEBKIT_DMABUF_RENDERER_FORCE_SHM=1 omnideck
+  ```
+
 ## Three ways to run it
 
 1. **Desktop window** — just run `omnideck`. A normal app window; everything works
@@ -163,7 +180,9 @@ bun run tauri build --no-bundle    # release binary -> src-tauri/target/release/
 | Favorite (pin to Dashboard) | `F` | □ / X (West) |
 | Search | `/` | Select |
 | Add apps | `A` | △ / Y (North) |
-| Settings | `P` | Start / Options |
+| Home | `H` | Start / Options |
+| Settings | `P` | Navigate to Settings |
+| Toggle frame diagnostics | `F3` | — |
 | Back / close panel / cancel | Esc | ◯ / B (East) |
 | Home ⇄ last OmniDeck-launched app (session) | `Ctrl+Alt+Home` | Guide (tap) |
 | Open recent-app task overview (session) | `Ctrl+Alt+Insert` | Guide (hold ≥ 0.8 s) |
@@ -172,7 +191,8 @@ bun run tauri build --no-bundle    # release binary -> src-tauri/target/release/
 Power (Exit / Suspend / Restart / Shut down) is in the **⏻** menu in the top bar.
 For **OmniDeck-launched** apps, Guide reads controller hardware directly and the keyboard
 chords are session-wide X grabs. The switcher hides apps instead of killing them: audible apps
-(music) keep playing, and a card restores that app. A Steam game is not yet an owned app card;
+(music) keep playing, and a card restores that app. Over a window OmniDeck did not open, Guide
+still goes Home, and the next tap goes back. A Steam game is not yet an owned app card;
 its gamescope focus path differs and is being validated separately.
 
 On a controller, **Select** opens search with an **on-screen keyboard** (D-pad to move,
@@ -196,8 +216,11 @@ sound = true                            # subtle navigation sounds
 dashboard_recents = 8                   # recently-played games on Dashboard (0 = off)
 search_provider = "https://duckduckgo.com/?q="   # web-search prefix (e.g. a SearXNG URL)
 steamgriddb_key = ""                    # optional: free key from steamgriddb.com fills in box art
+fetch_remote_icons = false              # optional: fetch web-tile icons (DuckDuckGo + the site); see Privacy
+check_updates = false                   # optional: opt in to update checks (none run automatically yet); see Privacy
 
 [[apps]]                                # reorder / remove / add your own tiles
+id = "big-picture"                      # unique; made from the name when left out
 name = "Big Picture"
 icon = "🎮"
 exec = ["steam", "steam://open/bigpicture"]
@@ -206,7 +229,8 @@ category = "games"                      # games | video | music | apps
 ```
 
 Most of these are also editable in-app (**Settings**), including an **Add custom launcher**
-form for your own commands.
+form for your own commands. OmniDeck writes only the keys it changes, so your comments, your
+own keys and edits you make while it runs stay. It reads the file when it starts.
 
 Custom launchers can also have local `art_icon`, `art_box` (portrait cover), and
 `art_hero` (wide wallpaper) paths in their `[[apps]]` entry. Store the images under
@@ -215,9 +239,54 @@ paths in the config. Covers appear in the rail, list, and poster grid; icons are
 used in search and as a cover fallback. Game wallpapers follow **Game backgrounds**; other launcher
 wallpapers follow **App backgrounds**. No network lookup is needed for local art.
 
+**Jellyfin.** A machine paired with `jellyfin-mpv-shim` needs nothing here. Otherwise, for
+Jellyfin 10.10 or newer (12 included):
+
+```toml
+[media_server]
+kind = "jellyfin"
+url = "http://jellyfin.home:8096"       # a redirect to https on the same host is followed
+token = ""                              # a user's access token, or an API key (Dashboard → API Keys)
+user_id = ""                            # only with an API key: whose library to show, the userId=
+                                        # in the address bar under Dashboard → Users → (user)
+```
+
+`omnideck mediasrv` tells you whether the login works.
+
 Debug helpers (headless, no window): `omnideck probe`, `scan`, `config`,
 `catalog`, `gridart <appid>`, `media`, `mediasrv`, `watched <id> [--un]`, `mpvprofiles`,
 `bgprep <image>`, `logs`, `doctor` (and `omnideck --help` / `--version`).
+
+## Privacy
+
+OmniDeck has **no telemetry, no analytics, no crash reporting, no advertising ID, and no
+account**. It ships no third-party tracking or analytics SDKs, and its license (GPL-3.0) has no arbitration clause
+or terms of service. Logs stay on your machine.
+
+Every network connection OmniDeck can make, with the setting that controls it:
+
+| Connection | When | Who sees what | Control |
+|---|---|---|---|
+| **Your media server** (Jellyfin) | Only once you configure `[media_server]` (or have paired `jellyfin-mpv-shim`, whose pairing is reused) | Your own server sees browse/play/artwork requests | Off until configured |
+| **Sites and apps you launch** | When you open a tile (Netflix, YouTube, a SearXNG search, …) | That site, in the browser/app you launched | You choose what to open |
+| **Web-tile icons** | When a web tile without a cached icon is shown | `icons.duckduckgo.com` and the site itself learn the tile's domain | `fetch_remote_icons`, **off by default** (Settings → Privacy → *Fetch site icons*) |
+| **Update check** | Never, in this build: the check exists but nothing in the app runs it yet | `api.github.com` would see your IP and that you run OmniDeck | `check_updates`, **off by default** (Settings → Privacy → *Update checks*), is the opt-in an automatic check must honour |
+| **Box art** (SteamGridDB) | When a game has no box art | `steamgriddb.com` sees your API key and the game: its Steam app id, or its title for Lutris, Epic, GOG and Amazon games | Off until you set `steamgriddb_key` |
+
+Notes:
+
+- With *Fetch site icons* off, tiles show their emoji (or an icon fetched earlier, from the
+  local cache) and no request is made — not even a DNS lookup. There is no Google fallback.
+  Turning it off also stops lookups already in progress: the open request is dropped, no
+  further one is made, and nothing they fetched is kept.
+- The **phone remote** (`[remote]`) is a LAN-only server *on* your machine, off by default;
+  it makes no outbound connections. To show its URL, OmniDeck asks the kernel which local
+  address routes outward (a UDP `connect()` that sends no packet).
+- Apps you launch — browsers, Steam, Heroic, mpv, `jellyfin-mpv-shim` — have their own
+  network behavior and privacy policies; OmniDeck does not add to or proxy their traffic.
+- Before this release `check_updates` defaulted to on. An existing `config.toml` that already
+  contains `check_updates = true` keeps that choice — set it to `false` (or use Settings) to
+  opt out.
 
 ## A note on streaming quality
 
@@ -233,7 +302,7 @@ where OmniDeck's media tuning shines.
 - App/streaming **icons** (favicons + bundled icon set) for non-game tiles
 - Native/flatpak catalog expansion (verified Flathub IDs)
 - **Packaging** (AUR, Flatpak, AppImage)
-- Heroic/Lutris/emulator game sources; auto display-resolution scaling
+- Emulator game sources (Lutris and Heroic are imported); auto display-resolution scaling
 - Eventually a cut-down **Windows** build (windowed launcher; no gamescope session)
 
 ## Contributing

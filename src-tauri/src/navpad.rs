@@ -97,6 +97,13 @@ pub struct NavPad {
     held: Vec<Key>,
 }
 
+/// `OMNIDECK_NAVPAD=0` keeps the bridge off. The kernel hands its key presses to whatever reads
+/// /dev/input, so in a nested test session they land in the focused window of the desktop
+/// around it, not in the app under test.
+pub fn turned_off() -> bool {
+    std::env::var_os("OMNIDECK_NAVPAD").is_some_and(|v| v == "0")
+}
+
 impl NavPad {
     /// Build the virtual device; None (with one log line) when /dev/uinput isn't writable —
     /// the rest of the app works fine without the bridge.

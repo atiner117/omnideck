@@ -21,6 +21,16 @@ pub struct LiveApp {
     #[serde(skip)]
     #[cfg_attr(test, ts(skip))]
     pub starttime: u64,
+    /// Launched as a game (an imported library game, or a tile in the `games` category): the
+    /// VRR policy keeps adaptive sync on while its window is in front (power_save.rs).
+    #[serde(skip)]
+    #[cfg_attr(test, ts(skip))]
+    pub game: bool,
+    /// Empty while the launched process lives. Once it has exited: the group's surviving
+    /// processes with their start times, which then prove the group is still ours.
+    #[serde(skip)]
+    #[cfg_attr(test, ts(skip))]
+    pub survivors: Vec<(u32, u64)>,
 }
 
 /// ALL still-running launched apps. The switcher matches session windows to these groups
@@ -78,6 +88,9 @@ pub fn return_home() -> bool {
     // couch launches most. Policy switch: see CLOSE_ALL_ENDS_STEAM_GAMES.
     if CLOSE_ALL_ENDS_STEAM_GAMES {
         any |= close_steam_games();
+        // Same policy for a Lutris/Heroic game OmniDeck launched that the launcher took over from
+        // an already-running instance: it is not in LIVE_GROUPS either (see `watch_child`).
+        any |= close_handoff_games();
     }
     // Only report success if a signal actually reached something — otherwise the caller would
     // emit "app-closed" while the window is still on screen.
@@ -121,13 +134,19 @@ fn group_verified(group: u32) -> bool {
     if group == 0 {
         return false; // pgid 0 means "our own group" to kill(2) — never a valid target
     }
-    let Some(recorded) = crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS")
+    let Some((recorded, survivors)) = crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS")
         .iter()
         .find(|a| a.group == group)
-        .map(|a| a.starttime)
+        .map(|a| (a.starttime, a.survivors.clone()))
     else {
         return false;
     };
+    // The leader has exited and others carry on (`follow_survivors`). The kernel does not hand
+    // out a number that is still in use as a group id, so one recorded process that is alive
+    // and still in the group proves that the group is the one we launched.
+    if survivors.iter().any(|&(p, st)| proc_start_time(p) == Some(st) && crate::switcher::pgid_of(p) == group) {
+        return true;
+    }
     match proc_start_time(group) {
         // 0 = start time was unreadable at launch (the leader raced away between spawn and the
         // /proc read). This one case degrades to a liveness check, so it is NOT recycle-proof;
@@ -190,6 +209,8 @@ pub(crate) fn track_group_for_test(group: u32) {
         name: "test".into(),
         id: None,
         starttime: proc_start_time(group).unwrap_or(0),
+        game: false,
+        survivors: Vec::new(),
     });
 }
 
@@ -209,8 +230,25 @@ pub(crate) static TEST_REGISTRIES: std::sync::Mutex<()> = std::sync::Mutex::new(
 
 /// Emit a launched event, then watch the child and emit an exited event when it ends.
 /// (Lets the UI show a "now playing" state and know when focus returns.)
-pub fn watch_child(app: tauri::AppHandle, mut child: std::process::Child, name: String, id: Option<String>) {
+///
+/// `handoff` is for a launcher that will hand its game to an instance of itself that is
+/// already running (`lutris lutris:rungameid/N` → the running Lutris over D-Bus): the child
+/// then exits at once and the game lives outside our process group. When it is set and the
+/// child exits within [`HANDOFF_WINDOW`], the game is followed by its env marker instead —
+/// `app-exited` waits until the marked processes are gone, and close-all reaches them through
+/// [`close_handoff_games`]. Callers pass it only when an instance IS already running: a cold
+/// launcher stays the game's parent in our group (full ownership), and a game that crashes on
+/// start must not be held open for the appear window.
+pub fn watch_child(
+    app: tauri::AppHandle,
+    mut child: std::process::Child,
+    name: String,
+    id: Option<String>,
+    handoff: Option<GameMarker>,
+    game: bool,
+) {
     let pid = child.id();
+    let spawned = std::time::Instant::now();
     crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS").push(LiveApp {
         group: pid,
         name: name.clone(),
@@ -218,18 +256,228 @@ pub fn watch_child(app: tauri::AppHandle, mut child: std::process::Child, name: 
         // Recorded before the child can exit-and-recycle: the identity every later
         // STOP/CONT/TERM is checked against (group_verified).
         starttime: proc_start_time(pid).unwrap_or(0),
+        game,
+        survivors: Vec::new(),
     });
     // The frontend correlates Now Playing entries by this launch id (the tile id), falling back
     // to the name for any legacy caller, so two same-named launchables don't clobber on exit.
     let exit_key = id.unwrap_or_else(|| name.clone());
     let _ = app.emit("app-launched", name);
     std::thread::spawn(move || {
-        let _ = child.wait();
+        // Windows only tell us something where OmniDeck manages them.
+        let watch_windows = crate::switcher::session_ok();
+        let had_window = if watch_windows { wait_noting_window(&mut child, spawned) } else { let _ = child.wait(); false };
+        let quick = spawned.elapsed() < HANDOFF_WINDOW;
+        let carried_on = watch_windows
+            && follow_survivors(pid, had_window, STARTER_GRACE, std::time::Duration::from_millis(500), crate::switcher::has_window);
         // Clear only if a newer launch hasn't already replaced us as the current app.
         crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS").retain(|a| a.group != pid);
         crate::switcher::forget_recent(pid);
+        if let Some(marker) = handoff.filter(|_| quick && !carried_on) {
+            follow_handoff(&marker, &exit_key);
+        }
         let _ = app.emit("app-exited", exit_key);
     });
+}
+
+/// How long the program behind a starter may take to show its window once the starter is gone.
+const STARTER_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Wait for `child` to exit. Returns whether its group ever had a window.
+fn wait_noting_window(child: &mut std::process::Child, spawned: std::time::Instant) -> bool {
+    while matches!(child.try_wait(), Ok(None)) {
+        if crate::switcher::has_window(child.id()) {
+            let _ = child.wait();
+            return true;
+        }
+        let early = spawned.elapsed() < HANDOFF_WINDOW;
+        std::thread::sleep(std::time::Duration::from_millis(if early { 250 } else { 1000 }));
+    }
+    false
+}
+
+/// The launched process has exited. If it was only a starter (a wrapper script, a launcher that
+/// forks), the real program is still in its group: return once THAT is over, and whether it had
+/// a window. Dropping the app at the starter's exit left its window owned by nobody: Guide and
+/// the pad did nothing in it, and close-all could not reach it.
+///
+/// The window decides, not the processes: many apps leave helpers behind when they quit
+/// (wineserver, a crash reporter), and those must not keep a card on Home for good. `grace` is
+/// for a first window; the gap between two (splash screen, launcher, game) gets a third of it.
+fn follow_survivors(
+    group: u32,
+    mut had_window: bool,
+    grace: std::time::Duration,
+    tick: std::time::Duration,
+    has_window: impl Fn(u32) -> bool,
+) -> bool {
+    let (mut carried_on, mut since) = (false, std::time::Instant::now());
+    loop {
+        let survivors = crate::switcher::group_members(group);
+        if survivors.is_empty() {
+            return carried_on;
+        }
+        if let Some(app) = crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS")
+            .iter_mut()
+            .find(|a| a.group == group)
+        {
+            app.survivors = survivors;
+        }
+        if has_window(group) {
+            if !carried_on {
+                tracing::info!("watchdog: the starter of group {group} exited, its app carries on");
+            }
+            (carried_on, had_window, since) = (true, true, std::time::Instant::now());
+        } else if since.elapsed() >= if had_window { grace / 3 } else { grace } {
+            return carried_on;
+        }
+        std::thread::sleep(tick);
+    }
+}
+
+/// Does a game tile's window need the navpad's mouse and keys after all? A game reads the
+/// controller itself, but these are made for a mouse: Lutris and Heroic themselves, as opposed
+/// to a game they run, and web pages (a cloud gaming site).
+pub(crate) fn needs_mouse(pid: u32) -> bool {
+    std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|c| cmdline_needs_mouse(&c))
+}
+
+fn cmdline_needs_mouse(cmdline: &[u8]) -> bool {
+    static LAUNCHERS: std::sync::LazyLock<GameMarker> = std::sync::LazyLock::new(|| {
+        GameMarker::new(&["lutris", "heroic", "heroic-games-launcher/app.asar"], Vec::new())
+    });
+    let web = |arg: &[u8]| arg.strip_prefix(b"--app=").unwrap_or(arg).starts_with(b"http");
+    LAUNCHERS.is_launcher_cmdline(cmdline) || cmdline.split(|&b| b == 0).any(web)
+}
+
+/// A launcher child that exits sooner than this after spawn may have handed its game off.
+const HANDOFF_WINDOW: std::time::Duration = std::time::Duration::from_secs(15);
+/// How long a handed-off game gets to show up (the running launcher may update runtimes or
+/// sync cloud saves first). A launch that never appears costs only this long a stale card.
+const HANDOFF_APPEAR: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Environment a launcher stamps on its game's processes, used to find the game when it is
+/// not our child: Lutris sets `LUTRIS_GAME_UUID` and `GAME_NAME` on everything it runs for a
+/// game (lutris/monitored_command.py, game.py); Heroic sets `HEROIC_APP_NAME` on the game it
+/// runs (setupWrapperEnvVars). Every listed variable must be present; a `Some(value)` must
+/// also match exactly. `launcher` identifies the launcher's own process, so the launch path
+/// can tell whether an instance is already running (a handoff) before it spawns: a plain name
+/// matches the file name of argv[0]/argv[1]; a name containing `/` matches as a path suffix
+/// (`heroic-games-launcher/app.asar` — distro Heroic runs as `electron /usr/lib/…/app.asar`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct GameMarker {
+    vars: Vec<(String, Option<String>)>,
+    launcher: Vec<String>,
+}
+
+impl GameMarker {
+    pub fn new(launcher: &[&str], vars: Vec<(String, Option<String>)>) -> Self {
+        Self { vars, launcher: launcher.iter().map(|l| l.to_ascii_lowercase()).collect() }
+    }
+
+    /// Does a `/proc/<pid>/environ` (NUL-separated `KEY=VALUE`) carry every marker variable?
+    fn matches_environ(&self, environ: &[u8]) -> bool {
+        !self.vars.is_empty()
+            && self.vars.iter().all(|(key, want)| {
+                environ.split(|b| *b == 0).any(|kv| {
+                    kv.strip_prefix(key.as_bytes())
+                        .and_then(|rest| rest.strip_prefix(b"="))
+                        .is_some_and(|v| want.as_ref().is_none_or(|w| v == w.as_bytes()))
+                })
+            })
+    }
+
+    /// Is `cmdline` (NUL-separated) an instance of the launcher? Looks at argv[0] and argv[1]
+    /// (interpreted launchers: `python3 /usr/bin/lutris`), case-insensitive.
+    fn is_launcher_cmdline(&self, cmdline: &[u8]) -> bool {
+        cmdline.split(|b| *b == 0).take(2).any(|arg| {
+            let arg = String::from_utf8_lossy(arg).to_ascii_lowercase();
+            self.launcher.iter().any(|l| {
+                if l.contains('/') {
+                    arg.ends_with(&format!("/{l}")) || arg == *l
+                } else {
+                    arg.rsplit('/').next() == Some(l.as_str())
+                }
+            })
+        })
+    }
+
+    /// Is an instance of the launcher already running (so a new launch will be handed to it)?
+    pub fn launcher_running(&self) -> bool {
+        let me = std::process::id();
+        proc_pids().any(|pid| {
+            pid != me
+                && std::fs::read(format!("/proc/{pid}/cmdline"))
+                    .is_ok_and(|c| self.is_launcher_cmdline(&c))
+        })
+    }
+}
+
+/// Every numeric /proc entry.
+fn proc_pids() -> impl Iterator<Item = u32> {
+    std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
+}
+
+/// The processes carrying `marker`, each with its start time for recycle-safe signalling.
+/// Never init or OmniDeck itself. Other users' environ is unreadable and simply skipped.
+fn marker_processes(marker: &GameMarker) -> Vec<(u32, u64)> {
+    let me = std::process::id();
+    proc_pids()
+        .filter(|&pid| pid > 1 && pid != me)
+        .filter(|pid| {
+            std::fs::read(format!("/proc/{pid}/environ")).is_ok_and(|e| marker.matches_environ(&e))
+        })
+        .filter_map(|pid| proc_start_time(pid).map(|st| (pid, st)))
+        .collect()
+}
+
+/// Handed-off games being followed right now (see `watch_child`), keyed by their
+/// launch exit key. close-all signals their marked processes.
+static HANDOFF: Mutex<Vec<(String, GameMarker)>> = Mutex::new(Vec::new());
+
+/// Wait for a handed-off game to appear (up to [`HANDOFF_APPEAR`]) and then to exit. Returns
+/// once the game is gone or never showed up; the caller emits `app-exited` either way.
+fn follow_handoff(marker: &GameMarker, key: &str) {
+    let deadline = std::time::Instant::now() + HANDOFF_APPEAR;
+    while marker_processes(marker).is_empty() {
+        if std::time::Instant::now() >= deadline {
+            tracing::warn!("watchdog: '{key}' handed off but its game never appeared");
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    tracing::info!("watchdog: '{key}' was handed to a running launcher — following it by env marker");
+    crate::sync::lock_or_recover(&HANDOFF, "watchdog.HANDOFF").push((key.to_string(), marker.clone()));
+    // Same tolerance as the Steam watcher: one empty scan is not an exit, three in a row is.
+    let mut absent = 0;
+    while absent < 3 {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        absent = if marker_processes(marker).is_empty() { absent + 1 } else { 0 };
+    }
+    crate::sync::lock_or_recover(&HANDOFF, "watchdog.HANDOFF").retain(|(k, _)| k != key);
+    tracing::info!("watchdog: handed-off '{key}' exited");
+}
+
+/// SIGTERM every process of every handed-off game being followed, each verified against the
+/// start time read moments ago. The marker is inherited by the whole game tree (the launcher's
+/// wrapper, wine, the game) and never set on the launcher itself, so this ends the game and
+/// leaves the launcher running. Returns true if any signal landed.
+pub(crate) fn close_handoff_games() -> bool {
+    let markers: Vec<GameMarker> = crate::sync::lock_or_recover(&HANDOFF, "watchdog.HANDOFF")
+        .iter()
+        .map(|(_, m)| m.clone())
+        .collect();
+    let mut any = false;
+    for marker in markers {
+        for (pid, st) in marker_processes(&marker) {
+            any |= signal_pid_verified(pid, st, libc::SIGTERM);
+        }
+    }
+    any
 }
 
 /// Stamp our window with STEAM_GAME=769 once (best-effort). Returns whether xprop succeeded.
@@ -548,9 +796,9 @@ pub fn watch_steam_game(app: tauri::AppHandle, appid: String, name: String, id: 
 #[cfg(test)]
 mod tests {
     use super::{
-        close_steam_games, cmdline_is_steam_launch, proc_ppid_and_start, proc_start_time,
-        signal_pid_verified, steam_app_process_tree, steam_app_running, SteamWatchGuard,
-        TEST_REGISTRIES,
+        close_handoff_games, close_steam_games, cmdline_is_steam_launch, marker_processes,
+        proc_ppid_and_start, proc_start_time, signal_pid_verified, steam_app_process_tree,
+        steam_app_running, GameMarker, SteamWatchGuard, HANDOFF, TEST_REGISTRIES,
     };
 
     /// Poll `f` every 10 ms for up to 3 s.
@@ -695,5 +943,134 @@ mod tests {
             signal_pid_verified(p, st, libc::SIGKILL); // test cleanup only
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A tile whose command starts the real program and then ends. The group used to be dropped
+    /// with the starter, although its app was on screen: Guide and close-all lost it.
+    #[test]
+    fn an_app_outlives_the_starter_that_launched_it() {
+        use super::{follow_survivors, group_verified, live_groups, signal_group_verified};
+        use std::os::unix::process::CommandExt;
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        use std::time::{Duration, Instant};
+        let _serial = crate::sync::lock_or_recover(&TEST_REGISTRIES, "watchdog.TEST_REGISTRIES");
+        let start = |script: &str| {
+            let mut c = std::process::Command::new("sh")
+                .args(["-c", script]).process_group(0).stdin(std::process::Stdio::null()).spawn().expect("spawn sh");
+            super::track_group_for_test(c.id());
+            c.wait().expect("starter exit"); // reaped: only the survivors can vouch for the group
+            c.id()
+        };
+        let tick = Duration::from_millis(5);
+
+        let group = start("sleep 30 & exit 0");
+        assert!(!group_verified(group), "control: without its leader the group is unknown");
+        let window = std::sync::Arc::new(AtomicBool::new(true));
+        let w = window.clone();
+        let follower = std::thread::spawn(move || {
+            follow_survivors(group, false, Duration::from_secs(20), tick, |_| w.load(SeqCst))
+        });
+        assert!(wait_for(|| group_verified(group)), "the surviving app is not recognized");
+        assert!(live_groups().contains(&group) && !follower.is_finished());
+        assert!(signal_group_verified(group, libc::SIGTERM), "close must reach it");
+        assert!(follower.join().unwrap(), "it had a window");
+        assert!(!group_verified(group));
+        super::forget_group_for_test(group);
+
+        // Helpers that stay behind without a window do not keep the app alive.
+        let group = start("sleep 30 & exit 0");
+        let began = Instant::now();
+        assert!(!follow_survivors(group, true, Duration::from_millis(300), tick, |_| false));
+        assert!(began.elapsed() < Duration::from_millis(280), "a closed app gets a third of the grace");
+        assert!(signal_group_verified(group, libc::SIGKILL));
+        super::forget_group_for_test(group);
+
+        // The usual exit, with nobody left, is reported at once.
+        let group = start("exit 0");
+        let began = Instant::now();
+        assert!(!follow_survivors(group, true, Duration::from_secs(20), tick, |_| true));
+        assert!(began.elapsed() < Duration::from_secs(2));
+        super::forget_group_for_test(group);
+    }
+
+    #[test]
+    fn only_launchers_and_web_pages_need_the_mouse_in_a_game_tile() {
+        use super::cmdline_needs_mouse;
+        assert!(cmdline_needs_mouse(b"/usr/bin/python3\0/usr/bin/lutris\0"));
+        assert!(cmdline_needs_mouse(b"/opt/Heroic/heroic\0--no-gui\0"));
+        assert!(cmdline_needs_mouse(b"/opt/brave/brave\0--app=https://www.xbox.com/play\0"));
+        assert!(cmdline_needs_mouse(b"/usr/lib/firefox/firefox\0--kiosk\0https://play.geforcenow.com\0"));
+        assert!(!cmdline_needs_mouse(b"Z:\\games\\lutris\\Game.exe\0-windowed\0"));
+        assert!(!cmdline_needs_mouse(b"/usr/bin/retroarch\0--fullscreen\0"));
+        assert!(!cmdline_needs_mouse(b""));
+        assert!(!super::needs_mouse(std::process::id()));
+    }
+
+    fn lutris_marker(name: &str) -> GameMarker {
+        GameMarker::new(&["lutris"], vec![("LUTRIS_GAME_UUID".into(), None), ("GAME_NAME".into(), Some(name.into()))])
+    }
+
+    #[test]
+    fn marker_matches_whole_variables_only() {
+        let m = lutris_marker("Horizon Forbidden West");
+        let env = b"HOME=/h\0LUTRIS_GAME_UUID=3f2a\0GAME_NAME=Horizon Forbidden West\0";
+        assert!(m.matches_environ(env));
+        // value must match exactly, not as a prefix
+        assert!(!m.matches_environ(b"LUTRIS_GAME_UUID=1\0GAME_NAME=Horizon Forbidden West 2\0"));
+        // every variable is required
+        assert!(!m.matches_environ(b"GAME_NAME=Horizon Forbidden West\0"));
+        // a key that merely starts with the marker key is a different variable
+        assert!(!m.matches_environ(b"LUTRIS_GAME_UUID_X=1\0GAME_NAME=Horizon Forbidden West\0"));
+        assert!(!m.matches_environ(b""));
+        assert!(!GameMarker::new(&["x"], vec![]).matches_environ(env), "an empty marker matches nothing");
+    }
+
+    #[test]
+    fn launcher_cmdline_matches_the_file_name_of_the_first_two_args() {
+        let m = lutris_marker("x");
+        assert!(m.is_launcher_cmdline(b"/usr/bin/python3\0/usr/bin/lutris\0"));
+        assert!(m.is_launcher_cmdline(b"lutris\0lutris:rungameid/5\0"));
+        assert!(m.is_launcher_cmdline(b"/usr/bin/python3\0/app/bin/lutris\0")); // Flatpak
+        // the per-game wrapper is not the launcher, nor is a mention further down argv
+        assert!(!m.is_launcher_cmdline(b"/usr/bin/python3\0/usr/share/lutris/bin/lutris-wrapper\0"));
+        assert!(!m.is_launcher_cmdline(b"/usr/bin/vim\0notes.txt\0/usr/bin/lutris\0"));
+
+        let heroic = GameMarker::new(&["heroic", "heroic-games-launcher/app.asar"], vec![]);
+        assert!(heroic.is_launcher_cmdline(b"electron43\0/usr/lib/heroic-games-launcher/app.asar\0")); // Arch
+        assert!(heroic.is_launcher_cmdline(b"/opt/Heroic/heroic\0--no-gui\0")); // deb/rpm
+        assert!(heroic.is_launcher_cmdline(b"/app/bin/heroic/heroic\0")); // Flatpak
+        // Electron helpers of the same install are not the main process
+        assert!(!heroic.is_launcher_cmdline(b"electron43\0--type=zygote\0"));
+        assert!(!heroic.is_launcher_cmdline(b"/usr/bin/heroic-helper\0"));
+    }
+
+    /// A handed-off Lutris game is not our child; close-all must still end it, by marker, and
+    /// only the marked processes. Stand-in: `sh` carrying the marker env with a forked child
+    /// (inheriting it, as wine does), next to an unmarked `sleep` that must survive.
+    #[test]
+    fn close_handoff_games_terminates_only_marked_processes() {
+        let _serial = crate::sync::lock_or_recover(&TEST_REGISTRIES, "watchdog.TEST_REGISTRIES");
+        let name = format!("omnideck-test-game-{}", std::process::id());
+        let marker = lutris_marker(&name);
+        let mut game = std::process::Command::new("sh")
+            .args(["-c", "sleep 30; sleep 30"])
+            .env("LUTRIS_GAME_UUID", "test-uuid")
+            .env("GAME_NAME", &name)
+            .stdin(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn marked sh");
+        let mut bystander = std::process::Command::new("sleep").arg("30").spawn().expect("spawn sleep");
+        assert!(wait_for(|| marker_processes(&marker).len() >= 2), "marked sh + child not found");
+        assert!(!marker_processes(&marker).iter().any(|&(p, _)| p == bystander.id()));
+
+        assert!(!close_handoff_games(), "nothing is followed yet: close must not touch it");
+        crate::sync::lock_or_recover(&HANDOFF, "watchdog.HANDOFF").push(("t#1".into(), marker.clone()));
+        assert!(close_handoff_games(), "no signal landed on the followed game");
+        assert!(wait_for(|| game.try_wait().ok().flatten().is_some()), "marked sh survived SIGTERM");
+        assert!(wait_for(|| marker_processes(&marker).is_empty()), "marked child survived");
+        assert!(bystander.try_wait().unwrap().is_none(), "an unmarked process was signalled");
+        crate::sync::lock_or_recover(&HANDOFF, "watchdog.HANDOFF").retain(|(k, _)| k != "t#1");
+        let _ = bystander.kill();
+        let _ = bystander.wait();
     }
 }

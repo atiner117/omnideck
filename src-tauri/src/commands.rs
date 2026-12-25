@@ -135,8 +135,68 @@ pub fn get_capability() -> capability::Capability {
 }
 
 #[tauri::command]
-pub fn get_library() -> library::Library {
-    library::scan()
+pub async fn get_library() -> Result<library::Library, String> {
+    // blocking: reads every Steam manifest, a copy of Lutris's database and Heroic's JSON caches
+    blocking(|| {
+        let mut lib = library::scan();
+        library::dedupe_against_apps(&mut lib.games, &config::load_or_create().apps);
+        *crate::sync::lock_or_recover(&LIBRARY, "commands.LIBRARY") = lib.games.clone();
+        lib
+    })
+    .await
+}
+
+/// The games the UI was last shown (`get_library`). `launch_library_game` resolves a tile id
+/// against THIS list, so the webview only ever names a game — the argv is ours, built by the
+/// importer from the launcher's own data, never sent back from the frontend.
+static LIBRARY: std::sync::Mutex<Vec<library::Game>> = std::sync::Mutex::new(Vec::new());
+
+/// Launch an imported game by its tile id (`lutris:5`). Steam games go through the Steam path
+/// (`launch_game`) unchanged; other sources spawn their launcher's argv in their own process
+/// group exactly like `launch_command`, and — when the launcher is already running and will
+/// take the game over — follow the game by its env marker (`watchdog::watch_child`).
+/// `launch_id` is the per-launch exit key (`<tile id>#<seq>`, src/lib/launchId.ts).
+#[tauri::command]
+pub async fn launch_library_game(
+    app: tauri::AppHandle,
+    id: String,
+    name: Option<String>,
+    launch_id: Option<String>,
+) -> Result<(), String> {
+    crate::switcher::cancel_home_guard().await;
+    blocking(move || launch_library_game_now(app, id, name, launch_id)).await?
+}
+
+fn launch_library_game_now(
+    app: tauri::AppHandle,
+    id: String,
+    name: Option<String>,
+    launch_id: Option<String>,
+) -> Result<(), String> {
+    let cached = crate::sync::lock_or_recover(&LIBRARY, "commands.LIBRARY").iter().find(|g| g.id == id).cloned();
+    // Not listed yet (a launch before the UI's first get_library): one fresh scan.
+    let game = cached
+        .or_else(|| library::scan().games.into_iter().find(|g| g.id == id))
+        .ok_or_else(|| format!("unknown game: {id}"))?;
+    let name = name.unwrap_or_else(|| game.name.clone());
+    match game.launch {
+        library::LaunchSpec::Steam { appid } => launch_game_now(app, appid, Some(name), launch_id),
+        library::LaunchSpec::Command { argv, marker } => {
+            // Only a launch that will be HANDED OFF needs following; a cold launcher stays the
+            // game's parent inside our process group, which the watchdog already owns.
+            let handoff = marker.filter(|m| m.launcher_running());
+            if handoff.is_some() {
+                tracing::info!("launch_library_game: '{name}' — launcher already running, following the handoff");
+            }
+            // Overrides are keyed by the TILE id; the launch id carries a `#<seq>` suffix.
+            let overrides = config::load_or_create().launch_overrides.get(&game.id).cloned();
+            let mut exec = argv;
+            if let Some(ov) = &overrides {
+                exec.extend(ov.args.iter().cloned());
+            }
+            spawn_tracked(app, exec, overrides.as_ref(), name, launch_id, handoff, true)
+        }
+    }
 }
 
 /// Read a local image file and return it as a data URL the webview can display.
@@ -229,7 +289,12 @@ pub fn get_apps() -> Vec<apps::App> {
 
 #[tauri::command]
 pub fn get_config() -> config::Config {
-    let mut cfg = config::load_or_create();
+    for_ipc(config::load_or_create())
+}
+
+/// The config as the webview may see it — every credential masked, presence flags set.
+/// Shared by `get_config` and `restore_config` so the two can't drift.
+fn for_ipc(mut cfg: config::Config) -> config::Config {
     // The media-server token stays out of the webview: the frontend only needs to know
     // whether a server is configured (media_available covers that). Masked, not moved —
     // config.toml keeps the real value. Same for the phone-remote token (its ONE
@@ -240,6 +305,10 @@ pub fn get_config() -> config::Config {
     cfg.has_pin = Some(!cfg.settings.pin_hash.is_empty());
     cfg.settings.pin_hash.clear();
     cfg.remote.token.clear();
+    // And the SteamGridDB key: only the backend talks to SteamGridDB (grid_art*), so the
+    // webview needs presence, not the key.
+    cfg.has_steamgriddb_key = Some(!cfg.settings.steamgriddb_key.is_empty());
+    cfg.settings.steamgriddb_key.clear();
     cfg
 }
 
@@ -262,19 +331,22 @@ pub async fn backup_config(dest: String, include_credentials: bool) -> Result<St
 pub async fn restore_config(src: String) -> Result<config::Config, String> {
     valid_backup_path(std::path::Path::new(&src))?;
     // blocking: fsync via write_atomic, and SAVE_LOCK can wait behind another saver.
-    blocking(move || {
-        let mut cfg = config::restore_from(std::path::Path::new(&src))?;
-        cfg.media_server.token.clear(); // never hand the real token to the webview
-        cfg.remote.token.clear();
-        Ok(cfg)
+    let cfg: config::Config = blocking(move || {
+        // Same masking as get_config (this path used to hand the webview the PIN hash and
+        // the SteamGridDB key).
+        config::restore_from(std::path::Path::new(&src)).map(for_ipc)
     })
-    .await?
+    .await??;
+    if !cfg.settings.fetch_remote_icons {
+        icons::revoke_network(); // the restored config has site-icon fetching off
+    }
+    Ok(cfg)
 }
 
 /// Check GitHub for a newer release (roadmap #4, check-only — acting on it is per-distro
 /// follow-up). Result is cached for the process lifetime (unauthed GitHub API = 60 req/hr);
-/// `force` bypasses the cache for a manual "Check now". The frontend gates the automatic
-/// boot-time call on `settings.check_updates`; a manual check always works.
+/// `force` bypasses the cache for a manual "Check now". Nothing in the frontend calls this
+/// yet; an automatic call must be gated on `settings.check_updates` (default false).
 #[tauri::command]
 pub async fn check_update(force: bool) -> Result<crate::update::UpdateInfo, String> {
     crate::update::check(force).await
@@ -353,7 +425,7 @@ pub async fn get_artwork(url: String) -> Option<String> {
         tracing::warn!("get_artwork: refusing URL outside the configured media server");
         return None;
     }
-    let path = crate::artwork_cache::get(&url, Some(("X-Emby-Token", srv.token()))).await?;
+    let path = crate::artwork_cache::get(&url, Some(srv.auth())).await?;
     Some(path.to_string_lossy().into_owned())
 }
 
@@ -451,10 +523,8 @@ fn media_play_blocking(
             exec.push("--no-resume-playback".into());
             exec.push(flag);
         }
-        // Auth rides in a header, not the URL: stream_url() carries no api_key, so the
-        // token stays out of mpv's log/OSD/IPC/watch-later and server access logs. (mpv
-        // splits --http-header-fields on commas; Jellyfin tokens are hex, so no escaping.)
-        exec.push(format!("--http-header-fields=X-Emby-Token: {}", srv.token()));
+        // The login is in a private file, not in the URL or on this command line.
+        exec.push(format!("--include={}", srv.mpv_login_file()?.display()));
         exec.push(srv.stream_url(&id));
         exec
     } else if has_client {
@@ -476,12 +546,24 @@ fn media_play_blocking(
     Ok(key)
 }
 
-/// The four save commands fsync the config file AND its directory (write_atomic) — that's
-/// disk I/O that must not run inline on the main thread, so they ride the blocking pool
-/// like every other I/O command. save_recent_apps fires on every app launch.
+/// The save commands each carry ONE change, never a whole section: the page read its copy at
+/// start, so sending that back would undo whatever the user edited in the file since.
+///
+/// They fsync the config file AND its directory (write_atomic) — that's disk I/O that must not
+/// run inline on the main thread, so they ride the blocking pool like every other I/O command.
+/// add_recent_app fires on every app launch.
 #[tauri::command]
-pub async fn save_settings(settings: config::Settings) -> Result<(), String> {
-    blocking(move || config::save_settings(settings)).await?
+pub async fn save_settings(
+    patch: serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    let icons_off = patch.get("fetch_remote_icons").is_some_and(|v| v == false);
+    let saved = blocking(move || config::save_settings(patch)).await?;
+    // After the write (see icons::network_ticket for why the order matters), and even if it
+    // failed: the user asked for off, so stop any icon lookup still running.
+    if icons_off {
+        icons::revoke_network();
+    }
+    saved
 }
 
 #[tauri::command]
@@ -570,6 +652,30 @@ fn spawn_error(cmd: &str, e: &std::io::Error) -> String {
     }
 }
 
+/// Start `exec` for a tile, or bring it to the front if it is already open — the shared tail
+/// of `launch_command` and `launch_library_game`.
+fn spawn_tracked(
+    app: tauri::AppHandle,
+    exec: Vec<String>,
+    overrides: Option<&config::LaunchOverride>,
+    name: String,
+    id: Option<String>,
+    handoff: Option<watchdog::GameMarker>,
+    game: bool,
+) -> Result<(), String> {
+    if !crate::switcher::show_if_open(id.as_deref(), &exec) {
+        return spawn_new(app, exec, overrides, name, id, handoff, game);
+    }
+    let Some(id) = id else { return Ok(()) };
+    // The page adds a "running" card for every launch. This one is not a new app, so end it
+    // once the page has it; the card of the running app stays.
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let _ = tauri::Emitter::emit(&app, "app-exited", id);
+    });
+    Ok(())
+}
+
 /// True if `arg` is safe to pass to a browser after the BROWSER token: an http(s) URL, or
 /// our `--app=<http(s) URL>` PWA form. Rejects flags so a crafted `search_provider` or a
 /// hand-edited config can't inject e.g. Chromium's `--renderer-cmd-prefix` (arbitrary exec).
@@ -602,9 +708,15 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
     // Per-tile `[launch_overrides]` (config.rs): extra argv is appended BEFORE the BROWSER
     // token is processed, so override args on a browser tile go through the same URL-only
     // guard as everything else; env is applied at spawn below.
+    let cfg = id.as_ref().map(|_| config::load_or_create());
     let overrides = id
         .as_deref()
-        .and_then(|i| config::load_or_create().launch_overrides.get(i).cloned());
+        .and_then(|i| cfg.as_ref()?.launch_overrides.get(i).cloned());
+    // A tile in the `games` category keeps VRR while in front (power_save.rs). The id may be
+    // a per-launch key (`<tile id>#<seq>`, src/lib/launchId.ts); the tile id is before the `#`.
+    let game = id.as_deref().and_then(|i| i.split('#').next()).is_some_and(|tile| {
+        cfg.as_ref().is_some_and(|c| c.apps.iter().any(|a| a.id == tile && apps::is_game_tile(a, apps::catalog)))
+    });
     if let Some(ov) = &overrides {
         exec.extend(ov.args.iter().cloned());
         if !ov.args.is_empty() || !ov.env.is_empty() {
@@ -652,6 +764,20 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
             }
         }
     }
+    spawn_tracked(app, exec, overrides.as_ref(), name.unwrap_or_default(), id, None, game)
+}
+
+/// Spawn `exec` as its own process-group leader and hand it to the watchdog. `name` empty →
+/// the command name.
+fn spawn_new(
+    app: tauri::AppHandle,
+    exec: Vec<String>,
+    overrides: Option<&config::LaunchOverride>,
+    name: String,
+    id: Option<String>,
+    handoff: Option<watchdog::GameMarker>,
+    game: bool,
+) -> Result<(), String> {
     let (cmd, args) = exec.split_first().ok_or("empty command")?;
     use std::os::unix::process::CommandExt;
     let mut command = std::process::Command::new(cmd);
@@ -675,13 +801,14 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
     }
     // Per-tile env AFTER the session defaults above, so an override can also retarget
     // XDG_CURRENT_DESKTOP/QT_QPA_PLATFORMTHEME for a stubborn app.
-    if let Some(ov) = &overrides {
+    if let Some(ov) = overrides {
         for (k, v) in &ov.env {
             command.env(k, v);
         }
     }
     let child = command.spawn().map_err(|e| spawn_error(cmd, &e))?;
-    watchdog::watch_child(app, child, name.unwrap_or_else(|| cmd.clone()), id);
+    let name = if name.is_empty() { cmd.clone() } else { name };
+    watchdog::watch_child(app, child, name, id, handoff, game);
     Ok(())
 }
 
@@ -691,18 +818,23 @@ pub fn get_catalog() -> Vec<apps::App> {
 }
 
 #[tauri::command]
-pub async fn save_apps(apps: Vec<apps::App>) -> Result<(), String> {
-    blocking(move || config::save_apps(apps)).await?
+pub async fn add_app(app: apps::App) -> Result<Vec<apps::App>, String> {
+    blocking(move || config::add_app(app)).await?
 }
 
 #[tauri::command]
-pub async fn save_favorites(favorites: Vec<String>) -> Result<(), String> {
-    blocking(move || config::save_favorites(favorites)).await?
+pub async fn remove_app(id: String) -> Result<Vec<apps::App>, String> {
+    blocking(move || config::remove_app(&id)).await?
 }
 
 #[tauri::command]
-pub async fn save_recent_apps(recent_apps: Vec<String>) -> Result<(), String> {
-    blocking(move || config::save_recent_apps(recent_apps)).await?
+pub async fn set_favorite(id: String, on: bool) -> Result<(), String> {
+    blocking(move || config::set_favorite(id, on)).await?
+}
+
+#[tauri::command]
+pub async fn add_recent_app(id: String) -> Result<(), String> {
+    blocking(move || config::add_recent_app(id)).await?
 }
 
 /// Open Steam's per-game Properties dialog for the focused game.
@@ -780,11 +912,35 @@ pub async fn grid_art(appid: String) -> Option<String> {
     steamgriddb::box_art(&appid, &key).await
 }
 
+/// SteamGridDB box art for an imported NON-Steam game that has no local art, looked up by its
+/// title (exact normalised-title match only — see `steamgriddb::pick_match`). Takes the tile id
+/// and resolves the title from the last library scan, so the webview can't turn this into an
+/// arbitrary search proxy; the key never leaves the backend.
+#[tauri::command]
+pub async fn grid_art_for(id: String) -> Option<String> {
+    let game = crate::sync::lock_or_recover(&LIBRARY, "commands.LIBRARY").iter().find(|g| g.id == id).cloned()?;
+    if game.source == library::GameSource::Steam || game.art_box.is_some() {
+        return None; // Steam has its appid path (grid_art); local art always wins
+    }
+    let stem = format!("{}_{}", game.source.as_str(), game.source_id);
+    if !stem.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) {
+        return None; // the stem becomes a cache file name
+    }
+    let key = config::load_or_create().settings.steamgriddb_key;
+    steamgriddb::box_art_by_name(&stem, &game.name, &key).await
+}
+
 /// Fetch a web/streaming tile's site icon as a data URL (cached). `url` may be a bare
-/// URL or our `--app=<url>` exec token; returns None for non-web entries.
+/// URL or our `--app=<url>` exec token; returns None for non-web entries. Network lookups
+/// only happen when the user opted in (`settings.fetch_remote_icons`); otherwise only the
+/// on-disk cache answers.
 #[tauri::command]
 pub async fn app_icon(url: String) -> Option<String> {
-    icons::favicon(&url).await
+    // Ticket first, then the setting: a save that turns fetching off between the two still
+    // stops this lookup (icons::network_ticket). Turning it off later cancels it mid-flight.
+    let ticket = icons::network_ticket();
+    let allow_network = config::load_or_create().settings.fetch_remote_icons;
+    icons::favicon(&url, allow_network.then_some(ticket)).await
 }
 
 // --- Sleep timer (sleep_timer.rs) ---
@@ -812,7 +968,27 @@ pub fn get_sleep_timer() -> Option<crate::sleep_timer::SleepTimerStatus> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_safe_browser_arg, mpv_start_flag, spawn_error, valid_backup_path};
+    use super::{for_ipc, is_safe_browser_arg, mpv_start_flag, spawn_error, valid_backup_path};
+
+    /// Nothing secret crosses IPC: tokens, the PIN hash and the SteamGridDB key are masked,
+    /// and the UI gets presence flags instead.
+    #[test]
+    fn ipc_config_masks_every_credential() {
+        let mut cfg = crate::config::Config::default();
+        cfg.settings.steamgriddb_key = "sgdb-secret".into();
+        cfg.settings.pin_hash = "$argon2id$hash".into();
+        cfg.media_server.token = "jf-secret".into();
+        cfg.remote.token = "remote-secret".into();
+        let out = for_ipc(cfg);
+        assert_eq!(out.settings.steamgriddb_key, "");
+        assert_eq!(out.settings.pin_hash, "");
+        assert_eq!(out.media_server.token, "");
+        assert_eq!(out.remote.token, "");
+        assert_eq!((out.has_steamgriddb_key, out.has_pin), (Some(true), Some(true)));
+        let json = serde_json::to_string(&out).unwrap();
+        assert!(!json.contains("secret") && !json.contains("argon2"), "{json}");
+        assert_eq!(for_ipc(crate::config::Config::default()).has_steamgriddb_key, Some(false));
+    }
 
     /// Regression (review 2026-09-10, finding 2): the gate used to judge only the SPELLING of
     /// the path, while the writer resolved symlinks and wrote through them and restore read

@@ -10,9 +10,6 @@ import { expect, test, type Page } from "@playwright/test";
 import { emit, installTauriMock, unmockedCommands } from "./mock/tauri";
 import { LIVE_APPS, PLAYING, defaultBackend, type Backend } from "./mock/fixtures";
 
-/** `navGate()` in +page.svelte drops arrow input within 100ms of the last move. */
-const NAV_GATE_MS = 120;
-
 /** Install the mock, load the app, and wait for the boot commands to land. */
 async function boot(page: Page, overrides: Partial<Backend> = {}): Promise<void> {
   await installTauriMock(page, overrides);
@@ -24,11 +21,10 @@ async function boot(page: Page, overrides: Partial<Backend> = {}): Promise<void>
   await page.evaluate(() => document.fonts.ready);
 }
 
-/** Press an arrow key n times, spaced past the nav gate. */
+/** Separate presses must not be throttled like a held key. */
 async function nav(page: Page, key: string, times = 1): Promise<void> {
   for (let i = 0; i < times; i++) {
     await page.keyboard.press(key);
-    await page.waitForTimeout(NAV_GATE_MS);
   }
 }
 
@@ -59,6 +55,7 @@ test.describe("library views", () => {
   test("03 games rail, scrolled", async ({ page }) => {
     await boot(page);
     await nav(page, "ArrowDown", 4); // the rail translates so the focused row sits on top
+    await expect(page.locator(".xitem.focused")).toContainText("ELDEN RING");
     await shot(page, "03-games-rail-scrolled");
   });
 
@@ -84,7 +81,227 @@ test.describe("library views", () => {
     await expect(page.locator(".xcat.sel .xclabel")).toHaveText("Settings");
     await shot(page, "06-settings");
   });
+
+  test("OLED rail at 4K with large text", async ({ page }) => {
+    await page.setViewportSize({ width: 3840, height: 2160 });
+    await page.clock.setFixedTime(new Date(2026, 11, 15, 20, 14));
+    const { config } = defaultBackend();
+    Object.assign(config.settings, { theme: "oled", ui_scale: "large", accent: "#b14cff" });
+    await boot(page, { config });
+    await expect(page.locator(".clock")).not.toBeEmpty();
+    const thumb = await page.locator(".focused .xthumb").boundingBox();
+    const wrap = await page.locator(".xitems-wrap").boundingBox();
+    const category = await page.locator(".sel .xcicon").boundingBox();
+    if (!thumb || !wrap || !category) throw new Error("Missing XMB geometry");
+    expect(thumb.y - wrap.y).toBeGreaterThan(4);
+    expect(Math.abs(thumb.x + thumb.width / 2 - category.x - category.width / 2)).toBeLessThan(2);
+    await shot(page, "oled-4k-games");
+    await nav(page, "ArrowRight");
+    await expect(page.locator(".xcat.sel .xclabel")).toHaveText("Movies & TV");
+    await shot(page, "oled-4k-video");
+  });
 });
+
+test("quick taps, category return, and wrap keep the selected game on screen", async ({ page }) => {
+  await boot(page);
+  const selected = page.locator(".xitem.focused");
+  await nav(page, "ArrowDown", 2);
+  await expect(selected).toContainText("Dead Cells");
+  await nav(page, "ArrowRight");
+  await nav(page, "ArrowLeft");
+  await expect(selected).toContainText("Dead Cells");
+  await nav(page, "ArrowUp", 3);
+  await expect(page.locator(".xitems")).toHaveCSS("transition-duration", "0s");
+  await expect(selected).toBeInViewport({ ratio: .99 });
+  await nav(page, "ArrowDown");
+  await expect(selected).toContainText("Baldur's Gate 3");
+  await expect(selected).toBeInViewport({ ratio: .99 });
+});
+
+test("pad release and loss of focus stop repeat", async ({ page }) => {
+  await page.clock.install();
+  await boot(page);
+  // install() alone leaves the fake clock running at real-time rate, so the Playwright
+  // round-trips between press and release also count. On a slow WebKit runner that pushed
+  // the 380 ms hold past the second repeat (460 ms) and landed one item too far. Pause it:
+  // from here only runFor() moves time.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  const pad = (kind: string) => emit(page, "gamepad-event", { kind, code: "DPadDown" });
+  await pad("button_pressed");
+  await page.clock.runFor(380);
+  await pad("button_released");
+  await page.clock.runFor(500);
+  await expect(page.locator(".xitem.focused")).toContainText("Dead Cells");
+  await pad("button_pressed");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await page.clock.runFor(500);
+  await expect(page.locator(".xitem.focused")).toContainText("Deep Rock Galactic");
+});
+
+test("coming back from a game wakes a blanked deck, and a waking press only wakes", async ({ page }) => {
+  await page.clock.install();
+  const { config } = defaultBackend();
+  Object.assign(config.screensaver, { enabled: true, idle_dim_secs: 1, ken_burns_secs: 2, blank_secs: 3 });
+  await boot(page, { config });
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 5000));
+  const saver = page.getByTestId("screensaver");
+  const press = (code: string) => emit(page, "gamepad-event", { kind: "button_pressed", code });
+  const launches = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c.startsWith("launch_")).length);
+  await press("Select"); // whatever the boot left on screen, start from a live UI...
+  await press("East"); // ...with nothing open
+  await press("South");
+  await expect.poll(launches).toBe(1);
+  // The game owns the pad now: the page hears nothing until it exits.
+  for (const event of ["app-exited", "guide-tap", "guide-hold"]) {
+    await page.clock.runFor(5000);
+    await expect(saver).toHaveClass(/s-blank/);
+    await emit(page, event, event === "app-exited" ? "steam:0" : null);
+    await expect(saver).toHaveCount(0);
+  }
+  await page.keyboard.press("Escape"); // the overview guide-hold opened
+  await page.clock.runFor(5000);
+  await expect(saver).toHaveClass(/s-blank/);
+  await press("South");
+  await expect(saver).toHaveCount(0);
+  expect(await launches()).toBe(1); // woke the screen, launched nothing
+  await press("South");
+  await expect.poll(launches).toBe(2);
+});
+
+test("Guide on Home with no app open is not an error", async ({ page }) => {
+  await boot(page, { inSession: true, switchResult: "nothing" });
+  await emit(page, "guide-tap", null);
+  await expect(page.locator(".toast")).toHaveText("No app is open");
+  await expect(page.locator(".toast.err")).toHaveCount(0);
+  await expect(page.locator(".toast")).toHaveCount(0); // and it goes away by itself
+});
+
+test("Guide reports an open app that would not come forward", async ({ page }) => {
+  await boot(page, { inSession: true, switchResult: "unchanged" });
+  await emit(page, "guide-tap", null);
+  await expect(page.locator(".toast.err")).toContainText("Couldn't switch app");
+});
+
+test("a double press on Power does not exit", async ({ page }) => {
+  await boot(page, { inSession: true });
+  const press = (code: string) => emit(page, "gamepad-event", { kind: "button_pressed", code });
+  const quits = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c === "quit").length);
+  await page.getByRole("button", { name: "Power menu" }).click();
+  await press("South");
+  await expect(page.getByRole("dialog")).toContainText("Log out?");
+  expect(await quits()).toBe(0);
+  await press("East");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await quits()).toBe(0);
+  await page.getByRole("button", { name: "Power menu" }).click();
+  await press("South");
+  await press("South");
+  await expect.poll(quits).toBe(1);
+});
+
+test("a pad that disconnects while held, or opens Now Playing, stops the repeat", async ({ page }) => {
+  await page.clock.install();
+  await boot(page, { nowPlaying: PLAYING });
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 5000));
+  const pad = (kind: string, code = "") => emit(page, "gamepad-event", { kind, code });
+  const focused = page.locator(".xitem.focused");
+  for (const stop of [() => pad("disconnected"), () => pad("button_pressed", "LeftTrigger")]) {
+    await pad("button_pressed", "DPadDown");
+    await stop();
+    const at = await focused.innerText();
+    await page.clock.runFor(2000);
+    expect(await focused.innerText()).toBe(at);
+  }
+});
+
+test("a pad left idle does not dim the screen for someone on the keyboard", async ({ page }) => {
+  await page.clock.install();
+  await boot(page);
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 5000));
+  await page.keyboard.press("ArrowDown");
+  await emit(page, "idle");
+  await page.clock.runFor(1500);
+  await expect(page.getByTestId("screensaver")).toHaveCount(0);
+  await page.clock.runFor(61_000);
+  await expect(page.getByTestId("screensaver")).toHaveClass(/s-dim/); // nobody anywhere: still dims
+});
+
+test("reduced motion disables waves and slides, diagnostics are opt-in", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await boot(page);
+  await expect(page.locator(".waves svg").first()).toHaveCSS("animation-name", "none");
+  await expect(page.locator(".xitems")).toHaveCSS("transition-duration", "0s");
+  await expect(page.locator(".fpsbtn")).toHaveCount(0);
+  await page.keyboard.press("F3");
+  await expect(page.locator(".fpsbtn")).toHaveText(/^[1-9]\d* fps/);
+  await page.locator(".clock").click();
+  await expect(page.locator(".fpsbtn")).toHaveCount(0);
+});
+
+for (const hz of [30, 144]) {
+  test(`wallpaper and diagnostics respond to a simulated ${hz} Hz frame clock`, async ({ page }) => {
+    await page.addInitScript((rate) => {
+      const request = window.requestAnimationFrame.bind(window);
+      let last = -1, tick = 0;
+      window.requestAnimationFrame = callback => request(time => {
+        if (last !== time) tick++;
+        last = time;
+        callback(tick * 1000 / rate);
+      });
+    }, hz);
+    await boot(page);
+    await page.keyboard.press("F3");
+    await expect(page.locator(".fpsbtn")).toHaveText(new RegExp(`^${hz} fps`));
+    if (hz === 30) {
+      const canvas = page.locator(".waves canvas");
+      await expect(canvas).toBeVisible();
+      expect(await canvas.evaluate((node: HTMLCanvasElement) => node.width)).toEqual(1920);
+    } else {
+      await expect(page.locator(".waves svg")).toHaveCount(2);
+    }
+  });
+}
+
+test("software paint gets a still wallpaper", async ({ page }) => {
+  const { capability } = defaultBackend();
+  await boot(page, { capability: { ...capability, software_paint: true } });
+  await expect(page.locator(".waves canvas")).toHaveCount(1);
+  await expect(page.locator(".waves svg")).toHaveCount(0);
+  const running = () => document.getAnimations().filter((a) => a.playState === "running" && a.effect?.getTiming().iterations === Infinity).length;
+  expect(await page.evaluate(running)).toBe(0); // nothing left that repaints forever
+  await shot(page, "waves-software-paint");
+});
+
+for (const height of [1080, 2160]) {
+  test(`TV sheets and artwork fit the safe area at ${height}p`, async ({ page }) => {
+    const width = height * 16 / 9;
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const { config, library } = defaultBackend();
+    Object.assign(config.settings, { ui_scale: "large", overscan_pct: 3 });
+    library.games = [{ ...library.games[0], art_box: "/covers/Box #1.png" }];
+    await page.route("http://omnideck.localhost/covers/Box%20%231.png", route =>
+      route.fulfill({ path: "src-tauri/icons/128x128@2x.png", contentType: "image/png" }));
+    await boot(page, { config, library, inSession: true, cef: true, nowPlaying: PLAYING });
+    const cover = page.locator(".focused .xthumb img");
+    await expect(cover).toBeVisible();
+    await cover.evaluate((image: HTMLImageElement) => image.decode());
+    expect(await cover.evaluate((image: HTMLImageElement) => image.naturalWidth >= image.getBoundingClientRect().width)).toBe(true);
+    await expect(page.locator(".np-eq i").first()).toHaveCSS("animation-name", "none");
+    await expect(page.locator(".np-c svg")).toHaveCount(3);
+    for (const [key, text] of [["?", ".hkey"], ["i", ".infogrid dd"], ["n", ".np-t-hint"]]) {
+      await page.keyboard.press(key);
+      const label = page.locator(text).first();
+      await expect(label).toBeVisible();
+      expect(await label.evaluate(node => parseFloat(getComputedStyle(node).fontSize))).toBeGreaterThanOrEqual(height * .02);
+      const panel = page.locator(".prefs, .np-transport");
+      expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect(panel).toHaveCount(0);
+    }
+  });
+}
 
 test.describe("modals", () => {
   test("07 search", async ({ page }) => {
@@ -114,6 +331,24 @@ test.describe("modals", () => {
     await page.keyboard.press("i"); // info sheet for the focused tile
     await expect(page.getByRole("dialog")).toBeVisible();
     await shot(page, "10-modal-info");
+  });
+
+  test("item info: keyboard arrows move between actions, quick taps included", async ({ page }) => {
+    await boot(page);
+    await page.keyboard.press("i");
+    const sheet = page.getByRole("dialog");
+    await expect(sheet).toBeVisible();
+    const launch = sheet.getByRole("button", { name: /Launch/ });
+    const props = sheet.getByRole("button", { name: "Steam properties" });
+    await expect(launch).toHaveClass(/padfocus/);
+    // Distinct presses well inside the 100 ms repeat throttle must each land.
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowRight");
+    await expect(props).toHaveClass(/padfocus/);
+    await expect(launch).not.toHaveClass(/padfocus/);
+    await page.keyboard.press("ArrowUp");
+    await expect(launch).toHaveClass(/padfocus/);
   });
 
   test("11 power menu", async ({ page }) => {
