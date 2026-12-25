@@ -400,6 +400,10 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **Coming back from a Steam game no longer lands on a blanked screen**: the screensaver heard
+  nothing while a game was in front and counted the whole session as idle. A game exiting, the
+  Guide button, window focus and a resume from suspend now reset it, and a pad press on a dimmed
+  or blanked screen only wakes it. Before, that press also launched the focused tile.
 - **The media library works with Jellyfin 12**: OmniDeck logged in with `X-Emby-Token`, which
   Jellyfin 12 refuses by default, so the library, posters, watched marks and playback all got a
   401. It now sends `Authorization: MediaBrowser Token="…"`, which 10.x accepts too.
@@ -409,10 +413,6 @@ All notable changes to OmniDeck are documented here. Format follows
   with the login, for marking as watched as well. A redirect to another host, or from https down
   to http, is refused, so the login never goes there.
 - **A media library that fails to open says why**, not just "Media library".
-- **Coming back from a Steam game no longer lands on a blanked screen**: the screensaver heard
-  nothing while a game was in front and counted the whole session as idle. A game exiting, the
-  Guide button, window focus and a resume from suspend now reset it, and a pad press on a dimmed
-  or blanked screen only wakes it. Before, that press also launched the focused tile.
 - **Exit asks first**: the power menu opens on "Exit OmniDeck" / "Log out", so a double tap on
   Power ended the session. It now has the same confirm step as Restart and Shut down.
 - **A failed `gamescopectl` call no longer leaves VRR off for a whole game**: the result is
