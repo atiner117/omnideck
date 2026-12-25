@@ -485,7 +485,12 @@ All notable changes to OmniDeck are documented here. Format follows
   and Guide pauses it while hidden. The next web tile waited 20 seconds for an answer, then
   killed it. The browser is now woken first. Opening a tile whose app or page is already open
   brings that one to the front instead of starting a second copy, and Guide goes back to the page
-  you left.
+  you left. The same goes for a plain browser tile next to a web tile, and for Heroic and its
+  games. What is left of a paused app that something killed is ended, not kept in memory.
+- **An app that closed to its tray opens again**: its tile, card or Guide could bring up a tiny
+  helper window, a black screen. Only windows that were on screen come back now; otherwise the
+  tile starts the app as usual.
+- **No false "Couldn't switch app"** after closing an app that leaves a helper process behind.
 - **AI interpolation: no black flash after skipping**: every arrow-key seek with F4 `ai` on
   started with two black source frames (~83 ms on 24p).
 - **F5 shaders respect the GPU budget when F4 changes the frame rate**: a shader picked at 24 fps
