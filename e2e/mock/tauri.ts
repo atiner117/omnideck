@@ -86,6 +86,9 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       save_appearance: accept,
       add_app: (a: { app: App }) => (be.config.apps = [...be.config.apps, a.app]),
       remove_app: (a: { id: string }) => (be.config.apps = be.config.apps.filter((x) => x.id !== a.id)),
+      set_enhancement: (a: { id: string; mode: App["enhancement"] }) =>
+        (be.config.apps = be.config.apps.map((x) => (x.id === a.id ? { ...x, enhancement: a.mode } : x))),
+      enhancement_blocker: () => be.enhancementBlocker,
       set_favorite: accept,
       add_recent_app: accept,
       backup_config: (a: { dest: string }) => a.dest,

@@ -775,6 +775,17 @@ pub fn remove_app(id: &str) -> Result<Vec<apps::App>, String> {
     .map(|cfg| cfg.apps)
 }
 
+/// Set a web tile's streaming enhancement and return the list as it now is in the file.
+pub fn set_enhancement(id: &str, mode: crate::enhance::Enhancement) -> Result<Vec<apps::App>, String> {
+    mutate_and_save(|cfg| {
+        if let Some(app) = cfg.apps.iter_mut().find(|a| a.id == id) {
+            app.enhancement = Some(mode);
+        }
+        Ok(())
+    })
+    .map(|cfg| cfg.apps)
+}
+
 /// Star or unstar one tile (the Home ⭐ toggle).
 pub fn set_favorite(id: String, on: bool) -> Result<(), String> {
     mutate_and_save(|cfg| {

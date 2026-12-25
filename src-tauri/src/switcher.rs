@@ -627,6 +627,12 @@ pub(crate) async fn cancel_home_guard() {
     }
 }
 
+/// The current generation. A launch that wants to act again later (reopen a tile whose nested
+/// gamescope died) compares it, so it never acts over something the user chose since.
+pub(crate) fn generation() -> u64 {
+    GUARD_EPOCH.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// `cancel_home_guard` for callers that are already on a blocking worker or their own thread
 /// (`media_play`'s blocking body, the test hook). Waits in place. NEVER call it from a
 /// synchronous Tauri command: those run on the UI thread.
@@ -1382,10 +1388,16 @@ fn page_url(arg: &str) -> Option<&str> {
     (url.starts_with("https://") || url.starts_with("http://")).then_some(url)
 }
 
+/// The web page `group` was launched with.
+fn page_of(group: u32) -> Option<String> {
+    let cmdline = std::fs::read(format!("/proc/{group}/cmdline")).ok()?;
+    let page = crate::proc::cmdline_args(&cmdline).find_map(|a| page_url(std::str::from_utf8(a).ok()?).map(str::to_string));
+    page
+}
+
 /// Was `group` launched to show a web page?
 fn shows_web_page(group: u32) -> bool {
-    std::fs::read(format!("/proc/{group}/cmdline"))
-        .is_ok_and(|c| String::from_utf8_lossy(&c).split('\0').any(|a| page_url(a).is_some()))
+    page_of(group).is_some()
 }
 
 /// The instance part of WM_CLASS that Chromium gives an `--app=<url>` window: host and path,
@@ -1410,21 +1422,28 @@ fn wm_instance(conn: &RustConnection, win: Window) -> Option<String> {
 /// All web tiles share one browser: a second one asks the running browser to open its page and
 /// exits. A browser that Guide froze cannot answer, and after 20 s the new process killed it and
 /// took over, so the first app was gone. Programs that allow one instance do the same.
-pub(crate) fn show_if_open(id: Option<&str>, exec: &[String]) -> bool {
+///
+/// An enhanced tile (enhance.rs) is the page's window too, whatever the tile is set to now, but
+/// has a browser of its own: `wake_browser` is false when one is about to start, and opening
+/// any other page leaves it asleep.
+pub(crate) fn show_if_open(id: Option<&str>, exec: &[String], wake_browser: bool) -> bool {
     if !session_ok() { return false; }
     let url = exec.iter().skip(1).find_map(|a| page_url(a));
     let tile = |id: &str| id.split('#').next().map(str::to_string);
-    let open: Vec<u32> = crate::watchdog::live_apps().iter()
+    let (enhanced, open): (Vec<u32>, Vec<u32>) = crate::watchdog::live_apps().iter()
         .filter(|a| match url {
             Some(_) => shows_web_page(a.group),
             None => id.is_some() && a.id.as_deref().and_then(tile) == id.and_then(tile),
         })
-        .map(|a| a.group).collect();
-    if open.is_empty() { return false; }
+        .map(|a| a.group).partition(|&g| url.is_some() && crate::enhance::is_enhanced(g));
+    // The session sees only its gamescope's window, so go by the address it was started with.
+    let enhanced = url.and_then(|url| enhanced.into_iter().find(|&g| page_of(g).as_deref() == Some(url)));
+    if open.is_empty() && enhanced.is_none() { return false; }
     // Waits for a Guide press still being carried out: it may be about to freeze the app.
     let transition = deliberate();
     let found = match url {
         None => Some((open[0], None)),
+        Some(_) if enhanced.is_some() => enhanced.map(|g| (g, None)),
         Some(url) => with_x11(|conn, root| {
             let instance = web_app_instance(url);
             open.iter().flat_map(|&g| windows_of_group(conn, root, g).into_iter().map(move |w| (g, Some(w))))
@@ -1440,7 +1459,7 @@ pub(crate) fn show_if_open(id: Option<&str>, exec: &[String]) -> bool {
         if let Some(win) = win { raise_window(win); }
         return true;
     }
-    thaw_hidden(&open);
+    if wake_browser { thaw_hidden(&open); }
     false
 }
 

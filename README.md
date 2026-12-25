@@ -226,6 +226,7 @@ icon = "🎮"
 exec = ["steam", "steam://open/bigpicture"]
 accent = "#1b2a44"
 category = "games"                      # games | video | music | apps
+# enhancement = "auto"                  # web tiles: off | auto | nis | fsr | sgsr (see Streaming enhancement)
 ```
 
 Most of these are also editable in-app (**Settings**), including an **Add custom launcher**
@@ -290,10 +291,53 @@ Notes:
 
 ## A note on streaming quality
 
-Commercial streaming on Linux uses Widevine **L3** (software DRM), so Netflix is capped at
-**720p** and most services at **~1080p** — **4K is not possible** in a Linux browser. Your
+Commercial streaming on Linux uses Widevine **L3** (software DRM). Netflix plays at **up to
+1080p** in supported Linux browsers ([Netflix Help](https://help.netflix.com/en/node/30081)),
+and most services stop at **~1080p** too — **4K is not possible** in a Linux browser. Your
 **own** media (Plex/Jellyfin/mpv) plays at full quality including 4K, which is exactly
 where OmniDeck's media tuning shines.
+
+### Streaming enhancement (optional)
+
+On a display above 1080p, OmniDeck can upscale a web tile with gamescope. It is **off by
+default** and set per tile: focus the tile, open its info sheet (`R1` or `I`) and press the
+**Enhancement** button to step through the choices.
+
+| Choice | What it does |
+|---|---|
+| **Off** | Normal launch |
+| **Auto** | NIS on NVIDIA, FSR on AMD and Intel, SGSR on Qualcomm; another filter if gamescope lacks that one |
+| **NIS / FSR / SGSR** | Always that filter |
+
+Auto matches the filter to the GPU vendor. That is a rule of thumb, not a measured quality
+ranking: all three run on any of these GPUs, so try them and keep the one you like.
+
+The tile then runs in its own 1080p gamescope, scaled to the display. Other apps, games, web
+searches and the display mode are unaffected. You need:
+
+- `gamescope` with the filter you chose and its SDL backend, or its Wayland backend on a
+  Wayland desktop (`gamescope --help` lists both; older releases have no SGSR)
+- a Chromium-family browser (Firefox has no app mode)
+- a display larger than 1920x1080 in both directions
+
+If something is missing, the tile opens normally. The info sheet says so, and why, as soon as you
+pick a choice. If gamescope gives up after the launch, the tile reopens normally by itself and the
+reason is waiting on Home.
+
+Good to know:
+
+- **You sign in again.** Each enhanced tile has its own browser profile in
+  `~/.local/share/omnideck/pwa-profiles/`, because a browser that is already running would
+  otherwise open the page in its existing window. Your extensions and logins don't carry over,
+  and some browsers (Brave) may ask to enable Widevine again. A profile takes about 140 MB.
+  Delete the tile's folder to reset it.
+- It sharpens the picture; it does **not** unlock a higher-resolution stream. The whole page is
+  scaled, text included.
+- A new choice applies the next time the app starts. Until you close it, opening the tile brings
+  the running one forward in a session, enhanced or not; on the desktop, switch to its window
+  yourself.
+- On the desktop an enhanced tile opens fullscreen.
+- Cloud-gaming tiles (GeForce NOW, Xbox Cloud) are excluded, to avoid adding latency.
 
 ## Roadmap
 

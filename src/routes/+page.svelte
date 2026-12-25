@@ -20,6 +20,7 @@
   import DeckSwitcher from "$lib/DeckSwitcher.svelte";
   import CatalogModal from "$lib/CatalogModal.svelte";
   import LauncherForm from "$lib/LauncherForm.svelte";
+  import { canEnhance, enhancementLabel, nextEnhancement } from "$lib/enhance";
   import { initSfx, blip, sfxMove, sfxEnter } from "$lib/sfx";
   import OverscanCalibration from "$lib/components/OverscanCalibration.svelte";
   import { ambientApply, ambientStop } from "$lib/ambient";
@@ -124,6 +125,17 @@
   // user-facing error channel (separate from the transient `status` launch toast)
   let toastErr = $state("");
   let toastErrTimer: ReturnType<typeof setTimeout> | undefined;
+  // The app covers this within a second or two, so it waits until the user is back on Home:
+  // 7 s from the first press or Guide tap that reaches us, not from the launch.
+  let launchNote = $state("");
+  let noteCount = 0; // the same words can come twice; an old timer must not clear the new note
+  let noteSeen = false;
+  function seeNote() {
+    if (!launchNote || noteSeen) return;
+    noteSeen = true;
+    const mine = noteCount;
+    later(() => { if (mine === noteCount) launchNote = ""; }, 7000);
+  }
   function reportError(ctx: string, e: unknown) {
     console.warn(`[omnideck] ${ctx}:`, e);
     toastErr = ctx;
@@ -726,7 +738,11 @@
         if (t.game.launch.kind === "steam") await api.launchGame(t.game.appid, name, id);
         else await api.launchLibraryGame(t.game.id, name, id);
       }
-      else { status = `▶ ${name}…`; await api.launchCommand(t.app.exec, name, id); recordRecentApp(t.app.id); }
+      else {
+        status = `▶ ${name}…`;
+        await api.launchCommand(t.app.exec, name, id);
+        recordRecentApp(t.app.id);
+      }
       nowList = [{ id, kind: t.kind, name, category }, ...nowList.filter((e) => e.id !== id)].slice(0, 3);
     } catch (e) { status = `launch error: ${e}`; return; }
     later(() => (status = ""), 3500);
@@ -743,18 +759,37 @@
   let helpOpen = $state(false); // controls reference (the old footer hint wall)
   let infoTile = $state<Tile | null>(null);
   // Pad focus across the sheet's buttons (pad audit D4: they were mouse-only, and Steam
-  // properties is the main reason to open info on a game). 0 = Launch, 1 = Steam properties.
+  // properties is the main reason to open info on a game). 0 = Launch, 1 = Steam properties
+  // (Steam games) or the streaming enhancement (web apps).
   let infoFocus = $state(0);
   // Steam properties exists only for Steam games (Lutris/Heroic imports have no appid in Steam).
   const infoIsSteam = $derived(infoTile?.kind === "game" && infoTile.game.source === "steam");
-  const infoButtons = $derived(infoIsSteam ? 2 : 1);
+  const infoCanEnhance = $derived(infoTile?.kind === "app" && canEnhance(infoTile.app, infoTile.cat));
+  const infoEnhancement = $derived(apps.find((a) => a.id === infoTile?.id)?.enhancement ?? "off");
+  const infoButtons = $derived(infoIsSteam || infoCanEnhance ? 2 : 1);
+  function cycleEnhancement() {
+    const id = infoTile?.id;
+    if (!id) return;
+    const mode = nextEnhancement(infoEnhancement);
+    saveApps(apps.map((a) => (a.id === id ? { ...a, enhancement: mode } : a)), () => api.setEnhancement(id, mode));
+  }
+  // Would the choice do anything on this display and machine? Said here, before the launch.
+  let infoBlocker = $state<string | null>(null);
+  $effect(() => {
+    if (!infoOpen || !infoCanEnhance || infoEnhancement === "off") return;
+    let current = true;
+    api.enhancementBlocker(infoEnhancement)
+      .then((why) => { if (current) infoBlocker = why; })
+      .catch((e) => console.debug("[omnideck] enhancementBlocker failed", e));
+    return () => { current = false; };
+  });
   function showInfo() { holdStop(); if (catId === "settings") return; const t = items[focus]; if (t) { infoTile = t; infoFocus = 0; infoOpen = true; } }
   function infoMove(d: number) { infoFocus = clamp(infoFocus + d, 0, infoButtons - 1); }
   function infoLaunch() { const t = infoTile; infoOpen = false; if (t) launchTile(t); }
   function infoProperties() {
     if (infoTile?.kind === "game" && infoTile.game.source === "steam") api.gameProperties(infoTile.game.appid).catch((e) => reportError("Couldn't open Steam properties", e));
   }
-  function infoActivate() { holdStop(); if (infoFocus === 1 && infoIsSteam) infoProperties(); else infoLaunch(); }
+  function infoActivate() { holdStop(); if (infoFocus === 1 && infoIsSteam) infoProperties(); else if (infoFocus === 1 && infoCanEnhance) cycleEnhancement(); else infoLaunch(); }
   function appSource(a: App): string {
     const e = a.exec;
     if (e[0] === "flatpak") return "Flatpak · " + (e[2] ?? "");
@@ -1031,7 +1066,7 @@
       },
     },
     {
-      // Tile info sheet — arrows pick Launch / Steam properties, A/Enter runs it, B/Esc/I close
+      // Tile info sheet — arrows pick Launch / the second button, A/Enter runs it, B/Esc/I close
       open: () => infoOpen,
       key: (e) => {
         if (e.key === "ArrowLeft" || e.key === "ArrowUp") infoMove(-1);
@@ -1168,6 +1203,7 @@
   const topOverlay = () => OVERLAYS.find((o) => o.open());
 
   function onKey(e: KeyboardEvent) {
+    seeNote();
     // F5 retries a failed boot from anywhere (the panel's keyboard twin) — cheap and global,
     // independent of the XMB nav state.
     if (e.key === "F5" && Object.keys(bootErrors).length) { e.preventDefault(); retryBoot(); return; }
@@ -1309,10 +1345,12 @@
       // dismissal remains explicit and can restore a leaderless stopped survivor if needed.
       if (deckOpen) api.deckList().then((a) => { deckApps = a; deckFocus = clamp(deckFocus, 0, a.length); }).catch(() => {});
     }).then((u) => off.push(u));
+    api.onLaunchNote((e) => { launchNote = e.payload; noteCount++; noteSeen = false; }).then((u) => off.push(u));
     // A tap dismisses an open overview, otherwise toggles Home / last owned app.
     api.onGuideTap(() => {
       if (deckOpen) closeDeck();
       else if (!deckBusy) api.switchApp().then((target) => {
+        if (target !== "app") seeNote();
         if (target === "home") goHome();
         // Nothing to go back to is a normal press on Home, not an error. Don't cover a launch toast.
         else if (target === "nothing") { if (!status) { status = "No app is open"; later(() => (status = ""), 2500); } }
@@ -1335,6 +1373,7 @@
       if (padWake() && p.kind !== "button_released") return;
       if (p.kind === "disconnected") { holdStop(); return; } // no release follows: a held direction would repeat forever
       if (p.kind === "button_pressed") {
+        seeNote();
         const ov = topOverlay();
         if (ov) { ov.pad(p.code); return; }
         if (p.code === "North") { toggleCatalog(); return; }
@@ -1638,9 +1677,21 @@
           <dt>Source</dt><dd>{appSource(infoTile.app)}</dd>
         </dl>
         <div class="confirm-btns">
-          <button class="cbtn danger padfocus" onclick={infoLaunch}>▶ Launch</button>
+          <button class="cbtn danger" class:padfocus={infoFocus === 0} onmouseenter={() => (infoFocus = 0)} onclick={infoLaunch}>▶ Launch</button>
+          {#if infoCanEnhance}
+            <button class="cbtn" class:padfocus={infoFocus === 1} onmouseenter={() => (infoFocus = 1)} onclick={cycleEnhancement}>Enhancement: {enhancementLabel(infoEnhancement)}</button>
+          {/if}
         </div>
-        <p class="phint">✕ launch · ◯ close</p>
+        {#if infoCanEnhance}
+          {#if infoEnhancement !== "off" && infoBlocker}
+            <p class="phint">Opens without enhancement for now: {infoBlocker}.</p>
+          {:else if infoEnhancement !== "off"}
+            <p class="phint">Upscales a 1080p window to your display. Uses its own browser profile, so the first launch needs a new sign-in.</p>
+          {/if}
+          <p class="phint">←→ select · ✕ choose · ◯ close</p>
+        {:else}
+          <p class="phint">✕ launch · ◯ close</p>
+        {/if}
       {/if}
     </Modal>
   {/if}
@@ -1692,7 +1743,7 @@
   <NowPlaying cards={nowCards} {inSession} onerror={reportError}
     ondismiss={(id) => (nowList = nowList.filter((x) => x.id !== id))} />
 
-  {#if status}<div class="toast">{status}</div>{/if}
+  {#if status || launchNote}<div class="toast">{status || launchNote}</div>{/if}
   {#if toastErr}<div class="toast err" role="alert" aria-live="assertive">⚠ {toastErr}</div>{/if}
 
   <!-- Durable boot-failure panel: persists (unlike the 5s toast) until the subsystem loads,
@@ -1860,8 +1911,8 @@
   /* z-index 70: toasts are transient alerts and must clear every overlay — the deck (40/41),
      the Now Playing transport scrim (44/45), and the boot-error panel (60). At the old
      stacking (2) a media-control error fired behind the open transport's scrim. */
-  .toast { position: fixed; bottom: 7vh; left: 50%; transform: translateX(-50%); z-index: 70; background: var(--accent); color: #04121f; font-weight: 700; padding: 12px 28px; border-radius: 999px; box-shadow: 0 10px 40px color-mix(in srgb, var(--accent) 38%, transparent); font-size: clamp(14px, 1.6vw, 20px); }
-  .toast.err { background: var(--danger); color: #fff; bottom: calc(7vh + 58px); box-shadow: 0 10px 40px #c0392b66; }
+  .toast { position: fixed; bottom: 7vh; left: 50%; transform: translateX(-50%); z-index: 70; background: var(--accent); color: #04121f; font-weight: 700; padding: .6em 1.4em; border-radius: 999px; box-shadow: 0 10px 40px color-mix(in srgb, var(--accent) 38%, transparent); font-size: max(clamp(14px, 1.6vw, 20px), 1.04vw); /* keeps its size on a 4K TV */ }
+  .toast.err { background: var(--danger); color: #fff; bottom: calc(7vh + max(58px, 3.02vw)); box-shadow: 0 10px 40px #c0392b66; }
 
   /* Durable boot-failure panel (persists until retried, unlike the toasts above). */
   .boot-errors { position: fixed; top: 5vh; left: 50%; transform: translateX(-50%); z-index: 60;

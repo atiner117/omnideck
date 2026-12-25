@@ -663,17 +663,21 @@ fn spawn_tracked(
     handoff: Option<watchdog::GameMarker>,
     game: bool,
 ) -> Result<(), String> {
-    if !crate::switcher::show_if_open(id.as_deref(), &exec) {
+    if !crate::switcher::show_if_open(id.as_deref(), &exec, true) {
         return spawn_new(app, exec, overrides, name, id, handoff, game);
     }
-    let Some(id) = id else { return Ok(()) };
-    // The page adds a "running" card for every launch. This one is not a new app, so end it
-    // once the page has it; the card of the running app stays.
+    end_extra_card(&app, id);
+    Ok(())
+}
+
+/// The page adds a "running" card for every launch. This one only brought a running app back, so
+/// end it once the page has it; the card of the running app stays.
+fn end_extra_card(app: &tauri::AppHandle, id: Option<String>) {
+    let (app, Some(id)) = (app.clone(), id) else { return };
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(500));
         let _ = tauri::Emitter::emit(&app, "app-exited", id);
     });
-    Ok(())
 }
 
 /// True if `arg` is safe to pass to a browser after the BROWSER token: an http(s) URL, or
@@ -689,11 +693,12 @@ fn is_safe_browser_arg(arg: &str) -> bool {
 /// the URL directly since it lacks `--app`).
 ///
 /// Async for the same reason as `launch_game`: the guard cancellation is awaited, not waited
-/// for on the UI thread.
+/// for on the UI thread. The launch itself runs on the blocking pool: it
+/// reads the config, and an enhanced tile also probes gamescope.
 #[tauri::command]
 pub async fn launch_command(app: tauri::AppHandle, exec: Vec<String>, name: Option<String>, id: Option<String>) -> Result<(), String> {
     crate::switcher::cancel_home_guard().await;
-    launch_command_now(app, exec, name, id)
+    blocking(move || launch_command_now(app, exec, name, id)).await?
 }
 
 /// `launch_command` for callers already off the UI thread (a blocking worker, the test
@@ -714,9 +719,10 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
         .and_then(|i| cfg.as_ref()?.launch_overrides.get(i).cloned());
     // A tile in the `games` category keeps VRR while in front (power_save.rs). The id may be
     // a per-launch key (`<tile id>#<seq>`, src/lib/launchId.ts); the tile id is before the `#`.
-    let game = id.as_deref().and_then(|i| i.split('#').next()).is_some_and(|tile| {
-        cfg.as_ref().is_some_and(|c| c.apps.iter().any(|a| a.id == tile && apps::is_game_tile(a, apps::catalog)))
-    });
+    let tile_id = id.as_deref().and_then(|i| i.split('#').next());
+    let tile = tile_id.and_then(|t| cfg.as_ref()?.apps.iter().find(|a| a.id == t));
+    let game = tile.is_some_and(|a| apps::is_game_tile(a, apps::catalog));
+    let name = name.unwrap_or_default();
     if let Some(ov) = &overrides {
         exec.extend(ov.args.iter().cloned());
         if !ov.args.is_empty() || !ov.env.is_empty() {
@@ -737,6 +743,7 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
         }
         let browser = apps::detect_browser().ok_or("no browser found")?;
         let is_firefox = browser.contains("firefox");
+        let urls = exec[1..].to_vec();
         if is_firefox {
             for a in exec.iter_mut() {
                 if let Some(url) = a.strip_prefix("--app=") {
@@ -744,7 +751,7 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
                 }
             }
         }
-        exec[0] = browser;
+        exec[0] = browser.clone();
         // Inside a gamescope session a browser PWA opens windowed and doesn't fill the
         // screen; ask it to start fullscreen (Firefox uses --kiosk, Chromium --start-fullscreen).
         if crate::session::in_session() {
@@ -763,8 +770,133 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
                 exec.insert(3, "--force-device-scale-factor=1".into());
             }
         }
+        // Opt-in per tile. A web search has no tile, so it can never get here.
+        let mode = tile.map(|t| crate::enhance::for_tile(t, game)).unwrap_or_default();
+        if let Some(tile) = tile.filter(|_| mode != crate::enhance::Enhancement::Off) {
+            let normal = Launch { exec: exec.clone(), overrides: overrides.clone(), name: name.clone(), id: id.clone() };
+            match launch_enhanced(&app, mode, &tile.id, &browser, &urls, normal)? {
+                None => return Ok(()),
+                Some(why) => launch_note(&app, &tile.id, &why),
+            }
+        }
     }
-    spawn_tracked(app, exec, overrides.as_ref(), name.unwrap_or_default(), id, None, game)
+    spawn_tracked(app, exec, overrides.as_ref(), name, id, None, game)
+}
+
+/// A normal launch, kept to fall back on.
+struct Launch {
+    exec: Vec<String>,
+    overrides: Option<config::LaunchOverride>,
+    name: String,
+    id: Option<String>,
+}
+
+/// Tell the user why a tile set to enhance opened without it. An event, because gamescope can
+/// also give up after the launch command has returned.
+fn launch_note(app: &tauri::AppHandle, tile: &str, why: &crate::enhance::Skip) {
+    tracing::info!("enhance: '{tile}' opens without enhancement: {why:?}");
+    let _ = tauri::Emitter::emit(app, "launch-note", format!("Opened without enhancement: {}", why.reason()));
+}
+
+fn plan_enhanced(app: &tauri::AppHandle, mode: crate::enhance::Enhancement, browser: &str) -> Result<crate::enhance::Plan, crate::enhance::Skip> {
+    // Only Chromium-family browsers have app mode and `--user-data-dir`.
+    if browser.contains("firefox") {
+        return Err(crate::enhance::Skip::Browser);
+    }
+    crate::enhance::plan(mode, display_size(app))
+}
+
+/// Why a web tile set to `mode` would open normally on this machine right now, if it would. The
+/// info sheet says so before the launch: afterwards the app covers the message.
+#[tauri::command]
+pub async fn enhancement_blocker(app: tauri::AppHandle, mode: crate::enhance::Enhancement) -> Option<String> {
+    if mode == crate::enhance::Enhancement::Off {
+        return None;
+    }
+    blocking(move || plan_enhanced(&app, mode, &apps::detect_browser()?).err().map(|why| why.reason())).await.ok()?
+}
+
+/// Launch a browser tile inside its own upscaling gamescope (enhance.rs), or bring it forward if
+/// it is already open. `urls` must already have passed `is_safe_browser_arg`. The nested
+/// gamescope leads the process group, and its window is the only one the session sees, so the
+/// watchdog, switcher and navpad treat it like any launched app.
+///
+/// `Some(why)`: not possible here, the caller launches the tile the normal way. Err only when
+/// the tile is open but can't be brought forward.
+fn launch_enhanced(
+    app: &tauri::AppHandle,
+    mode: crate::enhance::Enhancement,
+    tile: &str,
+    browser: &str,
+    urls: &[String],
+    normal: Launch,
+) -> Result<Option<crate::enhance::Skip>, String> {
+    use crate::enhance::{self, Skip};
+    // Open already, enhanced or not (the choice may have changed since)? Its own browser is about
+    // to start, so the one of the other web tiles may stay asleep.
+    if crate::switcher::show_if_open(normal.id.as_deref(), &normal.exec, false) {
+        end_extra_card(app, normal.id);
+        return Ok(None);
+    }
+    let Some(profile) = enhance::profile_dir(tile) else {
+        return Ok(Some(Skip::Profile));
+    };
+    // Still starting, on the desktop, or opened before the tile's address was changed.
+    if let Some(live) = enhance::running_instance(&profile) {
+        if crate::switcher::show_group(live.group) {
+            end_extra_card(app, normal.id);
+            return Ok(None);
+        }
+        return Err(format!("{} is already open", live.name));
+    }
+    let plan = match plan_enhanced(app, mode, browser) {
+        Ok(p) => p,
+        Err(why) => return Ok(Some(why)),
+    };
+    if let Err(e) = enhance::create_profile(&profile) {
+        tracing::warn!("enhance: can't create {}: {e}", profile.display());
+        return Ok(Some(Skip::Profile));
+    }
+    let mut command = build_command(&plan.argv(browser, &profile, urls), normal.overrides.as_ref())?;
+    plan.apply_env(&mut command); // last: window tracking depends on it
+    let child = match command.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!("enhance: {}", spawn_error("gamescope", &e));
+            return Ok(Some(Skip::GamescopeFailed));
+        }
+    };
+    tracing::info!("enhance: '{tile}' started with {plan:?}");
+    let name = if normal.name.is_empty() { browser.to_string() } else { normal.name.clone() };
+    let id = normal.id.clone();
+    let (gen, tile, handle) = (crate::switcher::generation(), tile.to_string(), app.clone());
+    // gamescope can also give up seconds after it started (no Vulkan device, a driver error).
+    let rescue: watchdog::Rescue = Box::new(move || {
+        if crate::switcher::generation() != gen {
+            tracing::warn!("enhance: gamescope for '{tile}' failed; not reopened, the user has moved on");
+            return false;
+        }
+        let Launch { exec, overrides, name, id } = normal;
+        if let Err(e) = spawn_tracked(handle.clone(), exec, overrides.as_ref(), name, id, None, false) {
+            tracing::warn!("enhance: '{tile}' did not open normally either: {e}");
+            return false;
+        }
+        launch_note(&handle, &tile, &Skip::GamescopeFailed);
+        true
+    });
+    watchdog::watch_child(app.clone(), child, name, id, None, false, Some(rescue));
+    Ok(None)
+}
+
+/// The real output size: gamescope's own mode in a session, else the monitor OmniDeck is on.
+/// Off the main thread only (the monitor lookup is answered by the UI thread).
+fn display_size(app: &tauri::AppHandle) -> Option<(u32, u32)> {
+    use tauri::Manager as _;
+    if crate::session::in_session() {
+        return crate::gpu::session_display_mode().map(|(w, h, _)| (w, h));
+    }
+    let monitor = app.get_webview_window("main")?.current_monitor().ok()??;
+    Some((monitor.size().width, monitor.size().height))
 }
 
 /// Spawn `exec` as its own process-group leader and hand it to the watchdog. `name` empty →
@@ -778,6 +910,19 @@ fn spawn_new(
     handoff: Option<watchdog::GameMarker>,
     game: bool,
 ) -> Result<(), String> {
+    let mut command = build_command(&exec, overrides)?;
+    let cmd = &exec[0]; // build_command refuses an empty argv
+    let child = command.spawn().map_err(|e| spawn_error(cmd, &e))?;
+    let name = if name.is_empty() { cmd.clone() } else { name };
+    watchdog::watch_child(app, child, name, id, handoff, game, None);
+    Ok(())
+}
+
+/// `exec` as a command in its own process group, with the session defaults and the tile's env.
+fn build_command(
+    exec: &[String],
+    overrides: Option<&config::LaunchOverride>,
+) -> Result<std::process::Command, String> {
     let (cmd, args) = exec.split_first().ok_or("empty command")?;
     use std::os::unix::process::CommandExt;
     let mut command = std::process::Command::new(cmd);
@@ -806,10 +951,7 @@ fn spawn_new(
             command.env(k, v);
         }
     }
-    let child = command.spawn().map_err(|e| spawn_error(cmd, &e))?;
-    let name = if name.is_empty() { cmd.clone() } else { name };
-    watchdog::watch_child(app, child, name, id, handoff, game);
-    Ok(())
+    Ok(command)
 }
 
 #[tauri::command]
@@ -825,6 +967,11 @@ pub async fn add_app(app: apps::App) -> Result<Vec<apps::App>, String> {
 #[tauri::command]
 pub async fn remove_app(id: String) -> Result<Vec<apps::App>, String> {
     blocking(move || config::remove_app(&id)).await?
+}
+
+#[tauri::command]
+pub async fn set_enhancement(id: String, mode: crate::enhance::Enhancement) -> Result<Vec<apps::App>, String> {
+    blocking(move || config::set_enhancement(&id, mode)).await?
 }
 
 #[tauri::command]

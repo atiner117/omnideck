@@ -7,6 +7,14 @@ All notable changes to OmniDeck are documented here. Format follows
 ## [Unreleased] — 0.2.0
 
 ### Added
+- **Streaming enhancement for web tiles** (`enhance.rs`, off by default): a tile's info sheet
+  has an **Enhancement** button (Off, Auto, NIS, FSR, SGSR), saved as `enhancement` in its
+  `[[apps]]` entry. The tile then runs in its own nested gamescope: a 1080p browser upscaled
+  to the display. Auto goes by GPU vendor. Each enhanced tile gets its own browser profile, so
+  its window stays in a process group OmniDeck can switch to, freeze and close. A missing
+  gamescope, filter, GPU or Chromium-family browser, or a display of 1080p or less, means a
+  normal launch; the info sheet says why beforehand. A gamescope that fails to start within 20
+  seconds is replaced by a normal launch, unless you closed the tile or went elsewhere.
 - **Waves on a plain background only** (`live_wallpaper = "waves-plain"`, Settings → Live
   wallpaper): the wave fades out and stops wherever a custom background image, game art or an
   app's color background is shown. "Waves" still hides it behind game art only.
@@ -403,6 +411,11 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **Open web tiles are recognised again** (`proc::cmdline_args`): Chromium can rewrite its own
+  command line with spaces instead of NUL bytes (seen with Brave 1.101.67). OmniDeck then did not
+  see which page a browser shows: a second streaming tile hung for 20 s and closed the first,
+  pressing an open tile opened it twice, and the pad did not drive cloud-gaming pages.
+- Toasts keep their size on a 4K screen.
 - **Guide on Home with no app open** no longer shows the red "Couldn't switch app". It says
   "No app is open"; the error is left for an open app that would not come forward.
 - **One `[[apps]]` entry without an `id`** no longer makes the whole `config.toml` unreadable (and

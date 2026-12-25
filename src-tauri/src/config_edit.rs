@@ -121,11 +121,29 @@ fn set_list(array: &mut Array, want: &[&str]) {
     });
 }
 
-/// Add and remove `[[apps]]` tiles. The others stay as they are written.
+/// Add, remove and change `[[apps]]` tiles. The others stay as they are written.
 fn edit_apps(doc: &mut Document, before: &[App], after: &[App]) -> Result<(), String> {
     let has = |list: &[App], id: &str| list.iter().any(|a| a.id == id);
     let removed: Vec<usize> = (0..before.len()).filter(|&i| !has(after, &before[i].id)).collect();
     let added: Vec<&App> = after.iter().filter(|a| !has(before, &a.id)).collect();
+    let changed: Vec<(usize, &App)> = (0..before.len())
+        .filter_map(|i| {
+            // Two hand-written tiles may share an id: the second is the second.
+            let nth = before[..i].iter().filter(|a| a.id == before[i].id).count();
+            Some((i, after.iter().filter(|a| a.id == before[i].id).nth(nth)?))
+        })
+        .filter(|&(i, now)| now != &before[i])
+        .collect();
+    for (i, now) in changed {
+        let tile: &mut dyn TableLike = match doc.get_mut("apps") {
+            Some(Item::ArrayOfTables(tables)) => tables.get_mut(i).map(|t| t as _),
+            Some(Item::Value(Value::Array(inline))) => inline.get_mut(i).and_then(|v| v.as_inline_table_mut()).map(|t| t as _),
+            _ => None,
+        }
+        .ok_or("config.toml: apps is no list of tables")?;
+        let plain = |a: &App| Plain::try_from(a).map_err(|e| e.to_string());
+        edit_table(tile, &plain(&before[i])?, &plain(now)?)?;
+    }
     if removed.is_empty() && added.is_empty() {
         return Ok(());
     }
@@ -248,6 +266,21 @@ mod tests {
         assert!(out.contains("# --- streaming ---") && !out.contains("# mine"), "{out}");
         let none: Config = toml::from_str(&edit(TILES, |c| c.apps.clear())).unwrap();
         assert!(none.apps.is_empty());
+    }
+
+    #[test]
+    fn changing_a_tile_touches_only_that_key() {
+        use crate::enhance::Enhancement;
+        let set = |c: &mut Config, mode| c.apps[2].enhancement = Some(mode);
+        let auto = edit(TILES, |c| set(c, Enhancement::Auto));
+        let c = "exec = [\"x\"] # c\naccent = \"#fff\"\n";
+        assert_eq!(auto, TILES.replace(c, &format!("{c}enhancement = \"auto\"\n")));
+        assert_eq!(edit(&auto, |c| set(c, Enhancement::Fsr)), auto.replace("\"auto\"", "\"fsr\""));
+        let inline = "apps = [{ id = \"a\", name = \"A\", icon = \"i\", exec = [\"x\"], accent = \"#fff\" }] # mine\n";
+        let out = edit(inline, |c| c.apps[0].enhancement = Some(Enhancement::Nis));
+        let c: Config = toml::from_str(&out).unwrap();
+        assert_eq!(c.apps[0].enhancement, Some(Enhancement::Nis), "{out}");
+        assert!(out.ends_with("# mine\n"), "{out}");
     }
 
     #[test]

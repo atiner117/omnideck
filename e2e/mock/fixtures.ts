@@ -45,6 +45,8 @@ export type Backend = {
   liveApps: Wire<LiveApp>[];
   /** What a Guide tap did (`switch_app`). */
   switchResult: SwitchResult;
+  /** Why an enhanced web tile would open normally (`enhancement_blocker`); null = it would not. */
+  enhancementBlocker: string | null;
   update: Wire<UpdateInfo>;
   /** `get_art` responses (data URLs), keyed by the on-disk path the UI asks for. */
   art: Record<string, string>;
@@ -315,6 +317,7 @@ export function defaultBackend(): Backend {
     nowPlaying: null,
     liveApps: [],
     switchResult: "app",
+    enhancementBlocker: null,
     update: { current: "0.2.0", latest: "0.2.0", update_available: false, url: "", notes: "" },
     art: {},
     // No favicons: `app_icon` returns data URLs the backend fetched from the network, which
