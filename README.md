@@ -191,7 +191,8 @@ bun run tauri build --no-bundle    # release binary -> src-tauri/target/release/
 Power (Exit / Suspend / Restart / Shut down) is in the **⏻** menu in the top bar.
 For **OmniDeck-launched** apps, Guide reads controller hardware directly and the keyboard
 chords are session-wide X grabs. The switcher hides apps instead of killing them: audible apps
-(music) keep playing, and a card restores that app. A Steam game is not yet an owned app card;
+(music) keep playing, and a card restores that app. Over a window OmniDeck did not open, Guide
+still goes Home, and the next tap goes back. A Steam game is not yet an owned app card;
 its gamescope focus path differs and is being validated separately.
 
 On a controller, **Select** opens search with an **on-screen keyboard** (D-pad to move,
