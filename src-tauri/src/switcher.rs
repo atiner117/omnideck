@@ -1448,6 +1448,27 @@ fn wm_instance(conn: &RustConnection, win: Window) -> Option<String> {
     Some(String::from_utf8_lossy(prop.value.split(|&b| b == 0).next()?).into_owned())
 }
 
+/// Menus, tooltips and notices: windows an app places itself, outside the window manager.
+fn is_popup(conn: &RustConnection, win: Window) -> bool {
+    conn.get_window_attributes(win).ok().and_then(|c| c.reply().ok()).is_some_and(|a| a.override_redirect)
+}
+
+/// The page a launch opens, if it opens one.
+fn page_of(exec: &[String]) -> Option<&str> {
+    exec.iter().skip(1).find_map(|a| page_url(a))
+}
+
+/// Can `app`, which runs the same program, have the window of the tile that starts `exec`? A page
+/// can be in any of the browser's launches, and so can the window of a plain browser tile when a
+/// web tile started the browser. Anything else is only in what its own tile started: another
+/// tile's window of that program is something different.
+fn may_have_tile(app: &crate::watchdog::LiveApp, id: Option<&str>, exec: &[String]) -> bool {
+    let tile = |id: &str| id.split('#').next().map(str::to_string);
+    page_of(exec).is_some()
+        || (exec.len() == 1 && page_of(&app.exec).is_some())
+        || (id.is_some() && app.id.as_deref().and_then(tile) == id.and_then(tile))
+}
+
 /// What `show_if_open` did.
 pub(crate) enum Open {
     /// The tile is open and in front now: nothing to start.
@@ -1467,7 +1488,7 @@ pub(crate) enum Open {
 pub(crate) fn show_if_open(id: Option<&str>, exec: &[String]) -> Open {
     if !session_ok() { return Open::Start(Vec::new()); }
     let same = same_program(exec);
-    let url = exec.iter().skip(1).find_map(|a| page_url(a));
+    let url = page_of(exec);
     let name = url.and_then(web_app_instance);
     let (sure, pages) = {
         let mut pages = crate::sync::lock_or_recover(&PAGES, "switcher.PAGES");
@@ -1478,19 +1499,18 @@ pub(crate) fn show_if_open(id: Option<&str>, exec: &[String]) -> Open {
     if same.is_empty() { return Open::Start(Vec::new()); }
     // Waits for a Guide press still being carried out: it may be about to freeze the app.
     let transition = deliberate();
-    let tile = |id: &str| id.split('#').next().map(str::to_string);
-    let is_tile = |a: &crate::watchdog::LiveApp| id.is_some() && a.id.as_deref().and_then(tile) == id.and_then(tile);
     let found = with_x11(|conn, root| {
-        same.iter().filter(|a| url.is_some() || is_tile(a))
-            .flat_map(|a| app_windows(conn, root, a.group).into_iter().map(move |w| (a.group, w)))
-            .find(|&(_, w)| {
-                let window = wm_instance(conn, w);
-                match url {
-                    Some(_) => sure && window == name,
-                    // A plain browser tile is not the page that a web tile opened in that browser.
-                    None => !pages.iter().any(|(n, _)| Some(n) == window.as_ref()),
-                }
-            })
+        same.iter().filter(|a| may_have_tile(a, id, exec)).find_map(|a| {
+            let wins = app_windows(conn, root, a.group);
+            if url.is_some() {
+                return wins.into_iter().find(|&w| sure && wm_instance(conn, w) == name).map(|w| (a.group, w));
+            }
+            // A plain browser tile is not the page that a web tile opened in that browser, nor
+            // that page's "To exit full screen" bubble, a window without a name.
+            let is_page = |w: Window| wm_instance(conn, w).is_some_and(|i| pages.iter().any(|(n, _)| *n == i));
+            let has_page = wins.iter().any(|&w| is_page(w));
+            wins.into_iter().find(|&w| !is_page(w) && !(has_page && is_popup(conn, w))).map(|w| (a.group, w))
+        })
     }).flatten();
     if let Some((_, win)) = found {
         let mut hidden = crate::sync::lock_or_recover(&HIDDEN, "switcher.HIDDEN");
@@ -2181,6 +2201,25 @@ mod tests {
         assert!(!same(&["flatpak", "run", "org.a.App"], &["flatpak", "run", "org.b.App"]));
         assert!(!same(&["brave"], &["kodi"]));
         assert_eq!(super::program(&[]), None);
+    }
+
+    /// The Web tile, pressed again after a web tile had started the browser, opened one more
+    /// window every time.
+    #[test]
+    fn a_plain_browser_tile_is_looked_for_in_what_a_web_tile_started() {
+        let app = |id: &str, exec: &[&str]| crate::watchdog::LiveApp {
+            group: 1, name: "a".into(), id: Some(id.into()), starttime: 0, game: false,
+            survivors: Vec::new(), exec: argv(exec),
+        };
+        let may = |a, id, exec: &[&str]| super::may_have_tile(a, Some(id), &argv(exec));
+        let netflix = app("netflix#3", &["brave", "--app=https://a.b"]);
+        assert!(may(&netflix, "web#4", &["brave"]));
+        assert!(may(&netflix, "hulu#4", &["brave", "--app=https://c.d"]));
+        assert!(!may(&netflix, "private#4", &["brave", "--incognito"]), "not just any window");
+        let htop = app("htop#1", &["foot", "htop"]);
+        assert!(!may(&htop, "terminal#2", &["foot"]), "another tile's window");
+        assert!(may(&htop, "htop#2", &["foot", "htop"]));
+        assert!(!super::may_have_tile(&htop, None, &argv(&["foot"])));
     }
 
     #[test]

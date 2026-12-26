@@ -485,8 +485,8 @@ All notable changes to OmniDeck are documented here. Format follows
   and Guide pauses it while hidden. The next web tile waited 20 seconds for an answer, then
   killed it. The browser is now woken first. Opening a tile whose app or page is already open
   brings that one to the front instead of starting a second copy, and Guide goes back to the page
-  you left. The same goes for a plain browser tile next to a web tile, and for Heroic and its
-  games. What is left of a paused app that something killed is ended, not kept in memory.
+  you left. The same goes for a plain browser tile next to a web tile, which also goes back to its
+  window instead of opening one more, and for Heroic and its games. What is left of a paused app that something killed is ended, not kept in memory.
 - **An app that closed to its tray opens again**: its tile, card or Guide could bring up a tiny
   helper window, a black screen. Only windows that were on screen come back now; otherwise the
   tile starts the app as usual.
