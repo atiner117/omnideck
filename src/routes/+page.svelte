@@ -269,7 +269,7 @@
       ),
   );
   function catOf(a: App): string {
-    if (a.category) return a.category;
+    if (a.category && Object.hasOwn(CATORDER, a.category)) return a.category; // a misspelled one would hide the tile
     const m = catalog.find((c) => c.id === a.id);
     if (m?.category) return m.category;
     if (a.id === "steam-bpm" || a.id === "heroic") return "games";

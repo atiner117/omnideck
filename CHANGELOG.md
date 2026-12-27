@@ -408,6 +408,10 @@ All notable changes to OmniDeck are documented here. Format follows
 - **A typo on a token line of `config.toml`** no longer writes the token to the log.
 - **A linked `config.toml` whose target is missing** (a dotfiles folder that is not mounted yet) is
   reported, and no longer replaced by a new default file.
+- **Small mistakes in `config.toml` no longer break the dashboard.** Two tiles with the same `id`
+  left it at "Loading…" for good; a tile with the id of a Steam game, or a favorite listed twice,
+  froze a row; a tile with a misspelled category was nowhere to be found. `icon` and `accent` can
+  be left out, and the message about an unreadable file says what is wrong with it.
 - **`omnideck logs` after midnight** shows the last log of the app again, not an empty file that the
   command itself had just started. Subcommands no longer write to the log files.
 - **Guide on Home with no app open** no longer shows the red "Couldn't switch app". It says

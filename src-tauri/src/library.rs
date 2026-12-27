@@ -178,13 +178,10 @@ pub fn scan() -> Library {
 /// `lutris:<N>` launchers predate the importer and use the same id scheme on purpose), or when
 /// any of its argv is one of the game's launcher URIs (`lutris:rungameid/<N>`), whatever the
 /// tile's own id. The hand-made tile wins: it may carry custom art or launch overrides.
-/// Steam games are never dropped — their ids and behaviour are unchanged.
+/// A Steam game has no aliases, so only a tile with its very id replaces it.
 pub fn dedupe_against_apps(games: &mut Vec<Game>, apps: &[crate::apps::App]) {
     games.retain(|g| {
-        g.source == GameSource::Steam
-            || !apps.iter().any(|a| {
-                a.id == g.id || a.exec.iter().any(|arg| g.aliases.iter().any(|al| al == arg))
-            })
+        !apps.iter().any(|a| a.id == g.id || a.exec.iter().any(|arg| g.aliases.contains(arg)))
     });
 }
 
@@ -472,12 +469,13 @@ mod tests {
             app("my-dw3", &["lutris", "lutris:rungameid/6"]),            // other id, same game
             app("cod", &["lutris", "lutris:rungame/game-7"]),            // by slug
             app("lutris:99", &["something-else"]),                       // id only
-            app("steam:570", &["steam", "steam://rungameid/570"]),       // never drops Steam
+            app("steam:570", &["steam", "steam://rungameid/570"]),       // same id
+            app("my-440", &["steam", "steam://rungameid/440"]),          // other id: both stay
         ];
-        let mut games = vec![lutris(5), lutris(6), lutris(7), lutris(8), lutris(99), steam("570")];
+        let mut games = vec![lutris(5), lutris(6), lutris(7), lutris(8), lutris(99), steam("570"), steam("440")];
         dedupe_against_apps(&mut games, &apps);
         let ids: Vec<&str> = games.iter().map(|g| g.id.as_str()).collect();
-        assert_eq!(ids, ["lutris:8", "steam:570"]);
+        assert_eq!(ids, ["lutris:8", "steam:440"]);
         // `lutris:rungameid/5` must not swallow `lutris:rungameid/50`
         let mut games = vec![lutris(50)];
         dedupe_against_apps(&mut games, &[app("x", &["lutris", "lutris:rungameid/5"])]);

@@ -277,6 +277,25 @@ pub struct LaunchOverride {
 }
 
 impl Config {
+    /// Defend against what a hand-edited file can hold: values out of range, and entries that are
+    /// there twice. The dashboard's lists need every tile once and stop drawing otherwise.
+    fn normalize(&mut self) {
+        self.settings.normalize();
+        self.appearance.normalize();
+        self.media_server.normalize();
+        self.screensaver.normalize();
+        self.remote.normalize();
+        for ov in self.launch_overrides.values_mut() {
+            ov.normalize();
+        }
+        self.input.normalize();
+        apps::normalize(&mut self.apps);
+        for list in [&mut self.favorites, &mut self.recent_apps] {
+            let mut seen = std::collections::HashSet::new();
+            list.retain(|id| seen.insert(id.clone()));
+        }
+    }
+
     /// The `[launch_overrides]` entry for a tile. `id` may be a per-launch key
     /// (`<tile id>#<seq>`, src/lib/launchId.ts).
     pub fn launch_override(&self, id: &str) -> Option<&LaunchOverride> {
@@ -469,9 +488,9 @@ pub fn load_or_create() -> Config {
 
 /// "TOML parse error at line N, column M", and why. Never the error's own text: it quotes the
 /// line, which can be the one with a token, and the log is what goes into a bug report.
-fn parse_problem(e: &toml::de::Error) -> (String, String) {
-    let place = e.to_string().lines().next().unwrap_or("parse error").to_string();
-    (place, e.message().replace('\n', ", "))
+fn parse_problem(e: &toml::de::Error) -> String {
+    let text = e.to_string();
+    format!("{}: {}", text.lines().next().unwrap_or("parse error"), e.message().replace('\n', ", "))
 }
 
 /// The config in `path` and the text it was read from (empty if it could not be read).
@@ -487,11 +506,10 @@ fn load_from(path: &Path) -> (Config, String) {
                 Ok(c) => c,
                 Err(e) => {
                     // Don't clobber the user's file; report the error so the UI can warn instead
-                    // of looking like it ignored their edit. The place goes to the toast, the
-                    // reason to the log as well.
-                    let (place, reason) = parse_problem(&e);
-                    tracing::warn!("config.toml: {place}: {reason} — using defaults");
-                    error_defaults(format!("config.toml: {place} — using defaults until fixed"))
+                    // of looking like it ignored their edit.
+                    let problem = parse_problem(&e);
+                    tracing::warn!("config.toml: {problem} — using defaults");
+                    error_defaults(format!("config.toml: {problem} — using defaults until fixed"))
                 }
             },
             Err(e) => {
@@ -499,16 +517,7 @@ fn load_from(path: &Path) -> (Config, String) {
                 error_defaults(format!("Couldn't read config.toml ({e}) — using defaults"))
             }
         };
-        cfg.settings.normalize(); // defend against out-of-range values in a hand-edited config
-        cfg.appearance.normalize();
-        cfg.media_server.normalize();
-        cfg.screensaver.normalize();
-        cfg.remote.normalize();
-        for ov in cfg.launch_overrides.values_mut() {
-            ov.normalize();
-        }
-        cfg.input.normalize();
-        apps::fill_missing_ids(&mut cfg.apps);
+        cfg.normalize();
         cfg.config_path = path_str;
         return (cfg, read.unwrap_or_default());
     }
@@ -890,15 +899,8 @@ fn read_no_follow(src: &Path) -> std::io::Result<String> {
 /// hand-edited config.toml, so restore is exactly as safe as editing the file by hand.
 fn parse_backup(text: &str) -> Result<Config, String> {
     let mut cfg: Config =
-        toml::from_str(text).map_err(|e| {
-            let first = e.to_string().lines().next().unwrap_or("parse error").to_string();
-            format!("not a valid OmniDeck backup: {first}")
-        })?;
-    cfg.settings.normalize();
-    cfg.appearance.normalize();
-    cfg.media_server.normalize();
-    cfg.remote.normalize();
-    apps::fill_missing_ids(&mut cfg.apps);
+        toml::from_str(text).map_err(|e| format!("not a valid OmniDeck backup: {}", parse_problem(&e)))?;
+    cfg.normalize();
     cfg.config_path = String::new();
     cfg.config_error = None;
     Ok(cfg)
@@ -1056,10 +1058,33 @@ accent = "#e50914"
     fn a_typo_on_the_token_line_keeps_the_token_out_of_the_log() {
         for line in ["\"0123abcdSECRET", "0123abcdSECRET", "SECRET", "'SECRET\"", "\"SECRET\" x"] {
             let text = format!("[media_server]\ntoken = {line}\n");
-            let (place, reason) = super::parse_problem(&toml::from_str::<Config>(&text).err().expect(line));
-            assert!(place.contains("line 2"), "{place}");
-            assert!(!reason.is_empty() && !format!("{place}{reason}").contains("SECRET"), "{reason}");
+            let problem = super::parse_problem(&toml::from_str::<Config>(&text).err().expect(line));
+            assert!(problem.contains("line 2") && !problem.contains("SECRET"), "{problem}");
         }
+    }
+
+    #[test]
+    fn entries_that_are_there_twice_are_told_apart_or_dropped() {
+        let mut cfg: Config = toml::from_str(
+            r#"
+favorites = ["one", "steam:1", "one"]
+recent_apps = ["two", "two", "one"]
+[[apps]]
+id = "one"
+name = "First"
+exec = ["a"]
+category = "Games "
+[[apps]]
+id = "one"
+name = "Second"
+exec = ["b"]
+"#,
+        )
+        .unwrap();
+        cfg.normalize();
+        assert_eq!((cfg.favorites, cfg.recent_apps), (vec!["one".into(), "steam:1".into()], vec!["two".to_string(), "one".into()]));
+        assert_eq!(cfg.apps.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["one", "one-2"]);
+        assert_eq!(cfg.apps[0].category, "games");
     }
 
     /// The folder a linked config lives in is not mounted yet when the session starts.
