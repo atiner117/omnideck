@@ -385,6 +385,19 @@ test("with many apps the overview's last card can be reached on screen (FE-18)",
   expect(b.x + b.width).toBeLessThanOrEqual(1920 + 8); // the picked card is scaled 1.03; before the fix it ended at 2035
 });
 
+test("the overview over List and an open dialog is a dialog of its own and hides what is behind", async ({ page }) => {
+  const be = defaultBackend();
+  be.config.appearance = { layout: "list" };
+  await boot(page, { config: be.config, liveApps: LIVE_APPS });
+  await page.keyboard.press("a");
+  await expect(page.locator("#dlg-catalog")).toBeVisible();
+  await emit(page, "guide-hold", null);
+  await expect(page.getByRole("dialog", { name: "Task overview" })).toBeVisible();
+  // The rows behind showed through the hint line at the old 0.78.
+  const alpha = await page.locator(".deck-scrim").evaluate((el) => Number(getComputedStyle(el).backgroundColor.match(/[\d.]+(?=\))/)?.[0] ?? 1));
+  expect(alpha).toBeGreaterThanOrEqual(0.9);
+});
+
 test("the Size setting reaches the dialogs", async ({ page }) => {
   const sizeAt = async (ui_scale: string) => {
     const be = defaultBackend();

@@ -42,7 +42,9 @@
 
 <div class="deck-scrim" role="button" tabindex="-1" aria-label="Dismiss task overview"
      onclick={onclose} onkeydown={(e) => { if (e.key === "Escape") onclose(); }}></div>
-<section class="deck" aria-label="Task overview">
+<!-- ARIA in HTML allows role=dialog on <section>; kept a section so `section.deck` selectors stay. -->
+<!-- svelte-ignore a11y_no_noninteractive_element_to_interactive_role -->
+<section class="deck" role="dialog" aria-modal="true" aria-label="Task overview">
   <h2>Recent apps</h2>
   <div class="deck-row">
     <div class="deck-card" class:sel={focus === 0}>
@@ -72,7 +74,8 @@
 </section>
 
 <style>
-  .deck-scrim { position: fixed; inset: 0; z-index: 40; background: rgba(3,5,11,0.78); border: 0; }
+  /* Dark enough that List rows or an open dialog behind do not show through the hint line. */
+  .deck-scrim { position: fixed; inset: 0; z-index: 40; background: rgba(3,5,11,0.93); border: 0; }
   /* --u is one 1080p pixel, so the overview grows with the screen (it stopped at 1080p sizes, a
      15 px Close label on a 4K TV); never below today's size on a smaller window. */
   .deck { --u: calc(max(1px, min(100vh / 1080, 100vw / 1920)) * var(--scale)); position: fixed; inset: 0; z-index: 41; display: flex; flex-direction: column;
