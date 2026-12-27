@@ -31,6 +31,11 @@ pub struct LiveApp {
     #[serde(skip)]
     #[cfg_attr(test, ts(skip))]
     pub survivors: Vec<(u32, u64)>,
+    /// The command it was launched with. Kept, because /proc does not show it reliably: in a
+    /// session with a D-Bus bus, Chromium replaces its arguments by one string with spaces.
+    #[serde(skip)]
+    #[cfg_attr(test, ts(skip))]
+    pub exec: Vec<String>,
     /// We told it to close: however it then ends, that is not a failed start.
     #[serde(skip)]
     #[cfg_attr(test, ts(skip))]
@@ -211,6 +216,11 @@ fn signal_group(pid: u32) -> bool {
 /// freeze/thaw lifecycle be exercised against real processes without a `tauri::AppHandle`.
 #[cfg(test)]
 pub(crate) fn track_group_for_test(group: u32) {
+    track_launch_for_test(group, &[]);
+}
+
+#[cfg(test)]
+pub(crate) fn track_launch_for_test(group: u32, exec: &[&str]) {
     crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS").push(LiveApp {
         group,
         name: "test".into(),
@@ -218,6 +228,7 @@ pub(crate) fn track_group_for_test(group: u32) {
         starttime: proc_start_time(group).unwrap_or(0),
         game: false,
         survivors: Vec::new(),
+        exec: exec.iter().map(|a| a.to_string()).collect(),
         closing: false,
     });
 }
@@ -260,9 +271,11 @@ fn failed_start(child: &mut std::process::Child, ran: std::time::Duration, closi
 /// [`close_handoff_games`]. `rescue` runs when the launch fails to start. Callers pass `handoff` only when an instance IS already running: a cold
 /// launcher stays the game's parent in our group (full ownership), and a game that crashes on
 /// start must not be held open for the appear window.
+#[allow(clippy::too_many_arguments)] // two callers, and each argument is a separate fact about the launch
 pub fn watch_child(
     app: tauri::AppHandle,
     mut child: std::process::Child,
+    exec: Vec<String>,
     name: String,
     id: Option<String>,
     handoff: Option<GameMarker>,
@@ -280,6 +293,7 @@ pub fn watch_child(
         starttime: proc_start_time(pid).unwrap_or(0),
         game,
         survivors: Vec::new(),
+        exec,
         closing: false,
     });
     // The frontend correlates Now Playing entries by this launch id (the tile id), falling back
@@ -309,6 +323,7 @@ pub fn watch_child(
         // Clear only if a newer launch hasn't already replaced us as the current app.
         crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS").retain(|a| a.group != pid);
         crate::switcher::forget_recent(pid);
+        crate::switcher::end_frozen_leftovers(pid);
         if let Some(marker) = handoff.filter(|_| quick && !carried_on) {
             follow_handoff(&marker, &exit_key);
         }
@@ -896,7 +911,7 @@ mod tests {
     }
 
     // A real /proc/<pid>/cmdline of Steam's launch wrapper (r2d2, 2026-09-13).
-    const REAPER: &[u8] = b"/home/atiner/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=2552450 -- /mnt/games/Steam/steamapps/common/SteamLinuxRuntime_4/_v2-entry-point ";
+    const REAPER: &[u8] = b"/home/me/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=2552450 -- /mnt/games/Steam/steamapps/common/SteamLinuxRuntime_4/_v2-entry-point ";
 
     #[test]
     fn reaper_cmdline_matches_exact_appid_only() {
