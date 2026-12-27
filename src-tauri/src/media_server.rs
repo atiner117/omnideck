@@ -563,6 +563,175 @@ impl JellyfinServer {
     }
 }
 
+// ---- Playback reporting (mpv → Jellyfin) ----
+//
+// Jellyfin keeps a resume point and the watched mark only from what a client REPORTS:
+// `/Sessions/Playing` when playback starts, `/Sessions/Playing/Progress` while it runs, and
+// `/Sessions/Playing/Stopped` with the final position. The server then applies its own rules
+// (under 5% keeps no position, over 90% marks the item watched). OmniDeck plays through mpv and
+// used to report nothing, so a film watched for 40 minutes came back at its old place and a
+// finished episode never got its tick (SS-3).
+//
+// mpv is started with an IPC socket; one thread per playback observes `time-pos` and `pause`
+// there and posts the reports. mpv closing the socket (it quit, crashed or was closed from the
+// switcher) is the stop. Nothing here is on the UI or input path: it is a plain thread that
+// sleeps on the socket.
+
+/// How often a running playback reports its position. Jellyfin's own clients use 10 s.
+pub const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// mpv's IPC socket for launch number `seq`: in the runtime directory (owner-only, like the
+/// login file next to it), since anyone who can open the socket can drive mpv.
+pub fn mpv_ipc_path(seq: u64) -> Option<PathBuf> {
+    let dir = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|d| d.is_dir())
+        .or_else(|| Some(crate::config::config_base()?.join("omnideck")))?;
+    Some(dir.join(format!("omnideck-mpv-{}-{seq}.sock", std::process::id())))
+}
+
+/// One report body. Jellyfin reads positions in ticks (100 ns).
+fn report_body(id: &str, session: &str, pos_secs: f64, paused: bool) -> serde_json::Value {
+    serde_json::json!({
+        "ItemId": id,
+        "PlaySessionId": session,
+        "PositionTicks": (pos_secs.max(0.0) * 10_000_000.0) as u64,
+        "IsPaused": paused,
+        "CanSeek": true,
+        "PlayMethod": "DirectPlay",
+    })
+}
+
+/// What one line from mpv's IPC socket changes: a new position, a pause state, or nothing.
+#[derive(Debug, PartialEq)]
+enum MpvEvent {
+    Pos(f64),
+    Paused(bool),
+    Other,
+}
+
+fn mpv_event(line: &str) -> MpvEvent {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { return MpvEvent::Other };
+    if v["event"] != "property-change" {
+        return MpvEvent::Other;
+    }
+    match (v["name"].as_str(), &v["data"]) {
+        // time-pos is null while nothing is loaded (startup, between files): not a position.
+        (Some("time-pos"), d) if d.as_f64().is_some_and(|p| p.is_finite() && p >= 0.0) => {
+            MpvEvent::Pos(d.as_f64().unwrap_or(0.0))
+        }
+        (Some("pause"), serde_json::Value::Bool(b)) => MpvEvent::Paused(*b),
+        _ => MpvEvent::Other,
+    }
+}
+
+impl JellyfinServer {
+    async fn post_report(&self, path: &str, body: &serde_json::Value) -> Result<(), String> {
+        let url = format!("{}{path}", self.base);
+        let mut headers = HeaderMap::new();
+        headers.insert(reqwest::header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        let bytes = serde_json::to_vec(body).map_err(|e| e.to_string())?;
+        let resp = crate::http::server_send_body(reqwest::Method::POST, &url, &self.auth, headers, Some(bytes))
+            .await
+            .map_err(|e| e.to_string())?;
+        if !resp.status().is_success() {
+            return Err(format!("HTTP {} on {path}", resp.status()));
+        }
+        Ok(())
+    }
+
+    /// Report one mpv playback of item `id` to the server until mpv goes away. Returns at once;
+    /// the work is a thread of its own. `every` is the progress interval ([`PROGRESS_EVERY`]).
+    pub fn report_playback(self: &Arc<Self>, id: String, sock: PathBuf, every: std::time::Duration) {
+        let srv = self.clone();
+        let spawned = std::thread::Builder::new().name("media-report".into()).spawn(move || {
+            if let Err(e) = srv.report_blocking(&id, &sock, every) {
+                tracing::warn!("media: playback of {id} not reported to the server ({e})");
+            }
+        });
+        if let Err(e) = spawned {
+            tracing::warn!("media: could not start the playback reporter ({e})");
+        }
+    }
+
+    fn report_blocking(&self, id: &str, sock: &Path, every: std::time::Duration) -> Result<(), String> {
+        use std::io::{BufRead, BufReader, Write};
+        use std::time::{Duration, Instant};
+        // mpv makes the socket while it starts; a slow first start (cold cache, a big profile
+        // include) can take a few seconds.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut stream = loop {
+            match std::os::unix::net::UnixStream::connect(sock) {
+                Ok(s) => break s,
+                Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(200)),
+                Err(e) => return Err(format!("mpv's control socket never opened: {e}")),
+            }
+        };
+        stream
+            .write_all(b"{\"command\":[\"observe_property\",1,\"time-pos\"]}\n{\"command\":[\"observe_property\",2,\"pause\"]}\n")
+            .map_err(|e| e.to_string())?;
+        // Wake at least once a second, so a paused film still reports on time.
+        stream.set_read_timeout(Some(Duration::from_secs(1))).map_err(|e| e.to_string())?;
+        let session = format!("omnideck-{}-{}", std::process::id(), sock.file_name().and_then(|f| f.to_str()).unwrap_or(""));
+        let post = |path: &str, pos: f64, paused: bool| {
+            let body = report_body(id, &session, pos, paused);
+            if let Err(e) = tauri::async_runtime::block_on(self.post_report(path, &body)) {
+                tracing::warn!("media: {path} for {id} failed: {e}");
+            }
+        };
+        let mut reader = BufReader::new(stream);
+        let (mut pos, mut paused, mut started) = (None::<f64>, false, false);
+        let mut last = Instant::now();
+        let mut line = String::new();
+        loop {
+            // A timeout can land mid-line: what was read so far stays in `line` and the rest
+            // is appended next time round, so only a complete line is parsed and cleared.
+            let ended = match reader.read_line(&mut line) {
+                Ok(0) => true, // mpv closed the socket: it is gone
+                Ok(_) => false,
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => false,
+                Err(_) => true,
+            };
+            if ended {
+                break;
+            }
+            let event = if line.ends_with('\n') { mpv_event(line.trim()) } else { MpvEvent::Other };
+            if line.ends_with('\n') {
+                line.clear();
+            }
+            match event {
+                MpvEvent::Pos(p) => pos = Some(p),
+                MpvEvent::Paused(p) if p != paused => {
+                    paused = p;
+                    // A pause is reported at once, as Jellyfin's clients do, so the place is
+                    // saved even if the box loses power while the film sits paused.
+                    if let (true, Some(p)) = (started, pos) {
+                        post("/Sessions/Playing/Progress", p, paused);
+                        last = Instant::now();
+                    }
+                }
+                _ => {}
+            }
+            // Start is reported once the file is really playing (the first real position).
+            if let (false, Some(p)) = (started, pos) {
+                post("/Sessions/Playing", p, paused);
+                started = true;
+                last = Instant::now();
+            } else if let (true, Some(p)) = (started, pos) {
+                if last.elapsed() >= every {
+                    post("/Sessions/Playing/Progress", p, paused);
+                    last = Instant::now();
+                }
+            }
+        }
+        if let (true, Some(p)) = (started, pos) {
+            post("/Sessions/Playing/Stopped", p, paused);
+        }
+        let _ = std::fs::remove_file(sock); // mpv removes it on a clean exit, not on a crash
+        Ok(())
+    }
+}
+
 /// The verb + path for a watch-state change: Jellyfin's `PlayedItems` uses the SAME path in
 /// both directions and only flips the method (POST sets, DELETE clears). Split out of
 /// `set_played` so that choice is unit-testable without a live server — the same reason
@@ -770,6 +939,98 @@ mod tests {
         let srv = JellyfinServer::new(&base, "tok", Some("u1".into())).unwrap();
         assert_eq!(tauri::async_runtime::block_on(srv.browse("lib")).map(|v| v.len()), Ok(500));
         assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn mpv_events_become_positions_and_pauses() {
+        use super::{mpv_event, MpvEvent};
+        let ev = |s: &str| mpv_event(s);
+        assert_eq!(ev(r#"{"event":"property-change","id":1,"name":"time-pos","data":12.5}"#), MpvEvent::Pos(12.5));
+        assert_eq!(ev(r#"{"event":"property-change","id":2,"name":"pause","data":true}"#), MpvEvent::Paused(true));
+        // Nothing loaded yet / not a property change / garbage: no position.
+        assert_eq!(ev(r#"{"event":"property-change","id":1,"name":"time-pos"}"#), MpvEvent::Other);
+        assert_eq!(ev(r#"{"event":"property-change","id":1,"name":"time-pos","data":-3}"#), MpvEvent::Other);
+        assert_eq!(ev(r#"{"data":null,"request_id":0,"error":"success"}"#), MpvEvent::Other);
+        assert_eq!(ev(r#"{"event":"end-file","reason":"eof"}"#), MpvEvent::Other);
+        assert_eq!(ev("not json"), MpvEvent::Other);
+    }
+
+    #[test]
+    fn report_body_carries_ticks_and_state() {
+        let b = super::report_body("f1", "s", 2400.25, true);
+        assert_eq!(b["ItemId"], "f1");
+        assert_eq!(b["PositionTicks"], 24_002_500_000u64);
+        assert_eq!(b["IsPaused"], true);
+        assert_eq!(super::report_body("f1", "s", -1.0, false)["PositionTicks"], 0);
+    }
+
+    /// The whole loop against a stand-in mpv socket and a server that keeps request bodies:
+    /// start once the file plays, a progress report on pause, one on the interval, and the last
+    /// position when mpv goes away.
+    #[test]
+    fn a_playback_is_reported_from_start_to_stop() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let got = Arc::new(Mutex::new(Vec::<(String, serde_json::Value)>::new()));
+        let log = got.clone();
+        std::thread::spawn(move || {
+            for s in listener.incoming().flatten() {
+                let mut r = BufReader::new(s);
+                let (mut head, mut len) = (String::new(), 0usize);
+                loop {
+                    let mut l = String::new();
+                    if r.read_line(&mut l).unwrap_or(0) == 0 || l == "\r\n" { break; }
+                    if let Some(v) = l.to_lowercase().strip_prefix("content-length: ") { len = v.trim().parse().unwrap_or(0); }
+                    if head.is_empty() { head = l.split(' ').nth(1).unwrap_or("").to_string(); }
+                }
+                let mut body = vec![0; len];
+                let _ = r.read_exact(&mut body);
+                log.lock().unwrap().push((head, serde_json::from_slice(&body).unwrap_or_default()));
+                let _ = r.get_mut().write_all(b"HTTP/1.1 204 No Content\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+            }
+        });
+        let dir = std::env::temp_dir().join(format!("omnideck-report-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("mpv.sock");
+        let _ = std::fs::remove_file(&sock);
+        let mpv = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let srv = Arc::new(JellyfinServer::new(&base, "tok", Some("u1".into())).unwrap());
+        srv.report_playback("f1".into(), sock.clone(), std::time::Duration::from_millis(300));
+        let (mut c, _) = mpv.accept().unwrap();
+        let mut asked = String::new();
+        BufReader::new(c.try_clone().unwrap()).read_line(&mut asked).unwrap();
+        assert!(asked.contains("observe_property") && asked.contains("time-pos"), "{asked}");
+        let say = |c: &mut std::os::unix::net::UnixStream, s: &str| { c.write_all(s.as_bytes()).unwrap(); c.flush().unwrap(); };
+        say(&mut c, "{\"event\":\"property-change\",\"id\":1,\"name\":\"time-pos\",\"data\":null}\n");
+        say(&mut c, "{\"event\":\"property-change\",\"id\":2,\"name\":\"pause\",\"data\":false}\n");
+        say(&mut c, "{\"event\":\"property-change\",\"id\":1,\"name\":\"time-pos\",\"data\":1200.0}\n");
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        // Half a line, a pause in the middle of it, then the rest: must still parse.
+        say(&mut c, "{\"event\":\"property-change\",\"id\":1,\"name\":");
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        say(&mut c, "\"time-pos\",\"data\":1260.5}\n");
+        say(&mut c, "{\"event\":\"property-change\",\"id\":2,\"name\":\"pause\",\"data\":true}\n");
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        say(&mut c, "{\"event\":\"property-change\",\"id\":1,\"name\":\"time-pos\",\"data\":1261.0}\n");
+        std::thread::sleep(std::time::Duration::from_millis(1300)); // paused: the interval still fires
+        drop(c); // mpv quits
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !got.lock().unwrap().iter().any(|(p, _)| p.ends_with("/Stopped")) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let got = got.lock().unwrap().clone();
+        let paths: Vec<&str> = got.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(paths.first(), Some(&"/Sessions/Playing"), "{paths:?}");
+        assert_eq!(paths.last(), Some(&"/Sessions/Playing/Stopped"), "{paths:?}");
+        assert_eq!(paths.iter().filter(|p| **p == "/Sessions/Playing").count(), 1, "{paths:?}");
+        assert_eq!(got[0].1["PositionTicks"], 12_000_000_000u64); // the first real position, not null
+        let pause = got.iter().find(|(p, b)| p.ends_with("/Progress") && b["IsPaused"] == true).expect("pause reported");
+        assert_eq!(pause.1["PositionTicks"], 12_605_000_000u64); // the split line was parsed
+        let stop = &got.last().unwrap().1;
+        assert_eq!((stop["ItemId"].as_str(), stop["PositionTicks"].as_u64()), (Some("f1"), Some(12_610_000_000)));
+        assert!(!sock.exists(), "the socket file is cleaned up");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

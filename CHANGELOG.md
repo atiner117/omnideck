@@ -55,6 +55,11 @@ All notable changes to OmniDeck are documented here. Format follows
   or season row — Jellyfin's `PlayedItems` accepts one, but marking a show watched clears
   every episode's resume point and un-marking never gives them back, so a single press could
   destroy a 60-episode series' progress.
+- **Watching in mpv moves Continue Watching**: OmniDeck read the resume point but never
+  reported back, so a film watched for 40 minutes came back at its old place and a finished
+  episode got no tick. mpv now gets an IPC socket, and a thread per playback posts
+  `/Sessions/Playing`, `/Progress` every 10 s and on pause, and `/Stopped` with the last
+  position, like any Jellyfin client. `jellyfinmediaplayer` reports for itself.
 - **Remote artwork is a disk-first resource** (`artwork_cache.rs`): cold boots re-fetched
   every Jellyfin poster over the network, so art popped in on the rail on every launch.
   Posters now land in an FNV-1a-keyed disk cache with `.meta` sidecars — under 24 h old
