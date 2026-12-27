@@ -464,7 +464,8 @@ pub fn keyboard_pictures(layer: usize, plain: String, lit: String) -> Result<(),
     let (w, h) = panel().as_ref().map(|p| (p.w, p.h)).ok_or("the keyboard was closed meanwhile")?;
     let pictures = [decode(&plain, w, h)?, decode(&lit, w, h)?];
     let mut open = panel();
-    let Some(p) = open.as_mut() else { return Ok(()) };
+    // Closed and opened again while these were read, maybe on a screen of another size.
+    let Some(p) = open.as_mut().filter(|p| (p.w, p.h) == (w, h)) else { return Ok(()) };
     *p.pictures.get_mut(layer).ok_or("no such layer")? = Some(pictures);
     if p.cursor.layer == layer {
         p.show().map_err(|e| e.to_string())?;
