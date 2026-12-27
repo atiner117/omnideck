@@ -307,7 +307,9 @@
   };
   let items = $derived.by<Tile[]>(() => {
     switch (catId) {
-      case "dashboard": return [...allTiles.filter((t) => favorites.includes(t.id)), ...recentTiles];
+      // The Media Library tile is not in allTiles (it is injected into Movies & TV), so a pin on
+      // it got a star and was saved, but never showed on Home (XF-15). It counts here too.
+      case "dashboard": return [...allTiles, ...(mediaAvail ? [MEDIA_TILE] : [])].filter((t) => favorites.includes(t.id)).concat(recentTiles);
       case "games": return allTiles.filter((t) => t.cat === "games");
       case "video": return [...(mediaAvail ? [MEDIA_TILE] : []), ...appTiles.filter((t) => t.cat === "video")];
       case "music": return appTiles.filter((t) => t.cat === "music");
@@ -1575,7 +1577,7 @@
       depth={mediaNav.stack.length}
       onfocus={(i) => (mediaNav.focus = i)}
       onactivate={() => mediaNav.activate()}
-      onclose={() => (mediaNav.open = false)}
+      onclose={() => mediaNav.close()}
     />
   {/if}
 

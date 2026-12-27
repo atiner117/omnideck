@@ -379,6 +379,19 @@ test.describe("media library", () => {
   });
 });
 
+test("the Media Library tile can be pinned to Home and opened from there (XF-15)", async ({ page }) => {
+  await boot(page);
+  await page.keyboard.press("h");
+  await nav(page, "ArrowRight", 2); // Home -> Games -> Movies & TV: the Media Library tile is first
+  await expect(page.locator(".xitem.focused .xname")).toHaveText("Media Library");
+  await page.keyboard.press("f");
+  await page.keyboard.press("h");
+  const tile = page.locator(".xitem .xname", { hasText: "Media Library" });
+  await expect(tile).toHaveCount(1);
+  await tile.click();
+  await expect(page.locator("#dlg-media")).toBeVisible();
+});
+
 test.describe("overlays", () => {
   test("14 now playing transport", async ({ page }) => {
     await boot(page, { nowPlaying: PLAYING });

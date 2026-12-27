@@ -57,6 +57,11 @@ pub struct MediaItem {
     pub is_folder: Option<bool>,
 }
 
+/// One `browse` request's page size, and the most items one folder shows. The cap is far
+/// above any real library folder; it only bounds a server whose `TotalRecordCount` is wrong.
+const BROWSE_PAGE: usize = 500;
+const BROWSE_MAX: usize = 20_000;
+
 /// Jellyfin ticks (100 ns each) → whole seconds, rounding down. Sub-second precision is
 /// noise for a resume point and mpv's `--start` is happier with an integer.
 fn ticks_to_secs(ticks: u64) -> u64 {
@@ -388,12 +393,37 @@ impl JellyfinServer {
         let user = self.user().await?;
         // Non-recursive keeps the natural hierarchy (Series → Seasons → Episodes) and
         // matches how Jellyfin's own clients browse.
-        let v = self
-            .get(&format!(
-                "/Users/{user}/Items?ParentId={parent}&SortBy=SortName&Fields=Overview&Limit=500"
-            ))
-            .await?;
-        Ok(items_of(&v["Items"]))
+        //
+        // Paged: one request of `Limit=500` used to be the whole answer, so a library of 1200
+        // films silently ended at the 500th title with nothing to say more existed. Ask page
+        // after page until the server's own `TotalRecordCount` is reached. A server that
+        // leaves the count out gets one page, as before; a short or empty page ends the walk
+        // too, so a count that lies can't loop, and `BROWSE_MAX` bounds the worst case.
+        let (mut out, mut start) = (Vec::new(), 0usize);
+        // A list that shifts between two pages (a title added while loading, equal sort names
+        // at a page edge) sends one item twice. The page keys its rows by id, and a duplicate
+        // key makes the whole folder fail to render, so each id is kept once.
+        let mut seen = std::collections::HashSet::new();
+        loop {
+            let v = self
+                .get(&format!(
+                    "/Users/{user}/Items?ParentId={parent}&SortBy=SortName&Fields=Overview&StartIndex={start}&Limit={BROWSE_PAGE}"
+                ))
+                .await?;
+            // Count what the server sent, not what survived items_of's filter: StartIndex is
+            // the server's position, and a dropped malformed row must not make us re-ask.
+            let got = v["Items"].as_array().map_or(0, Vec::len);
+            start += got;
+            out.extend(items_of(&v["Items"]).into_iter().filter(|i| seen.insert(i.id.clone())));
+            let total = v["TotalRecordCount"].as_u64().unwrap_or(0) as usize;
+            if got < BROWSE_PAGE || start >= total.min(BROWSE_MAX) {
+                if total > BROWSE_MAX {
+                    tracing::warn!("media: folder {parent} has {total} items; showing the first {BROWSE_MAX}");
+                    out.truncate(BROWSE_MAX);
+                }
+                return Ok(out);
+            }
+        }
     }
 
     /// Mark an item watched (`played = true`) or unwatched on the server — Jellyfin's
@@ -683,6 +713,63 @@ mod tests {
         let wrong = JellyfinServer::new(&base, "old", None).unwrap();
         let e = tauri::async_runtime::block_on(wrong.sections()).err().unwrap();
         assert!(e.contains("login refused (HTTP 401"), "{e}");
+    }
+
+    /// A folder of `total` films that answers `StartIndex`/`Limit` the way Jellyfin does.
+    fn big_folder(total: usize, report_total: bool) -> (String, Seen) {
+        mock("127.0.0.1", move |head| {
+            let q = head.split(' ').nth(1).unwrap().split_once('?').map_or("", |(_, q)| q).to_string();
+            let arg = |k: &str| {
+                q.split('&').find_map(|kv| kv.strip_prefix(k)?.strip_prefix('=')?.parse::<usize>().ok())
+            };
+            let (start, limit) = (arg("StartIndex").unwrap_or(0), arg("Limit").unwrap_or(usize::MAX));
+            let items: Vec<String> = (start..total.min(start.saturating_add(limit)))
+                .map(|n| format!(r#"{{"Id":"f{n}","Name":"Film {n}","Type":"Movie","IsFolder":false}}"#))
+                .collect();
+            let count = if report_total { format!(r#","TotalRecordCount":{total}"#) } else { String::new() };
+            ("200 OK", String::new(), format!(r#"{{"Items":[{}]{count}}}"#, items.join(",")))
+        })
+    }
+
+    #[test]
+    fn browse_reads_every_page_of_a_big_folder() {
+        // SS-2: 1200 films used to stop at the 500th with no sign more existed.
+        let (base, seen) = big_folder(1200, true);
+        let srv = JellyfinServer::new(&base, "tok", Some("u1".into())).unwrap();
+        let got = tauri::async_runtime::block_on(srv.browse("lib")).unwrap();
+        assert_eq!(got.len(), 1200);
+        assert_eq!((got[0].id.as_str(), got[1199].id.as_str()), ("f0", "f1199"));
+        let asked: Vec<String> = seen.lock().unwrap().iter()
+            .filter_map(|h| h.split("StartIndex=").nth(1)?.split('&').next().map(str::to_string))
+            .collect();
+        assert_eq!(asked, ["0", "500", "1000"]);
+
+        // Exactly one page's worth ends after that page, not with an extra empty request.
+        let (base, seen) = big_folder(500, true);
+        let srv = JellyfinServer::new(&base, "tok", Some("u1".into())).unwrap();
+        assert_eq!(tauri::async_runtime::block_on(srv.browse("lib")).map(|v| v.len()), Ok(500));
+        assert_eq!(seen.lock().unwrap().len(), 1);
+
+        // A list that shifts by one between pages repeats an id at the edge: kept once.
+        let (base, _) = mock("127.0.0.1", |head| {
+            let start = head.split("StartIndex=").nth(1).and_then(|s| s.split('&').next()).unwrap_or("0");
+            let ids: Vec<usize> = if start == "0" { (0..500).collect() } else { (499..700).collect() };
+            let items: Vec<String> = ids.iter().map(|n| format!(r#"{{"Id":"f{n}","Name":"Film {n}","IsFolder":false}}"#)).collect();
+            ("200 OK", String::new(), format!(r#"{{"Items":[{}],"TotalRecordCount":701}}"#, items.join(",")))
+        });
+        let srv = JellyfinServer::new(&base, "tok", Some("u1".into())).unwrap();
+        let got = tauri::async_runtime::block_on(srv.browse("lib")).unwrap();
+        let mut ids: Vec<&str> = got.iter().map(|i| i.id.as_str()).collect();
+        let n = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!((n, ids.len()), (700, 700));
+
+        // A server that leaves the count out gets one page, as before, and never loops.
+        let (base, seen) = big_folder(1200, false);
+        let srv = JellyfinServer::new(&base, "tok", Some("u1".into())).unwrap();
+        assert_eq!(tauri::async_runtime::block_on(srv.browse("lib")).map(|v| v.len()), Ok(500));
+        assert_eq!(seen.lock().unwrap().len(), 1);
     }
 
     #[test]
