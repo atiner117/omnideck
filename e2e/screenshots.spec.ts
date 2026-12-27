@@ -303,6 +303,74 @@ for (const height of [1080, 2160]) {
   });
 }
 
+/** Smallest font size of the visible text inside `sel`, in px. */
+async function smallestText(page: Page, sel: string): Promise<number> {
+  return page.locator(sel).first().evaluate((root) => {
+    let lo = Infinity;
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      const el = n.parentElement;
+      if (!el || !n.textContent?.trim()) continue;
+      const b = el.getBoundingClientRect();
+      if (b.width && b.height) lo = Math.min(lo, parseFloat(getComputedStyle(el).fontSize));
+    }
+    return lo;
+  });
+}
+
+// FE-13 / the 4K TV: every dialog, the overview, the toast and the List layout stopped at 1080p
+// sizes (13 px hints, 0.6% of a 4K screen). The bar the sheets above already meet is 2% of the
+// height at the default Size, checked here for all of them at both resolutions.
+for (const height of [1080, 2160]) {
+  test(`every dialog, the overview, the toast and List are readable at ${height}p`, async ({ page }) => {
+    await page.setViewportSize({ width: height * 16 / 9, height });
+    const bar = height * .02 - .05; // .02 of the height; the em math lands a hair under on some engines
+    const be = defaultBackend();
+    be.config.appearance = { layout: "list" };
+    await boot(page, { config: be.config, liveApps: LIVE_APPS, inSession: true, switchResult: "nothing" });
+    expect(await smallestText(page, ".lrow")).toBeGreaterThanOrEqual(bar);
+    for (const [open, sel] of [["/", "dlg-search"], ["a", "dlg-catalog"], ["?", "dlg-help"], ["i", "dlg-info"]]) {
+      await page.keyboard.press(open);
+      await expect(page.getByRole("dialog")).toBeVisible();
+      expect(await smallestText(page, ".prefs"), sel).toBeGreaterThanOrEqual(bar);
+      expect(await page.locator(".prefs").evaluate((d) => d.scrollWidth <= d.clientWidth), sel).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+    }
+    await page.getByRole("button", { name: "Power menu" }).click();
+    expect(await smallestText(page, ".prefs"), "power").toBeGreaterThanOrEqual(bar);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("h");
+    await nav(page, "ArrowRight", 2); // Home -> Games -> Movies & TV
+    await page.locator(".lrow").first().click(); // the Media Library
+    await expect(page.locator("#dlg-media")).toBeVisible();
+    expect(await smallestText(page, ".prefs"), "media").toBeGreaterThanOrEqual(bar);
+    await page.keyboard.press("Escape");
+    await emit(page, "guide-hold", null);
+    await expect(page.locator("section.deck")).toBeVisible();
+    expect(await smallestText(page, "section.deck"), "overview").toBeGreaterThanOrEqual(bar);
+    await page.keyboard.press("Escape");
+    await emit(page, "guide-tap", null);
+    await expect(page.locator(".toast")).toHaveText("No app is open");
+    expect(await smallestText(page, ".toast"), "toast").toBeGreaterThanOrEqual(bar);
+  });
+}
+
+test("the Size setting reaches the dialogs", async ({ page }) => {
+  const sizeAt = async (ui_scale: string) => {
+    const be = defaultBackend();
+    be.config.settings.ui_scale = ui_scale;
+    await boot(page, { config: be.config });
+    await page.keyboard.press("/");
+    const px = await page.locator(".prefs .cname").first().evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
+    await page.keyboard.press("Escape");
+    return px;
+  };
+  const [small, medium, huge] = [await sizeAt("small"), await sizeAt("medium"), await sizeAt("huge")];
+  expect(small).toBeLessThan(medium);
+  expect(huge).toBeGreaterThan(medium);
+});
+
 test.describe("modals", () => {
   test("07 search", async ({ page }) => {
     await boot(page);
