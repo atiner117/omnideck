@@ -1370,6 +1370,11 @@
   onMount(() => {
     window.addEventListener("keydown", onKey);
     window.addEventListener("blur", holdStop);
+    const front = () => { inFront = document.hasFocus() && !document.hidden; };
+    front();
+    window.addEventListener("focus", front);
+    window.addEventListener("blur", front);
+    document.addEventListener("visibilitychange", front);
     const formatter = new Intl.DateTimeFormat([], { hour: "2-digit", minute: "2-digit" });
     const tick = () => { clock = formatter.format(new Date()); };
     tick();
@@ -1464,6 +1469,9 @@
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("blur", holdStop);
+      window.removeEventListener("focus", front);
+      window.removeEventListener("blur", front);
+      document.removeEventListener("visibilitychange", front);
       clearInterval(clockTimer);
       clearTimeout(toastErrTimer);
       clearTimeout(bgTimer);
@@ -1495,9 +1503,13 @@
         .catch((e) => { if (seq === bgSeq) bgImageUrl = ""; console.debug("[omnideck] bg image load failed", e); });
     } else { bgImageUrl = ""; }
   });
-  // Ambient pad follows its settings; idempotent, so this is safe to run on every change.
+  // Ambient pad follows its settings; idempotent, so this is safe to run on every change. It is
+  // music for the menu only: it played on under every game and film (FE-15), so it also needs
+  // OmniDeck in front (an app in front takes the window's focus) and no player playing.
+  let inFront = $state(true);
   $effect(() => {
-    ambientApply(cfg?.settings?.ambient ?? false, cfg?.settings?.ambient_volume ?? 0.35);
+    const on = (cfg?.settings?.ambient ?? false) && inFront && media?.status !== "Playing";
+    ambientApply(on, cfg?.settings?.ambient_volume ?? 0.35);
   });
   // fetch the current web-search provider's favicon (shown on the search "web" row)
   let provSeq = 0;

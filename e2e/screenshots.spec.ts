@@ -435,6 +435,35 @@ test("the overview closes Now Playing's transport instead of opening under it (X
   await expect(page.locator(".np-transport")).toHaveCount(0);
 });
 
+test("ambient music plays on the menu only: not under a player or an app in front (FE-15)", async ({ page }) => {
+  // Count the ambient pad's audio graphs (the only user of a biquad filter) and their closing.
+  await page.addInitScript(() => {
+    const w = window as unknown as { __pad: { open: number }; AudioContext: typeof AudioContext };
+    w.__pad = { open: 0 };
+    const Real = w.AudioContext;
+    w.AudioContext = class extends Real {
+      private pad = false;
+      createBiquadFilter() { if (!this.pad) { this.pad = true; w.__pad.open++; } return super.createBiquadFilter(); }
+      close() { if (this.pad) { this.pad = false; w.__pad.open--; } return super.close(); }
+    };
+  });
+  const be = defaultBackend();
+  be.config.settings.ambient = true;
+  await boot(page, { config: be.config });
+  const open = () => page.evaluate(() => (window as unknown as { __pad: { open: number } }).__pad.open);
+  const focus = (on: boolean) => page.evaluate((on) => { document.hasFocus = () => on; window.dispatchEvent(new Event(on ? "focus" : "blur")); }, on);
+  await focus(true);
+  await expect.poll(open).toBe(1);
+  await emit(page, "media-changed", PLAYING);
+  await expect.poll(open, { timeout: 4000 }).toBe(0);
+  await emit(page, "media-changed", { ...PLAYING, status: "Paused" });
+  await expect.poll(open).toBe(1);
+  await focus(false); // an app came to the front
+  await expect.poll(open, { timeout: 4000 }).toBe(0);
+  await focus(true);
+  await expect.poll(open).toBe(1);
+});
+
 test("a launch that fails says why in an error toast that goes away (FE-10)", async ({ page }) => {
   await page.clock.install();
   await boot(page, { failing: { launch_command: "command not found: spotify" } });
