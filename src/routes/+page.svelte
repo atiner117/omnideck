@@ -768,14 +768,29 @@
   let infoFocus = $state(0);
   // Steam properties exists only for Steam games (Lutris/Heroic imports have no appid in Steam).
   const infoIsSteam = $derived(infoTile?.kind === "game" && infoTile.game.source === "steam");
-  const infoButtons = $derived(infoIsSteam ? 2 : 1);
+  // Any app tile in the config can be removed from here (FE-16): a custom launcher with a typo
+  // used to stay until config.toml was edited by hand, since the catalog lists built-ins only.
+  // Not the Media Library tile, which comes from the server settings, not from the apps list.
+  const infoCanRemove = $derived(infoTile?.kind === "app" && apps.some((a) => a.id === infoTile?.id));
+  const infoButtons = $derived(infoIsSteam || infoCanRemove ? 2 : 1);
   function showInfo() { holdStop(); if (catId === "settings") return; const t = items[focus]; if (t) { infoTile = t; infoFocus = 0; infoOpen = true; } }
   function infoMove(d: number) { infoFocus = clamp(infoFocus + d, 0, infoButtons - 1); }
   function infoLaunch() { const t = infoTile; infoOpen = false; if (t) launchTile(t); }
   function infoProperties() {
     if (infoTile?.kind === "game" && infoTile.game.source === "steam") api.gameProperties(infoTile.game.appid).catch((e) => reportError("Couldn't open Steam properties", e));
   }
-  function infoActivate() { holdStop(); if (infoFocus === 1 && infoIsSteam) infoProperties(); else infoLaunch(); }
+  function infoRemove() {
+    const t = infoTile;
+    if (t?.kind !== "app") return;
+    infoOpen = false;
+    confirmAct = { key: "remove", label: `Remove ${t.app.name}`, id: t.app.id };
+  }
+  function infoActivate() {
+    holdStop();
+    if (infoFocus === 1 && infoIsSteam) infoProperties();
+    else if (infoFocus === 1 && infoCanRemove) infoRemove();
+    else infoLaunch();
+  }
   function appSource(a: App): string {
     const e = a.exec;
     if (e[0] === "flatpak") return "Flatpak · " + (e[2] ?? "");
@@ -822,7 +837,8 @@
   // ---- power menu · confirm · custom-launcher form ----
   let powerOpen = $state(false);
   let powerFocus = $state(0);
-  let confirmAct = $state<{ key: string; label: string } | null>(null);
+  /** A pending confirm: a power action, or `remove` of the app tile `id` (info sheet). */
+  let confirmAct = $state<{ key: string; label: string; id?: string } | null>(null);
   let formOpen = $state(false); // custom-launcher form ($lib/LauncherForm.svelte owns the fields)
   const powerLabel = (p: (typeof POWER)[number]) => (p.key === "exit" && inSession ? "Log out" : p.label);
   function openPower() { holdStop(); powerOpen = true; powerFocus = 0; }
@@ -838,8 +854,10 @@
   }
   function doConfirm() {
     if (!confirmAct) return;
-    if (confirmAct.key === "exit") api.quit().catch((e) => reportError("Couldn't exit", e));
-    else api.powerAction(confirmAct.key).catch((e) => reportError("Power action failed", e));
+    const { key, id } = confirmAct;
+    if (key === "remove" && id) saveApps(apps.filter((a) => a.id !== id), () => api.removeApp(id));
+    else if (key === "exit") api.quit().catch((e) => reportError("Couldn't exit", e));
+    else api.powerAction(key).catch((e) => reportError("Power action failed", e));
     confirmAct = null;
   }
   // Show the change at once, then what the file really holds after it: tiles added by hand, or
@@ -1676,9 +1694,12 @@
           <dt>Source</dt><dd>{appSource(infoTile.app)}</dd>
         </dl>
         <div class="confirm-btns">
-          <button class="cbtn danger padfocus" onclick={infoLaunch}>▶ Launch</button>
+          <button class="cbtn danger" class:padfocus={infoFocus === 0} onmouseenter={() => (infoFocus = 0)} onclick={infoLaunch}>▶ Launch</button>
+          {#if infoCanRemove}
+            <button class="cbtn" class:padfocus={infoFocus === 1} onmouseenter={() => (infoFocus = 1)} onclick={infoRemove}>Remove</button>
+          {/if}
         </div>
-        <p class="phint">✕ launch · ◯ close</p>
+        <p class="phint">{infoCanRemove ? "←→ select · ✕ choose" : "✕ launch"} · ◯ close</p>
       {/if}
     </Modal>
   {/if}
@@ -1702,7 +1723,8 @@
     <Modal labelledby="dlg-confirm" backdropLabel="Cancel" showClose={false} onclose={() => (confirmAct = null)}>
       <h2 id="dlg-confirm">{confirmAct.label}?</h2>
       <p class="wlead">
-        {#if confirmAct.key === "exit"}This will close OmniDeck{inSession ? " and end the session" : ""}.
+        {#if confirmAct.key === "remove"}The tile goes away. The program itself stays installed.
+        {:else if confirmAct.key === "exit"}This will close OmniDeck{inSession ? " and end the session" : ""}.
         {:else}This will {confirmAct.key === "reboot" ? "restart" : "shut down"} the computer.{/if}
       </p>
       <div class="confirm-btns">

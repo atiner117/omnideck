@@ -378,6 +378,37 @@ test("a path with a space can be typed into a Settings text field (FE-11)", asyn
   await expect(page.locator(".xitem.focused .xname")).toContainText("a.jpg");
 });
 
+test("an app tile can be removed from its info sheet with the pad, after a confirm (FE-16)", async ({ page }) => {
+  await boot(page);
+  const tap = async (code: string) => {
+    await emit(page, "gamepad-event", { kind: "button_pressed", code });
+    await emit(page, "gamepad-event", { kind: "button_released", code });
+  };
+  await page.keyboard.press("h");
+  const cur = () => page.locator(".xitem.focused .xname").first().innerText().then((t) => t.trim());
+  for (let i = 0; i < 10 && (await cur()) !== "Spotify"; i++) await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("i");
+  const remove = page.getByRole("dialog").getByRole("button", { name: "Remove" });
+  await tap("DPadRight");
+  await expect(remove).toHaveClass(/padfocus/);
+  await tap("South");
+  await expect(page.locator("#dlg-confirm")).toHaveText("Remove Spotify?");
+  await tap("East"); // cancel: nothing removed
+  await expect(page.locator("#dlg-confirm")).toHaveCount(0);
+  const removed = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c === "remove_app").length);
+  expect(await removed()).toBe(0);
+  await page.keyboard.press("i");
+  await tap("DPadRight");
+  await tap("South");
+  await tap("South");
+  await expect.poll(removed).toBe(1);
+  await expect(page.locator(".xitem .xname", { hasText: "Spotify" })).toHaveCount(0);
+  // A game's sheet keeps its own second button, and the Media Library tile has no Remove.
+  await page.keyboard.press("ArrowRight"); await page.keyboard.press("ArrowRight"); // Games -> Movies & TV
+  await page.keyboard.press("i");
+  await expect(page.getByRole("dialog").getByRole("button", { name: "Remove" })).toHaveCount(0);
+});
+
 test.describe("modals", () => {
   test("07 search", async ({ page }) => {
     await boot(page);
