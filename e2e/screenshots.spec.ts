@@ -201,7 +201,6 @@ test("a double press on Power does not exit", async ({ page }) => {
 
 test("a game installed meanwhile shows up when OmniDeck is in front again", async ({ page }) => {
   await boot(page);
-  const press = (code: string) => emit(page, "gamepad-event", { kind: "button_pressed", code });
   const focused = page.locator(".xitem.focused");
   const scan = (change: "install" | "update" | "torn" | "remove") => page.evaluate((change) => {
     const { library } = window.__omnideckMock.backend;
@@ -213,7 +212,8 @@ test("a game installed meanwhile shows up when OmniDeck is in front again", asyn
     if (change === "remove") Object.assign(library, { games: all, errors: [] });
     window.dispatchEvent(new Event("focus"));
   }, change);
-  await press("DPadDown");
+  await emit(page, "gamepad-event", { kind: "button_pressed", code: "DPadDown" });
+  await emit(page, "gamepad-event", { kind: "button_released", code: "DPadDown" });
   const at = await focused.innerText();
   await expect(page.locator(".xitem", { hasText: "AAA New" })).toHaveCount(0);
   await scan("install");
