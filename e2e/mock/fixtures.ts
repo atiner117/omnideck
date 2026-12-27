@@ -54,6 +54,8 @@ export type Backend = {
   cef?: boolean;
   /** Commands that fail, with the error the backend would give. */
   failing?: Record<string, string>;
+  /** How long `deck_open` takes, in ms (the backend hides the apps first). */
+  deckOpenMs?: number;
 };
 
 const app = (

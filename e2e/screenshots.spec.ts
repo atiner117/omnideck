@@ -409,6 +409,32 @@ test("an app tile can be removed from its info sheet with the pad, after a confi
   await expect(page.getByRole("dialog").getByRole("button", { name: "Remove" })).toHaveCount(0);
 });
 
+test("while the overview opens, the pad does nothing behind it (XF-4)", async ({ page }) => {
+  await boot(page, { liveApps: LIVE_APPS, inSession: true, deckOpenMs: 1200 });
+  const pad = (kind: string, code: string) => emit(page, "gamepad-event", { kind, code });
+  const launches = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c.startsWith("launch")).length);
+  const at = () => page.locator(".xitem.focused .xname").first().innerText();
+  await pad("button_pressed", "DPadDown"); // held: the rail repeats
+  await emit(page, "guide-hold", null);
+  const when = await at();
+  await pad("button_pressed", "South");
+  await pad("button_released", "South");
+  await page.waitForTimeout(700);
+  expect(await at()).toBe(when); // the repeat stopped when the overview was asked for
+  await expect(page.locator("section.deck")).toBeVisible();
+  await pad("button_released", "DPadDown");
+  expect(await launches()).toBe(0);
+});
+
+test("the overview closes Now Playing's transport instead of opening under it (XF-3)", async ({ page }) => {
+  await boot(page, { nowPlaying: PLAYING, liveApps: LIVE_APPS, inSession: true });
+  await page.keyboard.press("n"); // L1 on a pad
+  await expect(page.locator(".np-transport")).toBeVisible();
+  await emit(page, "guide-hold", null);
+  await expect(page.locator("section.deck")).toBeVisible();
+  await expect(page.locator(".np-transport")).toHaveCount(0);
+});
+
 test("a launch that fails says why in an error toast that goes away (FE-10)", async ({ page }) => {
   await page.clock.install();
   await boot(page, { failing: { launch_command: "command not found: spotify" } });

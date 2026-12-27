@@ -662,6 +662,11 @@
   }
   async function openDeck() {
     if (deckOpen || deckBusy) return;
+    // The overview takes over: a held direction stops here instead of moving the rail behind it,
+    // and Now Playing's transport closes, or it stayed on top of the overview and took the
+    // pointer while the pad worked the overview under it (XF-3, XF-4).
+    holdStop();
+    npOpen = false;
     deckBusy = true;
     try {
       deckApps = await api.deckOpen(); // backend owns MRU ordering; do not sort by card index
@@ -1020,6 +1025,13 @@
       },
       stickY: (d) => overscanCal?.nudge(-d), // page "down" (+1) = shrink
       stickX: (d) => overscanCal?.nudge(d),
+    },
+    {
+      // Overview still opening (the backend hides the apps first, which can take a moment): its
+      // input is nobody's, or A launched the tile under it (XF-4).
+      open: () => deckBusy && !deckOpen,
+      key: (e) => e.preventDefault(),
+      pad: () => {},
     },
     {
       // Overview: Home (0) + MRU app cards. Arrows select; Enter/A opens;
