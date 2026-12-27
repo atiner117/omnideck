@@ -409,6 +409,19 @@ test("an app tile can be removed from its info sheet with the pad, after a confi
   await expect(page.getByRole("dialog").getByRole("button", { name: "Remove" })).toHaveCount(0);
 });
 
+test("a launch that fails says why in an error toast that goes away (FE-10)", async ({ page }) => {
+  await page.clock.install();
+  await boot(page, { failing: { launch_command: "command not found: spotify" } });
+  await page.keyboard.press("h");
+  const cur = () => page.locator(".xitem.focused .xname").first().innerText().then((t) => t.trim());
+  for (let i = 0; i < 10 && (await cur()) !== "Spotify"; i++) await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".toast.err")).toHaveText("⚠ Couldn't start Spotify: command not found: spotify");
+  await expect(page.locator(".toast:not(.err)")).toHaveCount(0); // no "launch error" status line left over
+  await page.clock.runFor(6000);
+  await expect(page.locator(".toast")).toHaveCount(0);
+});
+
 test("Add apps asks before it removes an added app, then returns to the list", async ({ page }) => {
   await boot(page);
   const tap = async (code: string) => {

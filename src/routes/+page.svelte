@@ -749,7 +749,13 @@
       }
       else { status = `▶ ${name}…`; await api.launchCommand(t.app.exec, name, id); recordRecentApp(t.app.id); }
       nowList = [{ id, kind: t.kind, name, category }, ...nowList.filter((e) => e.id !== id)].slice(0, 3);
-    } catch (e) { status = `launch error: ${e}`; return; }
+    } catch (e) {
+      // A toast that goes away, in the error colour: the status line kept "launch error: ..." on
+      // screen until something replaced it (FE-10). The backend's reason is part of it.
+      status = "";
+      reportError(`Couldn't start ${name}: ${String(e).slice(0, 140)}`, e);
+      return;
+    }
     later(() => (status = ""), 3500);
   }
   function recordRecentApp(id: string) {

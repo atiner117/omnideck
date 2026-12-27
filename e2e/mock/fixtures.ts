@@ -52,6 +52,8 @@ export type Backend = {
   appIcons: Record<string, string>;
   inSession: boolean;
   cef?: boolean;
+  /** Commands that fail, with the error the backend would give. */
+  failing?: Record<string, string>;
 };
 
 const app = (

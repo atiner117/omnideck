@@ -160,6 +160,8 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       },
       invoke(cmd: string, args?: Record<string, unknown>) {
         calls.push(cmd);
+        const failing = be.failing?.[cmd];
+        if (failing) return Promise.reject(failing);
         const handler = table[cmd];
         if (!handler) {
           // Loud, not silent: a new Tauri command that nobody taught the mock about shows up
