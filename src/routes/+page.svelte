@@ -910,10 +910,15 @@
   // Clamped like `focus` and `catFocus`: typing narrows searchResults under the cursor, and an
   // unclamped stale index made A fall through to the web-search row (launching a browser)
   // instead of the game visibly highlighted. length (not length-1) is valid: the web-search row.
-  let searchFocus = $derived(Math.min(searchFocusRaw, searchResults.length));
-  function openSearch() { holdStop(); searchOpen = true; searchQuery = ""; searchFocusRaw = 0; oskFocus = 0; oskDim = false; }
+  // XF-13: the web row is selected only when it was picked on purpose (moved or pointed onto) or
+  // nothing local matches. Clamping to `length` alone made a narrower query land the cursor on it
+  // by itself: "e", down twice, "lden" left ELDEN RING the only match and Enter opened a browser.
+  let searchWeb = $state(false);
+  let searchFocus = $derived(searchWeb || !searchResults.length ? searchResults.length : Math.min(searchFocusRaw, searchResults.length - 1));
+  function openSearch() { holdStop(); searchOpen = true; searchQuery = ""; searchFocusRaw = 0; searchWeb = false; oskFocus = 0; oskDim = false; }
+  function searchPick(i: number) { searchFocusRaw = i; searchWeb = i >= searchResults.length; }
   function searchMove(d: number) {
-    searchFocusRaw = clamp(searchFocus + d, 0, searchResults.length); // last index = web-search row
+    searchPick(clamp(searchFocus + d, 0, searchResults.length)); // last index = web-search row
     queueMicrotask(() => document.querySelector(`[data-sr="${searchFocus}"]`)?.scrollIntoView({ block: "nearest" }));
   }
   function webSearch() {
@@ -1592,7 +1597,7 @@
       {appIcons}
       {iconBg}
       engineIcon={searchEngineIcon}
-      onfocus={(i) => (searchFocusRaw = i)}
+      onfocus={searchPick}
       onactivate={searchActivate}
       onwebsearch={webSearch}
       onoskfocus={(i) => (oskFocus = i)}

@@ -427,6 +427,31 @@ test("a pointer resting over a list does not pull the pad cursor back (FE-2)", a
   await expect.poll(at).toBe(0);
 });
 
+test("narrowing a search keeps a local match picked, not the web row (XF-13)", async ({ page }) => {
+  await boot(page);
+  const sent = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => /^launch/.test(c)));
+  await page.keyboard.press("/");
+  await page.keyboard.type("e");
+  await nav(page, "ArrowDown", 2);
+  await page.keyboard.type("lden"); // only ELDEN RING matches now
+  await expect(page.locator(".prefs .crow.focused")).toContainText("ELDEN RING");
+  await page.keyboard.press("Enter");
+  await expect.poll(sent).toEqual(["launch_game"]); // the game, not launch_command with a browser
+});
+
+test("the web row stays picked once chosen, and is the pick with no local match (XF-13)", async ({ page }) => {
+  await boot(page);
+  await page.keyboard.press("/");
+  await page.keyboard.type("zzzz");
+  await expect(page.locator(".prefs .crow.focused")).toContainText("Search the web");
+  for (let i = 0; i < 4; i++) await page.keyboard.press("Backspace");
+  await page.keyboard.type("elden");
+  await expect(page.locator(".prefs .crow.focused")).toContainText("ELDEN RING");
+  await page.keyboard.press("ArrowDown"); // onto the web row, on purpose
+  await page.keyboard.type(" ring");
+  await expect(page.locator(".prefs .crow.focused")).toContainText("Search the web");
+});
+
 test.describe("modals", () => {
   test("07 search", async ({ page }) => {
     await boot(page);
