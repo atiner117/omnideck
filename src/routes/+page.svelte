@@ -956,7 +956,10 @@
   function isAdded(id: string) { return apps.some((a) => a.id === id); }
   function catToggle(i: number) {
     const e = displayedCatalog[i]; if (!e) return;
-    if (isAdded(e.id)) saveApps(apps.filter((a) => a.id !== e.id), () => api.removeApp(e.id));
+    // Removing asks first, like Remove on the info sheet: one stray press took the tile away, and
+    // with it whatever was changed on it (adding gives back only the catalog's version). The
+    // list stays open under the question.
+    if (isAdded(e.id)) { holdStop(); confirmAct = { key: "remove", label: `Remove ${e.name}`, id: e.id }; }
     else saveApps([...apps, e], () => api.addApp(e));
   }
 

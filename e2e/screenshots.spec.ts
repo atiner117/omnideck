@@ -409,6 +409,34 @@ test("an app tile can be removed from its info sheet with the pad, after a confi
   await expect(page.getByRole("dialog").getByRole("button", { name: "Remove" })).toHaveCount(0);
 });
 
+test("Add apps asks before it removes an added app, then returns to the list", async ({ page }) => {
+  await boot(page);
+  const tap = async (code: string) => {
+    await emit(page, "gamepad-event", { kind: "button_pressed", code });
+    await emit(page, "gamepad-event", { kind: "button_released", code });
+  };
+  const removed = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c === "remove_app").length);
+  await page.keyboard.press("a");
+  const added = page.locator(".crow", { has: page.locator(".cstate.on") }).first();
+  await expect(added).toBeVisible();
+  const name = (await added.locator(".cname").innerText()).trim();
+  const at = Number(await added.getAttribute("data-cat"));
+  for (let i = 0; i < at; i++) await tap("DPadDown");
+  await expect(page.locator(".crow.focused")).toHaveAttribute("data-cat", String(at));
+  await tap("South");
+  await expect(page.locator("#dlg-confirm")).toHaveText(`Remove ${name}?`);
+  expect(await removed()).toBe(0);
+  await tap("East"); // cancel: still added, still in the list on the same row
+  await expect(page.locator("#dlg-confirm")).toHaveCount(0);
+  await expect(page.locator(".crow.focused .cstate")).toHaveText("✓ Added");
+  expect(await removed()).toBe(0);
+  await tap("South");
+  await tap("South"); // confirm
+  await expect.poll(removed).toBe(1);
+  await expect(page.locator(".crow.focused .cstate")).toHaveText("+ Add");
+  await expect(page.locator(".crow.focused")).toContainText(name);
+});
+
 test("a pointer resting over a list does not pull the pad cursor back (FE-2)", async ({ page }) => {
   await boot(page);
   await page.keyboard.press("a");
