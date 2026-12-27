@@ -468,6 +468,8 @@ All notable changes to OmniDeck are documented here. Format follows
 - **Closing a game lets it save**: a Windows game, from Steam, Lutris, Heroic or a `games` tile,
   was ended at once by the signal OmniDeck sent, without hearing of it. Its window is now asked
   to close first, and only what is still there after 5 seconds is ended.
+- **A browser closed while paused behind Home quits cleanly**: it got the signal to quit twice.
+  Chromium saves on the first and dies on the second, and in half of the cases the second won.
 - **The controller no longer types into games**: in `games` tiles and imported games, which read
   the controller themselves, the sticks and buttons also arrived as arrow keys and mouse. The
   windows of Lutris and Heroic themselves and web tiles still get them.

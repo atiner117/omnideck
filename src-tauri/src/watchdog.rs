@@ -227,13 +227,12 @@ fn end_after_grace(running: impl Fn() -> bool + Send + 'static, end: impl FnOnce
 /// Close one launched app: a game is asked first (`end_after_grace`), anything else gets SIGTERM
 /// at once, which browsers and desktop apps take as a request to quit.
 fn close_app(group: u32) -> bool {
+    // Paused behind Home it hears nothing. And what is still recorded as paused gets a SIGTERM
+    // from the switcher right after this one: Chromium quits cleanly on the first and dies on the
+    // second, before it has saved.
+    crate::switcher::thaw_hidden(&[group]);
     let game = live_apps().into_iter().find(|a| a.group == group && a.game);
-    let asked = game.filter(|_| {
-        // Paused behind Home it would not hear the question. And what is still recorded as paused
-        // gets a SIGTERM from the switcher right after this.
-        crate::switcher::thaw_hidden(&[group]);
-        crate::switcher::ask_to_close(&Closing::Group(group))
-    });
+    let asked = game.filter(|_| crate::switcher::ask_to_close(&Closing::Group(group)));
     let Some(app) = asked else { return signal_group(group) };
     tracing::info!("watchdog: asked game group {group} to close");
     // Its launcher or helpers can outlive the game's window; they are ended with the rest then.
