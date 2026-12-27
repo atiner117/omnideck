@@ -32,7 +32,8 @@ pub fn output_with_timeout(mut cmd: Command, timeout: Duration) -> Option<Output
             _ => break None,
         }
     };
-    let left = deadline.saturating_duration_since(Instant::now());
+    // It has ended: what it wrote is here in a moment, also when that was the last moment.
+    let left = deadline.saturating_duration_since(Instant::now()).max(Duration::from_millis(100));
     let stdout = status.and_then(|_| output.recv_timeout(left).ok());
     if stdout.is_none() {
         // SAFETY: plain syscall on the group created above.
