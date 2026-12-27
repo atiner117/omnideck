@@ -150,6 +150,7 @@ pub fn run() {
             pin::set_locked_categories,
             power_save::set_power_save,
             commands::check_update,
+            commands::page_error,
             commands::set_sleep_timer,
             commands::cancel_sleep_timer,
             commands::get_sleep_timer,
