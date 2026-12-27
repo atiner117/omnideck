@@ -17,6 +17,7 @@
 //   <root>/appcache/librarycache/<appid>/<hash>/library_capsule.jpg  (box / portrait)
 //                                               library_hero.jpg     (wide background)
 //                                        <appid>/logo.png            (transparent logo)
+// Steam still has the older names for most games: library_600x900.jpg and header.jpg.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -305,8 +306,8 @@ fn resolve_art(
             .map(|p| p.to_string_lossy().into_owned())
     };
     (
-        pick("library_capsule.jpg"),
-        pick("library_header.jpg"),
+        pick("library_capsule.jpg").or_else(|| pick("library_600x900.jpg")),
+        pick("library_header.jpg").or_else(|| pick("header.jpg")),
         pick("library_hero.jpg"),
         pick("logo.png"),
     )
@@ -314,14 +315,16 @@ fn resolve_art(
 
 /// Steam runtimes / redistributables are listed as "installed" but aren't games.
 fn is_tool_name(name: &str) -> bool {
-    const PATTERNS: [&str; 5] = [
-        "Proton",
-        "Steam Linux Runtime",
-        "Steamworks Common Redistributables",
-        "EasyAntiCheat Runtime",
-        "Steam Runtime",
-    ];
-    PATTERNS.iter().any(|p| name.contains(p))
+    const PATTERNS: [&str; 4] =
+        ["Steam Linux Runtime", "Steamworks Common Redistributables", "EasyAntiCheat Runtime", "Steam Runtime"];
+    // "Proton 9.0 (Beta)", "Proton - Experimental", "Proton Hotfix": a game can have the word in
+    // its title too.
+    let proton = name.strip_prefix("Proton ").map(|v| v.trim_start_matches("- "));
+    proton.is_some_and(|v| {
+        v.starts_with(|c: char| c.is_ascii_digit())
+            || v.ends_with("Runtime")
+            || ["Experimental", "Hotfix", "Next"].iter().any(|n| v.starts_with(n))
+    }) || PATTERNS.iter().any(|p| name.contains(p))
 }
 
 fn collect_files(dir: &Path, out: &mut Vec<PathBuf>, depth: u8) {
@@ -454,6 +457,35 @@ mod tests {
         assert_eq!(json["source"], "steam");
         assert_eq!(json["launch"], serde_json::json!({ "kind": "steam", "appid": "570" }));
         assert!(json.get("aliases").is_none(), "internal fields stay off the IPC shape");
+    }
+
+    #[test]
+    fn covers_are_found_under_the_new_and_the_older_names() {
+        let root = std::env::temp_dir().join(format!("omnideck-art-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for f in ["1/ab/library_capsule.jpg", "1/library_600x900.jpg", "1/cd/library_header.jpg", "1/header.jpg",
+                  "2/library_600x900.jpg", "2/header.jpg", "2/library_hero.jpg", "3/logo.png"] {
+            fs::create_dir_all(root.join(f).parent().unwrap()).unwrap();
+            fs::write(root.join(f), "").unwrap();
+        }
+        let art = |id| resolve_art(root.to_str().unwrap(), id);
+        let at = |f: &str| Some(root.join(f).to_string_lossy().into_owned());
+        assert_eq!(art("1"), (at("1/ab/library_capsule.jpg"), at("1/cd/library_header.jpg"), None, None));
+        assert_eq!(art("2"), (at("2/library_600x900.jpg"), at("2/header.jpg"), at("2/library_hero.jpg"), None));
+        assert_eq!(art("3"), (None, None, None, at("3/logo.png")));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn proton_versions_are_tools_and_games_named_proton_are_not() {
+        for tool in ["Proton 9.0", "Proton 9.0 (Beta)", "Proton 3.16", "Proton Experimental", "Proton - Experimental",
+                     "Proton Hotfix", "Proton Next", "Proton BattlEye Runtime", "Proton EasyAntiCheat Runtime",
+                     "Steam Linux Runtime 3.0 (sniper)", "Steamworks Common Redistributables"] {
+            assert!(is_tool_name(tool), "{tool}");
+        }
+        for game in ["Proton Pulse", "Protoncore", "Mega Proton 3", "Proton"] {
+            assert!(!is_tool_name(game), "{game}");
+        }
     }
 
     #[test]
