@@ -403,6 +403,10 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **Home comes back when its page crashes or hangs**: WebKit draws the page in a process of its
+  own. When that died, Home kept its last picture and nothing worked any more, Guide neither: who
+  was in an app stayed there until the session was restarted. The page is loaded again now, at
+  once after a crash, and after 8 seconds without an answer to a Guide press.
 - **Guide on Home with no app open** no longer shows the red "Couldn't switch app". It says
   "No app is open"; the error is left for an open app that would not come forward.
 - **One `[[apps]]` entry without an `id`** no longer makes the whole `config.toml` unreadable (and

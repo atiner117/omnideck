@@ -2592,6 +2592,7 @@ dependencies = [
  "tracing-appender",
  "tracing-subscriber",
  "ts-rs",
+ "webkit2gtk",
  "x11rb",
  "zbus",
 ]

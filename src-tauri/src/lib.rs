@@ -45,6 +45,7 @@ mod sync;
 mod testhook;
 mod update;
 mod watchdog;
+mod webview;
 
 /// Start Steam early in the console session so Steam Input has created its virtual controller
 /// before the first game process enumerates XInput slot 0. A cold `steam://rungameid` launch can
@@ -167,6 +168,7 @@ pub fn run() {
             remote::spawn_if_enabled(app.handle().clone());
             // Session-only: record the real output mode (the fps meter can't prove it).
             gpu::log_session_display_mode();
+            webview::watch(app.handle());
             // Test-only FIFO control channel — inert without OMNIDECK_TEST_CONTROL.
             testhook::spawn_if_enabled(app.handle().clone());
             watchdog::set_steam_game_atom_if_gamescope();
