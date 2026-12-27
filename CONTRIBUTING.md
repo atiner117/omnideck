@@ -33,6 +33,7 @@ src-tauri/src/
   config.rs       # ~/.config/omnideck/config.toml atomic load/save
   asset.rs        # the rooted omnideck:// image protocol (art/posters/wallpaper cache)
   gamepad.rs      # gilrs input thread; navpad.rs = pad → uinput keyboard/mouse bridge
+  keyboard.rs     # on-screen keyboard over a launched app (gamescope overlay + XTEST)
   switcher.rs / watchdog.rs   # session app switcher/deck + launch tracking & close
   hotkey.rs       # global X chords in the gamescope session (Ctrl+Alt+Home/End)
   media_server.rs # Jellyfin browse/play; media_profiles.rs = generated mpv/VapourSynth set

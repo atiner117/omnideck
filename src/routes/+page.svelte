@@ -24,6 +24,7 @@
   import OverscanCalibration from "$lib/components/OverscanCalibration.svelte";
   import { ambientApply, ambientStop } from "$lib/ambient";
   import { OSK_ROWS, OSK_FLAT, OSK_COLS } from "$lib/osk";
+  import { drawKeyboard } from "$lib/keyboardPicture";
   import { splitArgv } from "$lib/argv";
   import { gameSourceLabel, type Tile } from "$lib/tiles";
   import { SETTING_DEFS, ACCENTS, normalizeNum, wavesConcealed, type SettingDef, type CycleDef, type NumDef, type TextDef } from "$lib/settings-defs";
@@ -1320,6 +1321,12 @@
       }).catch((e) => reportError("Couldn't switch app", e));
     }).then((u) => off.push(u));
     api.onGuideHold(() => { if (!deckOpen) openDeck(); }).then((u) => off.push(u));
+    // The on-screen keyboard over an app: only its pictures come from here (keyboard.rs).
+    api.onKeyboardDraw((e) => {
+      const look = { accent, font: getComputedStyle(document.querySelector("main")!).fontFamily };
+      const draw = (lit: boolean) => drawKeyboard(e.payload, lit, look);
+      api.keyboardPictures(e.payload.layer, draw(false), draw(true)).catch((err) => console.warn("[omnideck] keyboard", err));
+    }).then((u) => off.push(u));
     // MPRIS Now Playing is event-driven (backend zbus watcher). One initial fetch covers the
     // window between mount and the listener attaching; after that, `media-changed` pushes
     // every track/status change in ms (works for native players + browser PWAs).

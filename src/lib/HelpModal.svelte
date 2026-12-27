@@ -26,6 +26,7 @@
     ["Home ⇄ last app", "Ctrl+Alt+Home", "Guide tap"],
     ["Recent apps / task overview", "Ctrl+Alt+Insert", "Guide hold"],
     ["Close apps (explicit shortcut)", "Ctrl+Alt+End", "Overview: Select"],
+    ["On-screen keyboard", "—", "L3"],
   ];
 </script>
 

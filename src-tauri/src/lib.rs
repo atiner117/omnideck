@@ -25,6 +25,7 @@ mod heroic;
 mod hotkey;
 mod http;
 mod icons;
+mod keyboard;
 mod library;
 mod logging;
 mod lutris;
@@ -153,10 +154,12 @@ pub fn run() {
             commands::cancel_sleep_timer,
             commands::get_sleep_timer,
             remote::remote_status,
-            remote::set_remote_enabled
+            remote::set_remote_enabled,
+            keyboard::keyboard_pictures
         ])
         .setup(|app| {
             warm_steam_if_session();
+            keyboard::init(app.handle().clone());
             let handle = app.handle().clone();
             std::thread::spawn(move || gamepad::gamepad_loop(handle));
             // Event-driven Now Playing: one session-bus watcher pushes `media-changed` events.

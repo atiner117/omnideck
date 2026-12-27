@@ -15,6 +15,8 @@
 //   Y (North)           → Space        (play/pause in players)
 //   R2 / L2             → left / right mouse button (R2 held = press-and-hold / drag)
 //   L1 / R1             → scroll wheel up / down (with repeat)
+//   L3                  → on-screen keyboard (keyboard.rs), which then has the pad to itself
+//                          except for the pointer
 //
 // Activation is the switcher's ground truth (an owned window is viewable ⇒ gamescope has
 // it focused ⇒ input belongs to the app), cached briefly; when OmniDeck itself is in
@@ -40,6 +42,7 @@ static GENERATION: AtomicU64 = AtomicU64::new(0);
 /// Called by the switcher after any hide/show so `active()` re-probes on the next event.
 pub fn invalidate() {
     GENERATION.fetch_add(1, Ordering::Relaxed);
+    crate::keyboard::close(); // it was for the app that was in front
 }
 const REPEAT_FIRST: Duration = Duration::from_millis(400);
 const REPEAT_NEXT: Duration = Duration::from_millis(90);
@@ -98,6 +101,8 @@ pub struct NavPad {
     ptr_rem: (f32, f32),
     wheel: i32, // -1, 0, +1 currently held
     wheel_next: Option<Instant>,
+    /// A held key of the on-screen keyboard, and when it comes again.
+    again: Option<(crate::keyboard::Press, Instant)>,
     /// Keys/buttons currently held down through the bridge (released in bulk when the
     /// app goes away mid-press, so nothing stays stuck).
     held: Vec<Key>,
@@ -161,6 +166,7 @@ impl NavPad {
             ptr_rem: (0.0, 0.0),
             wheel: 0,
             wheel_next: None,
+            again: None,
             held: Vec::new(),
         }
     }
@@ -240,6 +246,40 @@ impl NavPad {
         ]);
     }
 
+    /// One step in a direction: an arrow key for the app, or on the on-screen keyboard.
+    fn step(&mut self, dir: usize) {
+        use crate::keyboard::Press;
+        if crate::keyboard::is_open() {
+            crate::keyboard::press([Press::Up, Press::Down, Press::Left, Press::Right][dir]);
+        } else {
+            self.pulse(DIR_KEYS[dir]);
+        }
+    }
+
+    /// A button while the on-screen keyboard is open. The buttons are the PlayStation keyboard's.
+    fn keyboard_button(&mut self, button: gilrs::Button, down: bool) {
+        use crate::keyboard::{close, press, Act, Press};
+        use gilrs::Button as B;
+        self.again = None;
+        let what = match button {
+            B::South => Press::Select,
+            B::North => Press::Do(Act::Char(' ')),
+            B::West => Press::Do(Act::Erase),
+            B::LeftTrigger => Press::Do(Act::CaretLeft),
+            B::RightTrigger => Press::Do(Act::CaretRight),
+            B::LeftTrigger2 => Press::Do(Act::Shift),
+            B::RightTrigger2 => Press::Do(Act::Enter),
+            B::East if down => return close(),
+            _ => return,
+        };
+        if down {
+            press(what);
+            if matches!(what, Press::Do(Act::Erase | Act::CaretLeft | Act::CaretRight)) {
+                self.again = Some((what, Instant::now() + REPEAT_FIRST));
+            }
+        }
+    }
+
     fn key_down(&mut self, key: Key) {
         self.emit(&[InputEvent::new(EventType::KEY, key.code(), 1)]);
         if !self.held.contains(&key) {
@@ -262,7 +302,7 @@ impl NavPad {
         }
         let now_engaged = self.dirs[dir].engaged();
         if now_engaged && !was {
-            self.pulse(DIR_KEYS[dir]);
+            self.step(dir);
             self.dirs[dir].next = Some(Instant::now() + REPEAT_FIRST);
         } else if !now_engaged {
             self.dirs[dir].next = None;
@@ -301,6 +341,11 @@ impl NavPad {
                     Button::DPadDown => self.set_dir(DOWN, false, down),
                     Button::DPadLeft => self.set_dir(LEFT, false, down),
                     Button::DPadRight => self.set_dir(RIGHT, false, down),
+                    Button::LeftThumb if down => {
+                        self.let_go();
+                        if crate::keyboard::is_open() { crate::keyboard::close() } else { crate::keyboard::open() }
+                    }
+                    _ if crate::keyboard::is_open() => self.keyboard_button(b, down),
                     // A/South = the primary "select": a LEFT CLICK where the pointer is —
                     // the user navigates with the right-stick pointer and expects cross/A to
                     // click (couch test 2026-07-09). Enter (for keyboard/spatial-nav apps like
@@ -343,6 +388,7 @@ impl NavPad {
             self.emit(&[InputEvent::new(EventType::KEY, key.code(), 0)]);
         }
         self.dirs = Default::default();
+        self.again = None;
         (self.wheel, self.wheel_next) = (0, None);
         (self.ptr_x, self.ptr_y, self.ptr_rem) = (0.0, 0.0, (0.0, 0.0));
     }
@@ -354,15 +400,20 @@ impl NavPad {
             // App went away (closed, hidden, Guide) — release everything we hold so no
             // key arrives stuck when focus lands somewhere else.
             self.let_go();
+            crate::keyboard::close();
             return;
         }
         let now = Instant::now();
+        if let Some((press, _)) = self.again.filter(|&(_, at)| now >= at) {
+            crate::keyboard::press(press);
+            self.again = Some((press, now + REPEAT_NEXT));
+        }
         // Direction auto-repeat (which are due is decided first — pulse() needs &mut self).
         let due: Vec<usize> = (0..self.dirs.len())
             .filter(|&d| self.dirs[d].engaged() && self.dirs[d].next.is_some_and(|t| now >= t))
             .collect();
         for dir in due {
-            self.pulse(DIR_KEYS[dir]);
+            self.step(dir);
             self.dirs[dir].next = Some(now + REPEAT_NEXT);
         }
         // Wheel repeat.
@@ -429,6 +480,37 @@ mod tests {
         pad.tick();
         pad.app_in_front = Some(true);
         assert_eq!(run(&mut pad, &sent), []);
+    }
+
+    /// With the on-screen keyboard open the pad types; the app gets nothing but the pointer.
+    #[test]
+    fn the_open_keyboard_has_the_pad() {
+        use crate::keyboard::{is_open, Act, Press, PRESSED};
+        use gilrs::Button as B;
+        // gilrs makes its event codes itself, so buttons go in below `handle`.
+        let (mut pad, sent) = bridge();
+        PRESSED.set(Some(Vec::new()));
+        for b in [B::South, B::North, B::LeftTrigger2, B::RightTrigger2, B::West] {
+            pad.keyboard_button(b, true);
+        }
+        pad.again = pad.again.map(|(what, _)| (what, Instant::now())); // the held delete key is due
+        pad.tick();
+        pad.keyboard_button(B::West, false);
+        pad.set_dir(DOWN, false, true);
+        pad.let_go();
+        run(&mut pad, &sent);
+        let erase = Press::Do(Act::Erase);
+        let want = [Press::Select, Press::Do(Act::Char(' ')), Press::Do(Act::Shift), Press::Do(Act::Enter), erase, erase, Press::Down];
+        assert_eq!(PRESSED.with_borrow(Clone::clone).unwrap(), want);
+        assert_eq!(*sent.lock().unwrap(), []);
+        pad.ptr_x = 1.0;
+        assert!(!run(&mut pad, &sent).is_empty(), "the pointer still moves");
+        pad.keyboard_button(B::East, true);
+        assert!(!is_open());
+        PRESSED.set(Some(Vec::new()));
+        pad.app_in_front = Some(false); // the app ended
+        pad.tick();
+        assert!(!is_open());
     }
 
     /// The battery dies with a direction, the click and the stick held: no release will come, and

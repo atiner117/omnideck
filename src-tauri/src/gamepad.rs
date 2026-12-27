@@ -429,6 +429,7 @@ pub fn gamepad_loop(handle: tauri::AppHandle) {
             let name = gilrs.gamepad(id).name().to_string();
             match &event {
                 gilrs::EventType::ButtonPressed(gilrs::Button::Mode, _) => {
+                    crate::keyboard::close(); // it belongs to the app that is about to go
                     guide.press(id, Instant::now());
                     saw_input = true;
                     continue;

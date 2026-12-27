@@ -199,6 +199,27 @@ test("a double press on Power does not exit", async ({ page }) => {
   await expect.poll(quits).toBe(1);
 });
 
+test("the page draws the on-screen keyboard at the size it is asked for", async ({ page }) => {
+  await boot(page);
+  const cap = (label: string, col: number, span: number, pad = "") => ({ label, pad, row: 0, col, span });
+  await emit(page, "keyboard-draw", { layer: 0, width: 400, height: 50, columns: 4, rows: 1, keys: [cap("ß", 0, 1), cap("Space", 1, 3, "△")] });
+  await expect.poll(() => page.evaluate(() => window.__omnideckMock.backend.keyboard?.length)).toBe(2);
+  // The middle of the space bar's upper left part has no letters on it: plain and lit differ there.
+  const at = (i: number) => page.evaluate(async (i) => {
+    const img = new Image();
+    img.src = window.__omnideckMock.backend.keyboard![i];
+    await img.decode();
+    const c = Object.assign(document.createElement("canvas"), { width: img.width, height: img.height }).getContext("2d")!;
+    c.drawImage(img, 0, 0);
+    return [img.width, img.height, ...c.getImageData(130, 12, 1, 1).data];
+  }, i);
+  const [plain, lit] = [await at(0), await at(1)];
+  expect(plain.slice(0, 2)).toEqual([400, 50]);
+  expect(lit.slice(0, 2)).toEqual([400, 50]);
+  expect([plain[5], lit[5]]).toEqual([255, 255]); // nothing of the app shows through a key
+  expect(lit.slice(2, 5)).not.toEqual(plain.slice(2, 5));
+});
+
 test("a pad that disconnects while held, or opens Now Playing, stops the repeat", async ({ page }) => {
   await page.clock.install();
   await boot(page, { nowPlaying: PLAYING });

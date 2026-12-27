@@ -86,7 +86,7 @@ profiles when the hardware can handle it.
   mouse pointer** (the primary way to navigate any web UI), `A`/cross = click, dpad/left
   stick = arrow keys with console-style repeat (Jellyfin-web and every TV-style UI is
   arrow-driven), `X` = Enter, `B` = Back/Esc, `Y` = play/pause, `R2` = click-and-hold,
-  `L1`/`R1` = scroll — the PlayStation-browser experience. Needs your user in the `input` group.
+  `L1`/`R1` = scroll, `L3` = on-screen keyboard — the PlayStation-browser experience. Needs your user in the `input` group.
   A DualShock 4 / DualSense **touchpad** also works as a plain mouse in the session (the kernel
   exposes it as a touchpad device and gamescope drives the pointer from it directly) — handy
   for the few PWAs that need a real click where the stick pointer feels slow.
