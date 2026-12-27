@@ -24,6 +24,8 @@ export type MockHandle = {
   unmocked: string[];
   /** Every command name invoked, in order. */
   calls: string[];
+  /** The live fake machine: a test may change it (an app exits) between two backend calls. */
+  backend: Backend;
 };
 
 declare global {
@@ -178,6 +180,7 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
     w.__omnideckMock = {
       unmocked,
       calls,
+      backend: be,
       emit(event: string, payload: unknown) {
         const byId = listeners.get(event);
         if (!byId) return 0;

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import * as api from "$lib/backend";
   import { padWake } from "$lib/saver";
   import type { App, Game, Config, Capability, MediaInfo, Settings, LiveApp } from "$lib/backend";
@@ -344,6 +344,27 @@
   // the list shrinks under it (uninstall, filter change) every read sees the clamped index in
   // the same render pass — no second render, no effect re-entry risk. Writers set focusRaw.
   let focus = $derived(itemCount ? Math.min(focusRaw, itemCount - 1) : 0);
+  // FE-5: the cursor follows the TILE when the list under it changes in place (the library scan
+  // landing, recents reordering after a launch), so A never opens whatever slid into the slot:
+  // Enter on Spotify in Home's recents used to leave the cursor on Netflix. A category switch
+  // is not such a change (selectCategory places the cursor itself), and a tile that is gone
+  // leaves the clamped index above. Two effects, in this order: re-find, then record.
+  let focusedId: string | null = null;
+  let focusedCat = "";
+  $effect.pre(() => {
+    const list = items, cat = catId;
+    untrack(() => {
+      // The top row stays the top row: that is where every list starts, not a tile anyone
+      // picked (at boot the Games rail holds only Big Picture until the library lands).
+      if (cat !== focusedCat || cat === "settings" || !focusedId || focus === 0) return;
+      const i = list.findIndex((t) => t.id === focusedId);
+      if (i >= 0 && i !== focus) focusRaw = i;
+    });
+  });
+  $effect.pre(() => {
+    focusedCat = catId;
+    focusedId = catId === "settings" ? null : (items[focus]?.id ?? null);
+  });
   // ---- windowed (virtualized) item rail ----
   // The rail translates so the focused row sits at the top of the clipped wrap, meaning only
   // ~[focus, focus + viewport-rows] can ever be on screen. Render just that slice — a small
@@ -1314,7 +1335,13 @@
       nowList = nowList.filter((x) => x.id !== id);
       // Keep the overview honest if an app dies. Even with no cards left, keep Home visible;
       // dismissal remains explicit and can restore a leaderless stopped survivor if needed.
-      if (deckOpen) api.deckList().then((a) => { deckApps = a; deckFocus = clamp(deckFocus, 0, a.length); }).catch(() => {});
+      // The selection stays on the same app (FE-5), not on whatever card took its slot.
+      if (deckOpen) api.deckList().then((a) => {
+        const sel = deckFocus > 0 ? deckApps[deckFocus - 1]?.group : undefined;
+        const i = sel === undefined ? -1 : a.findIndex((x) => x.group === sel);
+        deckApps = a;
+        deckFocus = i >= 0 ? i + 1 : clamp(deckFocus, 0, a.length);
+      }).catch(() => {});
     }).then((u) => off.push(u));
     // A tap dismisses an open overview, otherwise toggles Home / last owned app.
     api.onGuideTap(() => {

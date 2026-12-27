@@ -342,6 +342,28 @@ test("the pad can raise the sound volume past a preset without leaving the row (
   await expect(row).toContainText("70%");
 });
 
+test("the cursor stays on its tile when the list changes under it (FE-5)", async ({ page }) => {
+  await boot(page, { liveApps: [...LIVE_APPS, { group: 5012, name: "Netflix", id: "netflix" }] });
+  await page.keyboard.press("h");
+  const cur = () => page.locator(".xitem.focused .xname").first().innerText().then((t) => t.trim());
+  for (let i = 0; i < 10 && (await cur()) !== "Spotify"; i++) await page.keyboard.press("ArrowDown");
+  expect(await cur()).toBe("Spotify");
+  await page.keyboard.press("Enter"); // launching moves Spotify to the front of the recents
+  await expect.poll(cur).toBe("Spotify"); // it was Netflix, which had slid into the slot
+});
+
+test("the overview keeps the picked card when another app exits (FE-5)", async ({ page }) => {
+  await boot(page, { liveApps: [...LIVE_APPS, { group: 5012, name: "Netflix", id: "netflix" }] });
+  await emit(page, "guide-hold", null);
+  await expect(page.locator("section.deck")).toBeVisible();
+  await nav(page, "ArrowRight"); // it opens on ELDEN RING; Spotify, then Netflix
+  await expect(page.locator(".deck-card.sel")).toContainText("Spotify");
+  await page.evaluate(() => { const be = window.__omnideckMock.backend; be.liveApps = be.liveApps.filter((a) => a.group !== 4821); });
+  await emit(page, "app-exited", "steam:1245620");
+  await expect(page.locator(".deck-card")).toHaveCount(3);
+  await expect(page.locator(".deck-card.sel")).toContainText("Spotify"); // the slot now holds Netflix
+});
+
 test.describe("modals", () => {
   test("07 search", async ({ page }) => {
     await boot(page);
