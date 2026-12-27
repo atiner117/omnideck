@@ -227,6 +227,25 @@ fn wait_for_close(running: impl Fn() -> bool) -> bool {
     true
 }
 
+fn signal_all(procs: &[(u32, u64)], sig: i32) -> bool {
+    procs.iter().fold(false, |any, &(pid, st)| signal_pid_verified(pid, st, sig) | any)
+}
+
+/// The processes of `group` that are in another process group: umu gives a Windows game a session
+/// of its own, and a signal to the group does not reach it. Not the Steam client, nor the games it
+/// runs: those are closed by their own cards.
+fn outside_the_group(group: u32) -> Vec<(u32, u64)> {
+    let steam: Vec<u32> = steam_games().iter().map(|g| g.reaper).collect();
+    proc_pids()
+        .filter(|&pid| crate::switcher::pgid_of(pid) != group && !never_close_as_steam_game(pid))
+        .filter(|&pid| crate::switcher::owning_group(pid, &steam).is_none())
+        .filter_map(|pid| {
+            let st = proc_start_time(pid)?;
+            (crate::switcher::owning_group(pid, &[group]) == Some(group) && proc_start_time(pid) == Some(st)).then_some((pid, st))
+        })
+        .collect()
+}
+
 /// Close one launched app: a game is asked first (`end_after_grace`), anything else gets SIGTERM
 /// at once, which browsers and desktop apps take as a request to quit.
 fn close_app(group: u32) -> bool {
@@ -236,24 +255,31 @@ fn close_app(group: u32) -> bool {
     crate::switcher::thaw_hidden(&[group]);
     let Some(app) = live_apps().into_iter().find(|a| a.group == group) else { return signal_group(group) };
     if app.game {
-        if !crate::switcher::ask_to_close(&Closing::Group(group)) { return signal_group(group); }
+        if !crate::switcher::ask_to_close(&Closing::Group(group)) { return end_game_group(group); }
         tracing::info!("watchdog: asked game group {group} to close");
         // Its launcher or helpers can outlive the game's window; they are ended with the rest then.
         let same_launch = move || live_apps().iter().any(|a| a.group == group && a.starttime == app.starttime);
-        end_after_grace(same_launch, move || signal_group(group));
+        end_after_grace(same_launch, move || end_game_group(group));
         return true;
     }
     // Lutris or Heroic itself, with a game running that was started in it.
     let games = launcher_games(group);
     if games.is_empty() || !crate::switcher::ask_to_close(&Closing::Processes(&games)) { return signal_group(group); }
     tracing::info!("watchdog: asked the game in group {group} to close");
-    let games_running = move || games.iter().any(|&(pid, st)| proc_start_time(pid) == Some(st));
     std::thread::spawn(move || {
-        wait_for_close(games_running);
+        if !wait_for_close(|| games.iter().any(|&(pid, st)| proc_start_time(pid) == Some(st))) {
+            signal_all(&games, libc::SIGTERM);
+        }
         // The launcher goes too, whether or not its game did what it was asked.
         signal_group(group);
     });
     true
+}
+
+/// SIGTERM a launched game with everything it runs.
+fn end_game_group(group: u32) -> bool {
+    let rest = outside_the_group(group);
+    signal_group(group) | signal_all(&rest, libc::SIGTERM)
 }
 
 /// Test-only stand-ins for the two halves of `watch_child`'s bookkeeping — registering a
@@ -492,11 +518,11 @@ fn marker_processes(marker: &GameMarker) -> Vec<(u32, u64)> {
         .collect()
 }
 
-/// The processes of the games that a Lutris or Heroic in process group `group` is running.
+/// The processes of the games that the Lutris or Heroic of process group `group` is running.
 fn launcher_games(group: u32) -> Vec<(u32, u64)> {
     ["LUTRIS_GAME_UUID", "HEROIC_APP_NAME"].iter()
         .flat_map(|key| marker_processes(&GameMarker::new(&[], vec![(key.to_string(), None)])))
-        .filter(|&(pid, _)| crate::switcher::pgid_of(pid) == group)
+        .filter(|&(pid, _)| crate::switcher::owning_group(pid, &[group]) == Some(group))
         .collect()
 }
 
@@ -541,18 +567,15 @@ pub(crate) fn close_handoff_games() -> bool {
     for marker in markers {
         let mut pids = marker_processes(&marker);
         // In a launcher that is open as an app, it has just been asked with that (`close_app`).
-        pids.retain(|&(pid, _)| !ours.contains(&crate::switcher::pgid_of(pid)));
+        pids.retain(|&(pid, _)| crate::switcher::owning_group(pid, &ours).is_none());
         pids.sort_unstable();
         // Started again right after it was closed, a game is followed twice for a while.
         if !pids.is_empty() && !games.contains(&pids) { games.push(pids); }
     }
-    let end = |pids: &[(u32, u64)]| {
-        pids.iter().fold(false, |any, &(pid, st)| signal_pid_verified(pid, st, libc::SIGTERM) | any)
-    };
     let mut any = false;
     for pids in games {
         if !crate::switcher::ask_to_close(&Closing::Processes(&pids)) {
-            any |= end(&pids);
+            any |= signal_all(&pids, libc::SIGTERM);
             continue;
         }
         tracing::info!("watchdog: asked a handed-off game to close");
@@ -560,7 +583,7 @@ pub(crate) fn close_handoff_games() -> bool {
         // Only the processes of now: the game may be started again meanwhile.
         let now = pids.clone();
         let running = move || now.iter().any(|&(pid, st)| proc_start_time(pid) == Some(st));
-        end_after_grace(running, move || end(&pids));
+        end_after_grace(running, move || signal_all(&pids, libc::SIGTERM));
     }
     any
 }
@@ -856,7 +879,7 @@ fn end_steam_game(appid: &str) -> bool {
         return false;
     }
     tracing::info!(appid, procs = tree.len(), "watchdog: ending the Steam game's process tree");
-    tree.into_iter().fold(false, |any, (pid, st)| signal_pid_verified(pid, st, libc::SIGTERM) | any)
+    signal_all(&tree, libc::SIGTERM)
 }
 
 /// Exit watchdog for a Steam launch (M2): the `steam://` URI returns immediately, so we
@@ -1221,6 +1244,24 @@ mod tests {
         // Electron helpers of the same install are not the main process
         assert!(!heroic.is_launcher_cmdline(b"electron43\0--type=zygote\0"));
         assert!(!heroic.is_launcher_cmdline(b"/usr/bin/heroic-helper\0"));
+    }
+
+    /// umu gives a Windows game a session of its own: a signal to the launched group misses it.
+    #[test]
+    fn a_game_in_a_session_of_its_own_ends_with_its_launcher() {
+        use std::os::unix::process::CommandExt;
+        let _serial = crate::sync::lock_or_recover(&TEST_REGISTRIES, "watchdog.TEST_REGISTRIES");
+        let mut app = std::process::Command::new("sh")
+            .args(["-c", "setsid -w sleep 30 & sleep 30; sleep 30"])
+            .process_group(0).spawn().expect("spawn sh");
+        let group = app.id();
+        assert!(wait_for(|| super::outside_the_group(group).len() == 1), "the sleep in its own session");
+        let game = super::outside_the_group(group)[0];
+        super::track_group_for_test(group);
+        assert!(super::end_game_group(group));
+        assert!(wait_for(|| app.try_wait().ok().flatten().is_some()), "the launcher survived");
+        assert!(wait_for(|| super::proc_start_time(game.0) != Some(game.1)), "its game survived");
+        super::forget_group_for_test(group);
     }
 
     /// The game of a Lutris that is open as an app: found by the marker, in that group only.

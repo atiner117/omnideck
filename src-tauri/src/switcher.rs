@@ -340,7 +340,7 @@ pub(crate) fn close_stopped_groups() -> bool {
 /// pgid match misses it and the app looks silent. Lutris' umu does the same to a game, which
 /// then runs a dozen processes deep. Walks up to 64 parents (cycle/runaway guard). Returns the
 /// owning group, or None.
-fn owning_group(mut pid: u32, groups: &[u32]) -> Option<u32> {
+pub(crate) fn owning_group(mut pid: u32, groups: &[u32]) -> Option<u32> {
     for _ in 0..64 {
         if pid <= 1 {
             break;
