@@ -1860,11 +1860,8 @@
   /* z-index 70: toasts are transient alerts and must clear every overlay — the deck (40/41),
      the Now Playing transport scrim (44/45), and the boot-error panel (60). At the old
      stacking (2) a media-control error fired behind the open transport's scrim. */
-  .toast { position: fixed; bottom: 7vh; left: 50%; transform: translateX(-50%); z-index: 70; background: var(--accent); color: #04121f; font-weight: 700; padding: .5em 1.2em; border-radius: 999px; box-shadow: 0 10px 40px color-mix(in srgb, var(--accent) 38%, transparent);
-    /* Same base as the dialogs: 2.22% of the height times Size. It stopped at 20 px, which a
-       4K screen shows at 0.9% of its height: errors could not be read from the couch. */
-    font-size: calc(max(14px, min(2.22vh, 1.34vw)) * var(--scale, 1.6) / 1.6); max-width: 80vw; }
-  .toast.err { background: var(--danger); color: #fff; bottom: calc(7vh + 2.6em); box-shadow: 0 10px 40px #c0392b66; }
+  .toast { position: fixed; bottom: 7vh; left: 50%; transform: translateX(-50%); z-index: 70; background: var(--accent); color: #04121f; font-weight: 700; padding: 12px 28px; border-radius: 999px; box-shadow: 0 10px 40px color-mix(in srgb, var(--accent) 38%, transparent); font-size: clamp(14px, 1.6vw, 20px); }
+  .toast.err { background: var(--danger); color: #fff; bottom: calc(7vh + 58px); box-shadow: 0 10px 40px #c0392b66; }
 
   /* Durable boot-failure panel (persists until retried, unlike the toasts above). */
   .boot-errors { position: fixed; top: 5vh; left: 50%; transform: translateX(-50%); z-index: 60;

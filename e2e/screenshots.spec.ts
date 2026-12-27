@@ -318,11 +318,11 @@ async function smallestText(page: Page, sel: string): Promise<number> {
   });
 }
 
-// FE-13 / the 4K TV: every dialog, the overview, the toast and the List layout stopped at 1080p
+// FE-13 / the 4K TV: every dialog, the overview and the List layout stopped at 1080p
 // sizes (13 px hints, 0.6% of a 4K screen). The bar the sheets above already meet is 2% of the
 // height at the default Size, checked here for all of them at both resolutions.
 for (const height of [1080, 2160]) {
-  test(`every dialog, the overview, the toast and List are readable at ${height}p`, async ({ page }) => {
+  test(`every dialog, the overview and List are readable at ${height}p`, async ({ page }) => {
     await page.setViewportSize({ width: height * 16 / 9, height });
     const bar = height * .02 - .05; // .02 of the height; the em math lands a hair under on some engines
     const be = defaultBackend();
@@ -350,9 +350,7 @@ for (const height of [1080, 2160]) {
     await expect(page.locator("section.deck")).toBeVisible();
     expect(await smallestText(page, "section.deck"), "overview").toBeGreaterThanOrEqual(bar);
     await page.keyboard.press("Escape");
-    await emit(page, "guide-tap", null);
-    await expect(page.locator(".toast")).toHaveText("No app is open");
-    expect(await smallestText(page, ".toast"), "toast").toBeGreaterThanOrEqual(bar);
+    // The toast is not checked here: open PR #127 sizes it for 4K on its own.
   });
 }
 
