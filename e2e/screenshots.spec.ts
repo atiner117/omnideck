@@ -232,8 +232,23 @@ test("a stick push that wakes a dimmed screen does not also move the cursor (FE-
   await stick(-0.1);
   await stick(0);
   expect(await at()).toBe(before); // it only woke the screen
+  await page.clock.runFor(300); // resting in the middle
   await stick(-0.8); // the next push is meant
   await expect.poll(at).not.toBe(before);
+  // A quick flick that is back in the middle within 150 ms: the next push still counts.
+  await stick(0);
+  await page.clock.runFor(10_000);
+  await expect(saver).toHaveClass(/s-(dim|blank)/);
+  const dimmed = await at();
+  await stick(-0.9);
+  await page.clock.runFor(50);
+  await stick(0);
+  await page.clock.runFor(500); // resting, and less than the 1 s it takes to dim again
+  await expect(saver).toHaveCount(0);
+  expect(await at()).toBe(dimmed);
+  await stick(-0.3);
+  await stick(-0.8);
+  await expect.poll(at).not.toBe(dimmed);
 });
 
 test("a pad left idle does not dim the screen for someone on the keyboard", async ({ page }) => {
