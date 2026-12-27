@@ -42,7 +42,9 @@
   .prefs-backdrop { position: fixed; inset: 0; background: rgba(4,6,10,.6); border: 0; padding: 0; cursor: pointer; z-index: 10; }
   .prefs {
     position: fixed; z-index: 11; top: 50%; left: 50%; transform: translate(-50%, -50%);
-    box-sizing: border-box; width: min(44em, 94vw); max-height: 94vh; overflow-y: auto;
+    /* % not vh/vw: with overscan set, <main> (inset, transformed) is the containing block, so %
+       keeps the dialog inside the safe area (FE-18); vh ran past it from 5% overscan up. */
+    box-sizing: border-box; width: min(44em, 94%); max-height: 94%; overflow-y: auto;
     font-size: calc(max(14px, min(2.22vh, 1.34vw)) * var(--scale, 1.6) / 1.6); line-height: 1.25;
     background: #121826; border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); border-radius: 1em;
     padding: 1.2em 1.5em; box-shadow: 0 30px 80px #000c; display: flex; flex-direction: column; gap: .2em;

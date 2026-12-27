@@ -356,6 +356,23 @@ for (const height of [1080, 2160]) {
   });
 }
 
+test("dialogs stay inside the overscan safe area (FE-18)", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const be = defaultBackend();
+  Object.assign(be.config.settings, { overscan_pct: 8, ui_scale: "large" });
+  await boot(page, { config: be.config });
+  const safe = (await page.locator("main").boundingBox())!;
+  for (const open of ["/", "a", "?"]) {
+    await page.keyboard.press(open);
+    const d = (await page.locator(".prefs").boundingBox())!;
+    expect(d.y, open).toBeGreaterThanOrEqual(safe.y - 1);
+    expect(d.y + d.height, open).toBeLessThanOrEqual(safe.y + safe.height + 1);
+    expect(d.x + d.width, open).toBeLessThanOrEqual(safe.x + safe.width + 1);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".prefs")).toHaveCount(0);
+  }
+});
+
 test("the Size setting reaches the dialogs", async ({ page }) => {
   const sizeAt = async (ui_scale: string) => {
     const be = defaultBackend();
