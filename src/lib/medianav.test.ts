@@ -51,6 +51,13 @@ describe("Back keeps your place (FE-8)", () => {
     m.back(); expect(m.view.title).toBe("TV"); expect(m.view.rows[m.focus].id).toBe("s79");
     m.back(); expect(m.view.title).toBe("srv"); expect(m.focus).toBe(2);
   });
+  it("returns to the row that was pressed, even if the cursor moved while it loaded", async () => {
+    const m = nav(); await openTv(m);
+    m.move(5); void m.activate();            // s5 is slow…
+    m.move(-2);                              // …and the cursor wanders meanwhile
+    await answer("browse", [folder("season1")], "s5");
+    m.back(); expect(m.view.rows[m.focus].id).toBe("s5");
+  });
 });
 
 describe("late answers are dropped (FE-9, XF-5)", () => {

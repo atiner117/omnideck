@@ -400,6 +400,10 @@ impl JellyfinServer {
         // leaves the count out gets one page, as before; a short or empty page ends the walk
         // too, so a count that lies can't loop, and `BROWSE_MAX` bounds the worst case.
         let (mut out, mut start) = (Vec::new(), 0usize);
+        // A list that shifts between two pages (a title added while loading, equal sort names
+        // at a page edge) sends one item twice. The page keys its rows by id, and a duplicate
+        // key makes the whole folder fail to render, so each id is kept once.
+        let mut seen = std::collections::HashSet::new();
         loop {
             let v = self
                 .get(&format!(
@@ -410,7 +414,7 @@ impl JellyfinServer {
             // the server's position, and a dropped malformed row must not make us re-ask.
             let got = v["Items"].as_array().map_or(0, Vec::len);
             start += got;
-            out.extend(items_of(&v["Items"]));
+            out.extend(items_of(&v["Items"]).into_iter().filter(|i| seen.insert(i.id.clone())));
             let total = v["TotalRecordCount"].as_u64().unwrap_or(0) as usize;
             if got < BROWSE_PAGE || start >= total.min(BROWSE_MAX) {
                 if total > BROWSE_MAX {
@@ -745,6 +749,21 @@ mod tests {
         let srv = JellyfinServer::new(&base, "tok", Some("u1".into())).unwrap();
         assert_eq!(tauri::async_runtime::block_on(srv.browse("lib")).map(|v| v.len()), Ok(500));
         assert_eq!(seen.lock().unwrap().len(), 1);
+
+        // A list that shifts by one between pages repeats an id at the edge: kept once.
+        let (base, _) = mock("127.0.0.1", |head| {
+            let start = head.split("StartIndex=").nth(1).and_then(|s| s.split('&').next()).unwrap_or("0");
+            let ids: Vec<usize> = if start == "0" { (0..500).collect() } else { (499..700).collect() };
+            let items: Vec<String> = ids.iter().map(|n| format!(r#"{{"Id":"f{n}","Name":"Film {n}","IsFolder":false}}"#)).collect();
+            ("200 OK", String::new(), format!(r#"{{"Items":[{}],"TotalRecordCount":701}}"#, items.join(",")))
+        });
+        let srv = JellyfinServer::new(&base, "tok", Some("u1".into())).unwrap();
+        let got = tauri::async_runtime::block_on(srv.browse("lib")).unwrap();
+        let mut ids: Vec<&str> = got.iter().map(|i| i.id.as_str()).collect();
+        let n = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!((n, ids.len()), (700, 700));
 
         // A server that leaves the count out gets one page, as before, and never loops.
         let (base, seen) = big_folder(1200, false);

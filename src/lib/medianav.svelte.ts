@@ -129,12 +129,13 @@ export class MediaNav {
     if (r.browse) {
       const g = ++this.gen;
       const since = this.seq;
+      const from = this.focus; // the row pressed, even if the cursor moves while it loads
       this.loading = true;
       try {
         const items = await api.mediaBrowse(r.id);
         if (g !== this.gen) return; // the user went back or closed meanwhile
         const parent = this.stack[this.stack.length - 1];
-        if (parent) parent.focus = this.focus;
+        if (parent) parent.focus = from;
         this.stack = [...this.stack, { title: r.name, rows: this.reconcile(items.map((i) => this.row(i)), since) }];
         this.focus = 0;
         this.reveal();
