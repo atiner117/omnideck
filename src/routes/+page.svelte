@@ -472,6 +472,8 @@
   // the keyboard). Run the action once, then repeat while the direction is held.
   let heldCode = "";
   let heldDelay: ReturnType<typeof setTimeout> | undefined;
+  /** Stick axes whose push woke the screen, and when (see the pad listener). */
+  const stickWoke = new Map<string, number>();
   function holdStop() { clearTimeout(heldDelay); heldCode = ""; }
   function holdStart(code: string, fn: () => void) {
     holdStop();
@@ -1424,7 +1426,16 @@
     api.onGamepad((e) => {
       const p = e.payload;
       // A press on a blanked screen only wakes it; it must not launch the tile underneath.
-      if (padWake() && p.kind !== "button_released") return;
+      if (padWake() && p.kind !== "button_released") {
+        if (p.kind === "axis_changed") stickWoke.set(p.code, performance.now());
+        return;
+      }
+      // A stick push sends a run of axis events: only the first one woke the screen, and the next
+      // moved the cursor (FE-24). That axis is ignored until it is back near the middle.
+      if (p.kind === "axis_changed" && stickWoke.has(p.code)) {
+        if (Math.abs(p.value) < 0.25 && performance.now() - stickWoke.get(p.code)! >= 150) stickWoke.delete(p.code);
+        return;
+      }
       if (p.kind === "disconnected") { holdStop(); return; } // no release follows: a held direction would repeat forever
       if (p.kind === "button_pressed") {
         const ov = topOverlay();

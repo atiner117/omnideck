@@ -214,6 +214,28 @@ test("a pad that disconnects while held, or opens Now Playing, stops the repeat"
   }
 });
 
+test("a stick push that wakes a dimmed screen does not also move the cursor (FE-24)", async ({ page }) => {
+  await page.clock.install();
+  const { config } = defaultBackend();
+  Object.assign(config.screensaver, { enabled: true, idle_dim_secs: 1, ken_burns_secs: 2, blank_secs: 3 });
+  await boot(page, { config });
+  const saver = page.getByTestId("screensaver");
+  const at = () => page.locator(".xitem.focused .xname").first().innerText();
+  const stick = (value: number) => emit(page, "gamepad-event", { kind: "axis_changed", code: "LeftStickY", value });
+  const before = await at();
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 5000));
+  await page.clock.runFor(2000);
+  await expect(saver).toHaveClass(/s-(dim|blank)/);
+  for (const v of [-0.2, -0.7, -1]) await stick(v); // one push down: a run of axis events
+  await expect(saver).toHaveCount(0);
+  await page.clock.runFor(300);
+  await stick(-0.1);
+  await stick(0);
+  expect(await at()).toBe(before); // it only woke the screen
+  await stick(-0.8); // the next push is meant
+  await expect.poll(at).not.toBe(before);
+});
+
 test("a pad left idle does not dim the screen for someone on the keyboard", async ({ page }) => {
   await page.clock.install();
   await boot(page);
