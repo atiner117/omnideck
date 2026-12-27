@@ -406,6 +406,8 @@ All notable changes to OmniDeck are documented here. Format follows
 - **A hanging helper behind a wrapper script** (a custom `mpv` or `pactl` on PATH) can no longer hold up
   playback or the PS button past the time limit; it is ended together with the script.
 - Starting a Steam game or opening its properties no longer leaves a dead process entry behind.
+- Suspend, restart and shut down can no longer freeze OmniDeck: started from a text console, `systemctl`
+  waited for a password behind the picture. A `flatpak` that hangs no longer leaves a blank screen.
 - **Guide on Home with no app open** no longer shows the red "Couldn't switch app". It says
   "No app is open"; the error is left for an open app that would not come forward.
 - **One `[[apps]]` entry without an `id`** no longer makes the whole `config.toml` unreadable (and
