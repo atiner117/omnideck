@@ -106,6 +106,7 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       deck_open: () => be.liveApps,
       deck_list: () => be.liveApps,
       deck_show: accept,
+      deck_home: accept,
       deck_close: accept,
       deck_cancel: () => true,
 

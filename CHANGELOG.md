@@ -403,6 +403,9 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **Media server trouble in plain words**: the message showed the whole request address instead
+  of a reason ("can't connect", "no answer in time", the HTTP status). The address is in the log.
+  A film that the player cannot open now says so; before, Home came back without a word.
 - **Guide on Home with no app open** no longer shows the red "Couldn't switch app". It says
   "No app is open"; the error is left for an open app that would not come forward.
 - **One `[[apps]]` entry without an `id`** no longer makes the whole `config.toml` unreadable (and

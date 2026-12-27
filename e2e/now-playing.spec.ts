@@ -88,3 +88,11 @@ test("when the app exits, the press meant for it does not start the tile behind"
   await expect(overlay(page)).toHaveCount(0);
   expect(await sent(page)).toEqual([]);
 });
+
+test("a film the player could not open says so", async ({ page }) => {
+  await installTauriMock(page);
+  await page.goto("/");
+  await expect(page.locator(".xitem").first()).toBeVisible();
+  await emit(page, "play-failed", "Dune: Part Two");
+  await expect(page.getByText("Couldn't play Dune: Part Two")).toBeVisible();
+});

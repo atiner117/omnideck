@@ -1309,6 +1309,7 @@
       // dismissal remains explicit and can restore a leaderless stopped survivor if needed.
       if (deckOpen) api.deckList().then((a) => { deckApps = a; deckFocus = clamp(deckFocus, 0, a.length); }).catch(() => {});
     }).then((u) => off.push(u));
+    api.onPlayFailed((e) => { status = ""; reportError(`Couldn't play ${e.payload}`, e.payload); }).then((u) => off.push(u));
     // A tap dismisses an open overview, otherwise toggles Home / last owned app.
     api.onGuideTap(() => {
       if (deckOpen) closeDeck();

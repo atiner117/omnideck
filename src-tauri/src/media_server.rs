@@ -253,15 +253,16 @@ impl JellyfinServer {
         match resp.status().as_u16() {
             200..=299 => {}
             401 => {
-                return Err(format!(
-                    "media server: login refused (HTTP 401 on {path}). The token is wrong or was revoked"
-                ))
+                return Err("media server: login refused (HTTP 401). The token is wrong or was revoked".into())
             }
             // What Jellyfin answers here for a key without a user, in every version.
             400 if path == "/Users/Me" => {
                 return Err("media server: this token is an API key, which belongs to no user. Set user_id in [media_server] as well".into())
             }
-            _ => return Err(format!("media server: HTTP {} on {path}", resp.status())),
+            _ => {
+                tracing::warn!("media server: HTTP {} on {path}", resp.status());
+                return Err(format!("media server: it answered with an error (HTTP {})", resp.status()));
+            }
         }
         resp.json().await.map_err(|e| format!("media server: bad JSON: {e}"))
     }
@@ -280,12 +281,15 @@ impl JellyfinServer {
         let once = || crate::http::server_send(method.clone(), &url, &self.auth, HeaderMap::new());
         let resp = match once().await {
             Err(e) if e.is_transient() => {
-                tracing::debug!("media server: transient error on {url}, retrying once: {e}");
+                tracing::debug!("media server: transient error on {url}, retrying once: {e:?}");
                 once().await
             }
             r => r,
         }
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            tracing::warn!("media server: {url}: {e:?}");
+            e.to_string()
+        })?;
         if let Some(b) = resp.url().as_str().strip_suffix(path).filter(|b| *b != self.base) {
             let _ = self.direct_base.set(b.to_string());
         }
@@ -685,6 +689,21 @@ mod tests {
         assert!(e.contains("login refused (HTTP 401"), "{e}");
     }
 
+    /// These end up in a message on the TV: a reason, not a web address.
+    #[test]
+    fn errors_are_words_not_addresses() {
+        let ask = |base: &str| {
+            let srv = JellyfinServer::new(base, "tok", Some("u1".into())).unwrap();
+            tauri::async_runtime::block_on(srv.browse("lib")).err().unwrap()
+        };
+        let off = ask("http://127.0.0.1:9");
+        assert!(off.contains("can't connect"), "{off}");
+        let (broken, _) = mock("127.0.0.1", |_| ("500 Internal Server Error", String::new(), String::new()));
+        let broken = ask(&broken);
+        assert!(broken.contains("HTTP 500"), "{broken}");
+        for e in [off, broken] { assert!(!e.contains('/') && !e.contains("u1"), "{e}"); }
+    }
+
     #[test]
     fn an_api_key_asks_for_the_user_and_then_works() {
         let (base, _) = jellyfin12("127.0.0.1");
@@ -761,7 +780,7 @@ mod tests {
     }
 
     /// A server whose base points at a loopback port nothing listens on: any request that
-    /// escapes a guard surfaces "unreachable" instead of the guard's message.
+    /// escapes a guard surfaces "can't connect" instead of the guard's message.
     fn srv(user: &str) -> JellyfinServer {
         JellyfinServer::new("http://127.0.0.1:9", "t", Some(user.into())).unwrap()
     }

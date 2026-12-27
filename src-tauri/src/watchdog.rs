@@ -262,12 +262,17 @@ pub fn watch_child(
     // The frontend correlates Now Playing entries by this launch id (the tile id), falling back
     // to the name for any legacy caller, so two same-named launchables don't clobber on exit.
     let exit_key = id.unwrap_or_else(|| name.clone());
+    let shown_name = name.clone();
     let _ = app.emit("app-launched", name);
     std::thread::spawn(move || {
         // Windows only tell us something where OmniDeck manages them.
         let watch_windows = crate::switcher::session_ok();
         let had_window = if watch_windows { wait_noting_window(&mut child, spawned) } else { let _ = child.wait(); false };
         let quick = spawned.elapsed() < HANDOFF_WINDOW;
+        if exit_key.starts_with("media-") && child.try_wait().ok().flatten().is_some_and(could_not_play) {
+            tracing::warn!("watchdog: the player could not play '{exit_key}'");
+            let _ = app.emit("play-failed", &shown_name);
+        }
         let carried_on = watch_windows
             && follow_survivors(pid, had_window, STARTER_GRACE, std::time::Duration::from_millis(500), crate::switcher::has_window);
         // Clear only if a newer launch hasn't already replaced us as the current app.
@@ -278,6 +283,12 @@ pub fn watch_child(
         }
         let _ = app.emit("app-exited", exit_key);
     });
+}
+
+/// mpv's exit codes for a film it could not open (2) and for options it does not take (1). Closed
+/// by its user or by us it returns 0 or 4.
+fn could_not_play(status: std::process::ExitStatus) -> bool {
+    matches!(status.code(), Some(1 | 2))
 }
 
 /// How long the program behind a starter may take to show its window once the starter is gone.
