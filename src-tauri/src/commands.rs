@@ -663,8 +663,10 @@ fn spawn_tracked(
     handoff: Option<watchdog::GameMarker>,
     game: bool,
 ) -> Result<(), String> {
-    if !crate::switcher::show_if_open(id.as_deref(), &exec) {
-        return spawn_new(app, exec, overrides, name, id, handoff, game);
+    if let crate::switcher::Open::Start(thawed) = crate::switcher::show_if_open(id.as_deref(), &exec) {
+        let group = spawn_new(app, exec, overrides, name, id, handoff, game)?;
+        crate::switcher::freeze_again(thawed, group);
+        return Ok(());
     }
     let Some(id) = id else { return Ok(()) };
     // The page adds a "running" card for every launch. This one is not a new app, so end it
@@ -768,7 +770,7 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
 }
 
 /// Spawn `exec` as its own process-group leader and hand it to the watchdog. `name` empty →
-/// the command name.
+/// the command name. Returns the group.
 fn spawn_new(
     app: tauri::AppHandle,
     exec: Vec<String>,
@@ -777,7 +779,7 @@ fn spawn_new(
     id: Option<String>,
     handoff: Option<watchdog::GameMarker>,
     game: bool,
-) -> Result<(), String> {
+) -> Result<u32, String> {
     let (cmd, args) = exec.split_first().ok_or("empty command")?;
     use std::os::unix::process::CommandExt;
     let mut command = std::process::Command::new(cmd);
@@ -808,8 +810,9 @@ fn spawn_new(
     }
     let child = command.spawn().map_err(|e| spawn_error(cmd, &e))?;
     let name = if name.is_empty() { cmd.clone() } else { name };
-    watchdog::watch_child(app, child, name, id, handoff, game);
-    Ok(())
+    let group = child.id();
+    watchdog::watch_child(app, child, exec, name, id, handoff, game);
+    Ok(group)
 }
 
 #[tauri::command]
