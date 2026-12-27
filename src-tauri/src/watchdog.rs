@@ -227,15 +227,19 @@ fn wait_for_close(running: impl Fn() -> bool) -> bool {
     true
 }
 
+/// A Close later than this after the last one is a new wish.
+const SECOND_CLOSE_WITHIN: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// What was told to close, and when: the same `(pid, start time)` identities as everywhere.
 static TOLD: Mutex<Vec<((u32, u64), std::time::Instant)>> = Mutex::new(Vec::new());
 
 /// Was one of `procs` told to close some time ago, and is still here? Then this is the user's
 /// second Close, and the only way left to end what hangs or does not listen. A quick second press
-/// is not: the app gets the time a first one gives it, and a second more.
+/// is not: the app gets the time a first one gives it, and a second more. Nor is one a while later:
+/// a game may have asked "quit?", heard no, and been played on. It is asked again.
 fn told_before(procs: &[(u32, u64)]) -> bool {
     let mut told = crate::sync::lock_or_recover(&TOLD, "watchdog.TOLD");
-    told.retain(|&((pid, st), _)| proc_start_time(pid) == Some(st));
+    told.retain(|&((pid, st), when)| when.elapsed() < SECOND_CLOSE_WITHIN && proc_start_time(pid) == Some(st));
     if told.iter().any(|(id, when)| procs.contains(id) && when.elapsed() > CLOSE_GRACE + std::time::Duration::from_secs(1)) {
         return true;
     }
@@ -273,8 +277,8 @@ fn close_app(group: u32) -> bool {
     // second, before it has saved.
     crate::switcher::thaw_hidden(&[group]);
     let Some(app) = live_apps().into_iter().find(|a| a.group == group) else { return signal_group(group) };
-    let leader = [(group, app.starttime)];
-    if told_before(if app.survivors.is_empty() { &leader } else { &app.survivors }) {
+    // All of it: its first process may have ended since, and left the one that hangs.
+    if told_before(&crate::switcher::group_members(group)) {
         tracing::warn!("watchdog: group {group} is closed for the second time and still here; killing it");
         let rest = outside_the_group(group);
         return signal_group_verified(group, libc::SIGKILL) | signal_all(&rest, libc::SIGKILL);
@@ -1316,8 +1320,16 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(200));
         assert!(app.try_wait().unwrap().is_none(), "it had no time yet");
 
-        let long_ago = std::time::Instant::now() - super::CLOSE_GRACE * 2;
-        super::TOLD.lock().unwrap().iter_mut().filter(|((pid, _), _)| *pid == group).for_each(|t| t.1 = long_ago);
+        let told_ago = |ago| {
+            let mut told = super::TOLD.lock().unwrap();
+            told.iter_mut().filter(|((pid, _), _)| crate::switcher::pgid_of(*pid) == group).for_each(|t| t.1 = std::time::Instant::now() - ago);
+        };
+        told_ago(super::SECOND_CLOSE_WITHIN);
+        assert!(super::close_app(group), "it was used again since");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(app.try_wait().unwrap().is_none(), "it is asked again, not killed");
+
+        told_ago(super::CLOSE_GRACE * 2);
         assert!(super::close_app(group));
         assert!(wait_for(|| app.try_wait().ok().flatten().is_some()), "the app survived");
         assert!(wait_for(|| super::proc_start_time(game.0) != Some(game.1)), "its game survived");
