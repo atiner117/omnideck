@@ -460,15 +460,19 @@ All notable changes to OmniDeck are documented here. Format follows
   card and "Close" stay too.
 - **Guide reaches Home while a Steam game runs**: it did nothing in the game, in any app opened
   while a game was running, and for two minutes after a Steam launch that failed. Home now comes
-  up over the game, which keeps running behind it. The next tap goes back, the overview has a
-  card for the game (also for one started from Big Picture) with a working "Close", and pressing
-  the tile of a running game brings it back instead of doing nothing. If Steam answers the same
+  up over the game. The next tap goes back, the overview has a card for the game (also for one
+  started from Big Picture) with a working "Close", and pressing the tile of a running game
+  brings it back instead of doing nothing. If Steam answers the same
   press by opening Big Picture, that is undone once, as it already was without a game. OmniDeck
   still never takes the screen from a game by itself.
 - **An app that hangs can be closed from the couch**: "Close" on its card a second time, a few
   seconds after the first, ends it for good. Before, an app that ignored the request could never
   be closed.
 - **Log out, restart and shut down say what is still open**, such as a game that waits behind Home.
+- **A game is paused while Home is in front of it**, a second after you left it: a Steam game, one from
+  Lutris or Heroic, and a `games` tile. All of it stands still, sound too, and goes on when you come back
+  or close it. A game that is played online loses its connection if you stay away for long. Not paused:
+  Moonlight, Steam Link and web pages, which only show a game that runs somewhere else.
 - **Guide in an app that came up over the overview**: opening the overview while an app was still
   loading left it open under that app. The next tap only closed it, unseen, and a hold did nothing.
 - **Closing a game lets it save**: a Windows game, from Steam, Lutris, Heroic or a `games` tile,

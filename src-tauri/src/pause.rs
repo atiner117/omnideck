@@ -1,0 +1,272 @@
+// OmniDeck — a game is paused while Home is in front of it.
+//
+// PS brings up Home over a running game. The game would go on behind it: it plays on without you,
+// is heard, and reads the controller you are using on Home. So all its processes are stopped
+// (SIGSTOP), and go on (SIGCONT) right before its window comes back.
+//
+// This is not the switcher's freezer (`STOPPED`), which works on whole process groups and leaves
+// whatever is audible running: right for a music player, wrong for a game, which always makes a
+// sound. A game is also rarely one group: Steam, umu and Wine give its parts groups of their own.
+use std::sync::Mutex;
+use std::time::Duration;
+
+/// A process: its pid and kernel start time, so that a recycled pid is never signalled.
+pub(crate) type Proc = (u32, u64);
+
+struct Game {
+    /// A pid that stands for the game: Steam's launch wrapper, the launched group, or the process
+    /// that has the window.
+    key: u32,
+    /// Which call this entry is from.
+    ticket: u64,
+    /// What was stopped. Empty while the pause is still to come.
+    stopped: Vec<Proc>,
+}
+
+static GAMES: Mutex<Vec<Game>> = Mutex::new(Vec::new());
+
+fn games() -> std::sync::MutexGuard<'static, Vec<Game>> {
+    crate::sync::lock_or_recover(&GAMES, "pause.GAMES")
+}
+
+/// The game gets this long to hear that it is not in front any more: it lets go of mouse and
+/// keyboard (a stopped one would keep them from everybody else), and many save or open their own
+/// pause menu. And a quick look at Home and back does not stop it at all.
+const PAUSE_AFTER: Duration = Duration::from_secs(1);
+
+/// How often a paused game is looked at, see `watch`.
+const LOOK_EVERY: Duration = Duration::from_millis(500);
+
+/// Home is in front of the game `key` now: stop everything `procs` finds, in a moment. Nothing
+/// happens if it is paused already, or comes back before that.
+pub(crate) fn pause_soon(key: u32, procs: impl Fn() -> Vec<Proc> + Send + 'static) {
+    let _ = start(key, PAUSE_AFTER, LOOK_EVERY, procs, crate::switcher::pid_in_front);
+}
+
+fn start(
+    key: u32,
+    after: Duration,
+    every: Duration,
+    procs: impl Fn() -> Vec<Proc> + Send + 'static,
+    pid_in_front: impl Fn() -> Option<u32> + Send + 'static,
+) -> Option<std::thread::JoinHandle<()>> {
+    static TICKET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let ticket = TICKET.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let mut list = games();
+    if list.iter().any(|g| g.key == key) {
+        return None;
+    }
+    list.push(Game { key, ticket, stopped: Vec::new() });
+    Some(std::thread::spawn(move || {
+        std::thread::sleep(after);
+        {
+            // Held while stopping, so a `resume` comes before all of it or after all of it.
+            let mut list = games();
+            let Some(at) = list.iter().position(|g| g.ticket == ticket) else { return };
+            let stopped = stop_all(&procs);
+            if stopped.is_empty() {
+                list.remove(at);
+                return;
+            }
+            tracing::info!("pause: stopped game {key} ({} processes)", stopped.len());
+            list[at].stopped = stopped;
+        }
+        watch(ticket, every, pid_in_front);
+    }))
+}
+
+/// Stop everything `procs` finds. What a process starts before its own turn comes is found by
+/// looking again.
+fn stop_all(procs: &impl Fn() -> Vec<Proc>) -> Vec<Proc> {
+    let mut stopped: Vec<Proc> = Vec::new();
+    for _ in 0..5 {
+        let new: Vec<Proc> = procs().into_iter().filter(|p| !stopped.contains(p)).collect();
+        if new.is_empty() {
+            break;
+        }
+        stopped.extend(new.into_iter().filter(|&(pid, st)| crate::watchdog::signal_pid_verified(pid, st, libc::SIGSTOP)));
+    }
+    stopped
+}
+
+/// While it is paused: a game that is in front after all (Home's window went away) must go on, a
+/// standing picture that takes no input is a dead end. And one that has been killed is forgotten.
+fn watch(ticket: u64, every: Duration, pid_in_front: impl Fn() -> Option<u32>) {
+    loop {
+        std::thread::sleep(every);
+        let front = pid_in_front();
+        let mut list = games();
+        let Some(at) = list.iter().position(|g| g.ticket == ticket) else { return };
+        let game = &list[at];
+        let in_front = front.is_some_and(|pid| game.stopped.iter().any(|&(p, _)| p == pid));
+        let gone = game.stopped.iter().all(|&(pid, st)| crate::watchdog::proc_start_time(pid) != Some(st));
+        if in_front || gone {
+            let game = list.remove(at);
+            go_on(&game);
+            return;
+        }
+    }
+}
+
+fn go_on(game: &Game) {
+    // The last one first: that is mostly a child before its parent, which then finds it running.
+    let running = game.stopped.iter().rev()
+        .filter(|&&(pid, st)| crate::watchdog::signal_pid_verified(pid, st, libc::SIGCONT)).count();
+    if running > 0 {
+        tracing::info!("pause: game {} goes on ({running} processes)", game.key);
+    }
+}
+
+fn resume_if(mut wanted: impl FnMut(&Game) -> bool) {
+    let mut list = games();
+    list.retain(|game| {
+        let resume = wanted(game);
+        if resume {
+            go_on(game);
+        }
+        !resume
+    });
+}
+
+/// The game `key` is about to come back, or to be closed: let it run, or never stop it.
+pub(crate) fn resume(key: u32) {
+    resume_if(|game| game.key == key);
+}
+
+/// Let every game run that one of `procs` belongs to: a stopped process does not act on SIGTERM.
+pub(crate) fn resume_any_of(procs: &[Proc]) {
+    resume_if(|game| procs.iter().any(|p| p.0 == game.key || game.stopped.contains(p)));
+}
+
+/// OmniDeck is ending: nothing may stay stopped without it.
+pub(crate) fn resume_all() {
+    resume_if(|_| true);
+}
+
+/// Close-all, for games nothing else knows any more (their first process was killed while they
+/// were paused): `known` says which ones have an owner. True if something was ended.
+pub(crate) fn end_orphans(known: impl Fn(u32) -> bool) -> bool {
+    let mut any = false;
+    resume_if(|game| {
+        let orphan = !game.stopped.is_empty() && !known(game.key);
+        if orphan {
+            // Stays pending until the SIGCONT that follows.
+            for &(pid, st) in &game.stopped {
+                any |= crate::watchdog::signal_pid_verified(pid, st, libc::SIGTERM);
+            }
+        }
+        orphan
+    });
+    any
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::watchdog::proc_start_time;
+    use std::process::{Child, Command};
+
+    const SOON: Duration = Duration::from_millis(20);
+
+    /// A stand-in for a game. The caller kills it.
+    fn game(script: &str) -> Child {
+        Command::new("sh").args(["-c", script]).spawn().expect("spawn sh")
+    }
+    fn this(child: &Child) -> Proc {
+        (child.id(), proc_start_time(child.id()).expect("it runs"))
+    }
+    fn state(pid: u32) -> Option<char> {
+        std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?.rsplit_once(')')?.1.trim_start().chars().next()
+    }
+    fn wait_for(cond: impl Fn() -> bool) -> bool {
+        (0..300).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            cond()
+        })
+    }
+    fn end(mut child: Child) {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn a_game_stops_after_a_moment_and_goes_on_when_it_comes_back() {
+        let child = game("sleep 30; :");
+        let proc = this(&child);
+        start(proc.0, SOON, SOON, move || vec![proc], || None);
+        assert!(wait_for(|| state(proc.0) == Some('T')));
+        assert!(start(proc.0, SOON, SOON, move || vec![proc], || None).is_none(), "paused already");
+        resume(proc.0);
+        assert!(wait_for(|| state(proc.0) != Some('T')));
+        end(child);
+    }
+
+    #[test]
+    fn a_quick_look_at_home_does_not_stop_it() {
+        let child = game("sleep 30; :");
+        let proc = this(&child);
+        let pause = start(proc.0, Duration::from_millis(150), SOON, move || vec![proc], || None).unwrap();
+        resume(proc.0);
+        pause.join().unwrap(); // ends by itself, without having stopped anything
+        assert_ne!(state(proc.0), Some('T'));
+        end(child);
+    }
+
+    #[test]
+    fn what_it_starts_meanwhile_is_stopped_too() {
+        let children = [game("sleep 30; :"), game("sleep 30; :"), game("sleep 30; :")];
+        let procs: Vec<Proc> = children.iter().map(this).collect();
+        let (found, looks) = (procs.clone(), std::sync::atomic::AtomicUsize::new(0));
+        // One more on every look.
+        let find = move || found[..(looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1).min(3)].to_vec();
+        start(procs[0].0, SOON, SOON, find, || None);
+        assert!(wait_for(|| procs.iter().all(|p| state(p.0) == Some('T'))));
+        resume_any_of(&procs[2..]); // any of its processes stands for it
+        assert!(wait_for(|| procs.iter().all(|p| state(p.0) != Some('T'))));
+        children.into_iter().for_each(end);
+    }
+
+    #[test]
+    fn a_paused_game_that_is_in_front_goes_on() {
+        let child = game("sleep 30; :");
+        let proc = this(&child);
+        let front = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let pid = front.clone();
+        let pause = start(proc.0, SOON, SOON, move || vec![proc], move || Some(pid.load(std::sync::atomic::Ordering::SeqCst))).unwrap();
+        assert!(wait_for(|| state(proc.0) == Some('T')));
+        std::thread::sleep(SOON * 4);
+        assert_eq!(state(proc.0), Some('T'), "Home is in front");
+        front.store(proc.0, std::sync::atomic::Ordering::SeqCst);
+        pause.join().unwrap();
+        assert!(wait_for(|| state(proc.0) != Some('T')));
+        end(child);
+    }
+
+    #[test]
+    fn a_killed_game_is_forgotten() {
+        let child = game("sleep 30; :");
+        let proc = this(&child);
+        let pause = start(proc.0, SOON, SOON, move || vec![proc], || None).unwrap();
+        assert!(wait_for(|| state(proc.0) == Some('T')));
+        end(child);
+        pause.join().unwrap();
+        assert!(!games().iter().any(|g| g.key == proc.0));
+    }
+
+    #[test]
+    fn close_all_ends_only_what_nobody_knows() {
+        let (known, orphan) = (game("exec sleep 30"), game("exec sleep 30"));
+        let (k, o) = (this(&known), this(&orphan));
+        for p in [k, o] {
+            start(p.0, SOON, SOON, move || vec![p], || None);
+        }
+        assert!(wait_for(|| [k, o].iter().all(|p| state(p.0) == Some('T'))));
+        // Other tests' games are not ours to end.
+        assert!(end_orphans(|key| key != o.0));
+        assert!(wait_for(|| matches!(state(o.0), None | Some('Z'))));
+        assert_eq!(state(k.0), Some('T'));
+        resume(k.0);
+        end(known);
+        end(orphan);
+    }
+}

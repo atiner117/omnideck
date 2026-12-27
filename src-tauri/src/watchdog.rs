@@ -93,6 +93,9 @@ pub fn return_home() -> bool {
         // an already-running instance: it is not in LIVE_GROUPS either (see `watch_child`).
         any |= close_handoff_games();
     }
+    any |= crate::pause::end_orphans(|key| {
+        live_groups().contains(&key) || steam_game_of(key).is_some() || handed_off_game(key).is_some()
+    });
     // Only report success if a signal actually reached something — otherwise the caller would
     // emit "app-closed" while the window is still on screen.
     any
@@ -199,6 +202,7 @@ pub(crate) fn signal_group_verified(group: u32, sig: i32) -> bool {
 /// helper — and the leader IS the group (spawns use process_group(0)), so no bare-pid
 /// fallback is needed. Both signals are identity-verified against the launch start time.
 fn signal_group(pid: u32) -> bool {
+    crate::pause::resume(pid);
     let _ = signal_group_verified(pid, libc::SIGCONT);
     signal_group_verified(pid, libc::SIGTERM)
 }
@@ -249,7 +253,9 @@ fn told_before(procs: &[(u32, u64)]) -> bool {
     false
 }
 
+/// `sig` ends them: a paused game goes on first, or it would not act on it.
 fn signal_all(procs: &[(u32, u64)], sig: i32) -> bool {
+    crate::pause::resume_any_of(procs);
     procs.iter().fold(false, |any, &(pid, st)| signal_pid_verified(pid, st, sig) | any)
 }
 
@@ -266,6 +272,68 @@ fn outside_the_group(group: u32) -> Vec<(u32, u64)> {
             (crate::switcher::owning_group(pid, &[group]) == Some(group) && proc_start_time(pid) == Some(st)).then_some((pid, st))
         })
         .collect()
+}
+
+/// Does launched app `group` run a game, to be paused while Home is in front? Not Steam (its games
+/// have their own way), nor a client that shows a game running somewhere else: that one goes on
+/// without it, and the connection would be lost. Nor a web page, a launcher without a game.
+pub(crate) fn runs_a_game(group: u32) -> bool {
+    const CLIENTS: [&str; 5] = ["steam", "moonlight", "moonlight-qt", "steamlink", "chiaki"];
+    let tile = live_apps().iter().any(|a| a.group == group && a.game);
+    if !tile && !needs_mouse(group) { return false; }
+    let comm = |pid: u32| std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+    if crate::switcher::group_members(group).iter().any(|&(pid, _)| CLIENTS.contains(&comm(pid).trim_end())) { return false; }
+    (tile && !needs_mouse(group)) || !launcher_games(group).is_empty()
+}
+
+/// Home is in front of launched app `group`: pause it if it runs a game. All of it, the launcher
+/// and what has a session of its own too.
+pub(crate) fn pause_launched_game(group: u32) {
+    if runs_a_game(group) { pause_group(group); }
+}
+
+/// `pause_launched_game` for a group that is known to run a game.
+pub(crate) fn pause_group(group: u32) {
+    crate::pause::pause_soon(group, move || {
+        if !group_verified(group) { return Vec::new(); }
+        let mut procs = crate::switcher::group_members(group);
+        procs.extend(outside_the_group(group));
+        procs
+    });
+}
+
+/// Home is in front of a Steam game: pause everything below Steam's launch wrapper. The wrapper
+/// runs on, Steam talks to it.
+pub(crate) fn pause_steam_game(game: &SteamGame) {
+    let appid = game.appid.clone();
+    crate::pause::pause_soon(game.reaper, move || {
+        let mut procs = steam_app_process_tree(&appid);
+        procs.retain(|&(pid, _)| steam_game_of(pid).is_none());
+        procs
+    });
+}
+
+/// The handed-off game that process `pid` belongs to.
+fn handed_off_game(pid: u32) -> Option<GameMarker> {
+    let markers: Vec<GameMarker> =
+        crate::sync::lock_or_recover(&HANDOFF, "watchdog.HANDOFF").iter().map(|(_, m)| m.clone()).collect();
+    markers.into_iter().find(|m| marker_processes(m).iter().any(|&(p, _)| p == pid))
+}
+
+/// Home is in front of a window of process `pid`: pause the game if it is one that a running
+/// Lutris or Heroic took over. Returns what `pause` knows it by.
+pub(crate) fn pause_handed_off_game(pid: u32) -> Option<u32> {
+    let marker = handed_off_game(pid)?;
+    crate::pause::pause_soon(pid, move || marker_processes(&marker));
+    Some(pid)
+}
+
+/// Home stayed in front of game `key` (`Foreign::game`): pause it again.
+pub(crate) fn pause_foreign_game(key: u32) {
+    match steam_game_of(key) {
+        Some(game) => pause_steam_game(&game),
+        None => { pause_handed_off_game(key); }
+    }
 }
 
 /// Close one launched app: a game is asked first (`end_after_grace`), anything else gets SIGTERM
@@ -607,6 +675,7 @@ pub(crate) fn close_handoff_games() -> bool {
             any |= signal_all(&pids, libc::SIGKILL);
             continue;
         }
+        crate::pause::resume_any_of(&pids); // paused it hears nothing
         if !crate::switcher::ask_to_close(&Closing::Processes(&pids)) {
             any |= signal_all(&pids, libc::SIGTERM);
             continue;
@@ -899,6 +968,7 @@ pub(crate) fn close_steam_game(appid: &str) -> bool {
         tracing::warn!(appid, "watchdog: the Steam game is closed for the second time and still here; killing it");
         return signal_all(&steam_app_process_tree(appid), libc::SIGKILL);
     }
+    if let Some(game) = &game { crate::pause::resume(game.reaper); } // paused it hears nothing
     let asked = game.filter(|g| crate::switcher::ask_to_close(&Closing::Steam(g)));
     let Some(game) = asked else { return end_steam_game(appid) };
     tracing::info!(appid, "watchdog: asked the Steam game to close");

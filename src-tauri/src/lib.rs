@@ -32,6 +32,7 @@ mod media_profiles;
 mod media_server;
 mod mpris;
 mod navpad;
+mod pause;
 mod pin;
 mod power_save;
 mod proc;
