@@ -1171,6 +1171,13 @@
     // F5 retries a failed boot from anywhere (the panel's keyboard twin) — cheap and global,
     // independent of the XMB nav state.
     if (e.key === "F5" && Object.keys(bootErrors).length) { e.preventDefault(); retryBoot(); return; }
+    // Enter on a dialog button the user Tabbed to clicks THAT button, as a browser would (FE-1).
+    // Every dialog maps Enter to its own main action, so before this, Tab to "Cancel" and Enter
+    // in "Restart?" restarted the computer, and Enter on the info sheet's ✕ launched the game.
+    // Only keyboard focus (:focus-visible): a mouse click also focuses a button in Chromium, and
+    // that row must not keep catching Enter after the pad cursor has moved on.
+    const btn = e.target instanceof HTMLButtonElement ? e.target : null;
+    if (e.key === "Enter" && btn?.matches(":focus-visible") && btn.closest('[role="dialog"]')) return;
     // A real <input>/<select> is focused (settings number field, custom-launcher form):
     // let it handle typing/arrows natively; only Enter/Escape blur out of it.
     if (isTyping()) {

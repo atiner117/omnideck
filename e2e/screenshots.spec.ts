@@ -303,6 +303,45 @@ for (const height of [1080, 2160]) {
   });
 }
 
+test("Enter on a button reached with Tab presses that button: Cancel does not restart (FE-1)", async ({ page }) => {
+  await boot(page);
+  const sent = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => /^(power_action|quit|launch)/.test(c)));
+  await page.getByRole("button", { name: "Power menu" }).click();
+  await nav(page, "ArrowDown", 2); // Exit, Suspend, Restart
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#dlg-confirm")).toHaveText("Restart?");
+  await page.keyboard.press("Tab"); // the first button in the dialog: Cancel
+  await expect(page.locator(".confirm-btns .cbtn").first()).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#dlg-confirm")).toHaveCount(0);
+  expect(await sent()).toEqual([]);
+  // Without Tab, Enter still confirms: the dialog's own main action is unchanged.
+  await page.getByRole("button", { name: "Power menu" }).click();
+  await nav(page, "ArrowDown", 2);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await expect.poll(sent).toEqual(["power_action"]);
+});
+
+test("the pad can raise the sound volume past a preset without leaving the row (FE-3)", async ({ page }) => {
+  const be = defaultBackend();
+  Object.assign(be.config.settings, { sound: true, sound_volume: 0.5 });
+  await boot(page, { config: be.config });
+  const tap = async (code: string) => {
+    await emit(page, "gamepad-event", { kind: "button_pressed", code });
+    await emit(page, "gamepad-event", { kind: "button_released", code });
+  };
+  await page.keyboard.press("p");
+  const row = page.locator(".focused").first();
+  for (let i = 0; i < 40 && !(await row.innerText()).includes("Sound volume"); i++) await tap("DPadDown");
+  await expect(row).toContainText("Sound volume");
+  await tap("South"); // edit
+  for (let i = 0; i < 4; i++) await tap("DPadRight"); // 55, 60 (a preset), 65, 70
+  await expect(row).toContainText("Sound volume");
+  await tap("South"); // done
+  await expect(row).toContainText("70%");
+});
+
 test.describe("modals", () => {
   test("07 search", async ({ page }) => {
     await boot(page);
