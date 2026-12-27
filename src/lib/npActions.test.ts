@@ -195,6 +195,13 @@ describe("overlayCard — what the pad overlay controls", () => {
     const player = overlayCard([], info(), null)!;
     expect(labels(cardActions(overlayCard([], null, player)!, opts()))).toEqual(["Previous", "Play / Pause", "Next"]);
   });
+  it("opens on the card whose music plays, also when a game card comes first (FE-6)", () => {
+    const game = card({ id: "game", category: "games" });
+    const cards = nowPlayingCards([game], info());
+    expect(cards.map((c) => c.id)).toEqual(["game", "media"]);
+    expect(overlayCard(cards, info(), null)?.id).toBe("media");
+    expect(overlayCard([game], info({ status: "Paused" }), null)?.id).toBe("game");
+  });
   it("stays on its own card when another one comes first", () => {
     expect(overlayCard([card({ id: "new" }), app], null, app)?.id).toBe(app.id);
   });

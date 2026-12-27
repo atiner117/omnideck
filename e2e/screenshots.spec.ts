@@ -486,6 +486,26 @@ test("ambient music plays on the menu only: not under a player or an app in fron
   await expect.poll(open).toBe(1);
 });
 
+test("with a game launched over music, L1 reaches the music, and down the game's card (FE-6)", async ({ page }) => {
+  await boot(page, { nowPlaying: PLAYING });
+  const pad = async (code: string) => {
+    await emit(page, "gamepad-event", { kind: "button_pressed", code });
+    await emit(page, "gamepad-event", { kind: "button_released", code });
+  };
+  await page.keyboard.press("/");
+  await page.keyboard.type("elden");
+  await page.keyboard.press("Enter"); // a game card now comes first in the stack
+  await expect.poll(() => page.evaluate(() => window.__omnideckMock.calls.includes("launch_game"))).toBe(true);
+  await pad("LeftTrigger");
+  const row = page.locator(".np-transport");
+  await expect(row.getByRole("button", { name: "Play / Pause" })).toBeVisible();
+  await pad("DPadDown");
+  await expect(row.locator(".np-t-title")).toContainText("ELDEN RING");
+  await expect(row.getByRole("button", { name: "Play / Pause" })).toHaveCount(0);
+  await pad("DPadDown"); // and round to the music again
+  await expect(row.getByRole("button", { name: "Play / Pause" })).toBeVisible();
+});
+
 test("a launch that fails says why in an error toast that goes away (FE-10)", async ({ page }) => {
   await page.clock.install();
   await boot(page, { failing: { launch_command: "command not found: spotify" } });

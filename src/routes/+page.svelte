@@ -105,6 +105,14 @@
     npOpen = true;
   }
   function npMove(d: number) { if (npActions.length) npSel = npActions[clamp(npFocus + d, 0, npActions.length - 1)].label; }
+  /** Up/down: the overlay goes to the next card of the stack (a game's, the music's). */
+  function npCardMove(d: number) {
+    const list = nowCards;
+    if (list.length < 2 || !npOpened) return;
+    const at = Math.max(0, list.findIndex((c) => c.id === npOpened!.id));
+    npOpened = list[(at + d + list.length) % list.length];
+    npSel = npActions[0]?.label ?? "";
+  }
   // Never closes by itself: the press meant for it would reach the tile behind. When its app has
   // exited it says so, and the next press closes it.
   function npActivate() { if (npActions.length) npActions[npFocus]?.run(); else npOpen = false; }
@@ -1079,16 +1087,21 @@
       key: (e) => {
         if (e.key === "ArrowLeft") npMove(-1);
         else if (e.key === "ArrowRight") npMove(1);
+        else if (e.key === "ArrowUp") npCardMove(-1);
+        else if (e.key === "ArrowDown") npCardMove(1);
         else if (e.key === "Enter") npActivate();
         else if (e.key === "Escape") npOpen = false;
       },
       pad: (c) => {
         if (c === "DPadLeft") holdStart(c, () => npMove(-1));
         else if (c === "DPadRight") holdStart(c, () => npMove(1));
+        else if (c === "DPadUp") npCardMove(-1);
+        else if (c === "DPadDown") npCardMove(1);
         else if (c === "South") npActivate();
         else if (c === "East" || c === "Start") npOpen = false;
       },
-      stickX: (d) => npMove(d), // horizontal action row — vertical stick is meaningless here
+      stickX: (d) => npMove(d), // horizontal action row
+      stickY: (d) => npCardMove(d), // the other cards
     },
     {
       // First-run wizard
@@ -1714,7 +1727,7 @@
             onclick={() => { npSel = a.label; a.run(); }} onmouseenter={() => (npSel = a.label)}><Icon name={a.icon} /></button>
         {/each}
       </div>
-      <p class="np-t-hint">{#if npActions.length}{npActions[npFocus]?.label ?? ""} · A activate · {/if}B close</p>
+      <p class="np-t-hint">{#if npActions.length}{npActions[npFocus]?.label ?? ""} · A activate · {/if}{#if nowCards.length > 1}↑↓ other card · {/if}B close</p>
     </section>
   {/if}
 
