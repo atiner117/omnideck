@@ -273,9 +273,7 @@ fn launch_game_now(app: tauri::AppHandle, appid: String, name: Option<String>, i
     };
     // Steam's URI handler returns immediately, so the running game has no child handle
     // here; watch_steam_game polls for the game's reaper process to detect start/exit.
-    std::process::Command::new("steam")
-        .arg(format!("steam://rungameid/{appid}"))
-        .spawn()
+    crate::proc::spawn_and_forget(std::process::Command::new("steam").arg(format!("steam://rungameid/{appid}")))
         .map_err(|e| spawn_error("steam", &e))?;
     let _ = app.emit("app-launched", label.clone());
     watchdog::watch_steam_game(app, appid, label, id, guard);
@@ -843,9 +841,7 @@ pub fn game_properties(appid: String) -> Result<(), String> {
     if !valid_appid(&appid) {
         return Err("invalid appid".into());
     }
-    std::process::Command::new("steam")
-        .arg(format!("steam://gameproperties/{appid}"))
-        .spawn()
+    crate::proc::spawn_and_forget(std::process::Command::new("steam").arg(format!("steam://gameproperties/{appid}")))
         .map(|_| ())
         .map_err(|e| spawn_error("steam", &e))
 }
