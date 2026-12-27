@@ -465,6 +465,9 @@ All notable changes to OmniDeck are documented here. Format follows
   the tile of a running game brings it back instead of doing nothing. If Steam answers the same
   press by opening Big Picture, that is undone once, as it already was without a game. OmniDeck
   still never takes the screen from a game by itself.
+- **Closing a Steam game lets it save**: a Windows game was ended at once by the signal OmniDeck
+  sent, without hearing of it. Its window is now asked to close first, and only what is still
+  there after 5 seconds is ended.
 - **The controller no longer types into games**: in `games` tiles and imported games, which read
   the controller themselves, the sticks and buttons also arrived as arrow keys and mouse. The
   windows of Lutris and Heroic themselves and web tiles still get them.

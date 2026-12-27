@@ -739,9 +739,9 @@ fn never_close_as_steam_game(pid: u32) -> bool {
     }
 }
 
-/// SIGTERM every Steam game a watcher currently tracks (see `watch_steam_game`): the whole
-/// reaper subtree, deepest first, each pid verified against the start time read moments
-/// ago. Returns true if any signal landed. The watcher then sees the reaper gone for three
+/// Close every Steam game a watcher currently tracks (see `watch_steam_game`). One that does not
+/// close by itself gets SIGTERM: the whole reaper subtree, deepest first, each pid verified
+/// against the start time read moments ago. Returns true if any was asked or signalled. The watcher then sees the reaper gone for three
 /// polls and emits `app-exited` exactly as it does for a normal quit — no special path.
 pub(crate) fn close_steam_games() -> bool {
     let watched: Vec<String> =
@@ -750,15 +750,41 @@ pub(crate) fn close_steam_games() -> bool {
     watched.iter().fold(false, |any, appid| close_steam_game(appid) | any)
 }
 
-/// SIGTERM one Steam game's launch tree (see `close_steam_games`): also what "Close" on its
-/// overview card does, there for a game started from Big Picture too, because the user pointed
-/// at it. False if nothing of it is running (still launching, or already gone).
+/// How long a game that was asked to close may take before its processes are ended.
+const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Close one Steam game: also what "Close" on its overview card does, there for a game started
+/// from Big Picture too, because the user pointed at it. False if nothing of it is running
+/// (still launching, or already gone).
+///
+/// Its window is asked first, like with Alt+F4. Wine ends a Windows game on SIGTERM without the
+/// game hearing of it, so nothing would be saved. What has not closed after `CLOSE_GRACE` (it
+/// hangs, or wants to know if you are sure) gets the SIGTERM.
 pub(crate) fn close_steam_game(appid: &str) -> bool {
+    let game = steam_games().into_iter().find(|g| g.appid == appid);
+    let Some(game) = game.filter(crate::switcher::ask_game_to_close) else { return end_steam_game(appid) };
+    tracing::info!(appid, "watchdog: asked the Steam game to close");
+    std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + CLOSE_GRACE;
+        // This very run of it: the same game may be started again meanwhile.
+        while proc_start_time(game.reaper) == Some(game.starttime) {
+            if std::time::Instant::now() >= deadline {
+                end_steam_game(&game.appid);
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    });
+    true
+}
+
+/// SIGTERM one Steam game's launch tree (see `close_steam_games`).
+fn end_steam_game(appid: &str) -> bool {
     let tree = steam_app_process_tree(appid);
     if tree.is_empty() {
         return false;
     }
-    tracing::info!(appid, procs = tree.len(), "watchdog: closing the Steam game's process tree");
+    tracing::info!(appid, procs = tree.len(), "watchdog: ending the Steam game's process tree");
     tree.into_iter().fold(false, |any, (pid, st)| signal_pid_verified(pid, st, libc::SIGTERM) | any)
 }
 

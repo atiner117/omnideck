@@ -34,7 +34,7 @@
 use crate::watchdog::SteamGame;
 use std::sync::Mutex;
 use x11rb::connection::Connection;
-use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, MapState, Window, WindowClass};
+use x11rb::protocol::xproto::{AtomEnum, ClientMessageEvent, ConnectionExt, EventMask, MapState, Window, WindowClass};
 use x11rb::rust_connection::RustConnection;
 
 /// Windows we unmapped on the last "hide" — remapped on the next toggle.
@@ -891,6 +891,22 @@ fn focusable_windows(conn: &RustConnection, root: Window) -> Vec<Window> {
         Some(windows)
     };
     read().unwrap_or_default()
+}
+
+/// Ask a Steam game to close, as the ✕ of its window would (WM_DELETE_WINDOW). True if it has a
+/// window that takes the request; whether it follows it is up to the game.
+pub(crate) fn ask_game_to_close(game: &SteamGame) -> bool {
+    if !session_ok() { return false; }
+    let ask = |conn: &RustConnection, root: Window| {
+        let win = steam_game_window(conn, root, game)?;
+        let atom = |name: &[u8]| Some(conn.intern_atom(false, name).ok()?.reply().ok()?.atom);
+        let (protocols, delete) = (atom(b"WM_PROTOCOLS")?, atom(b"WM_DELETE_WINDOW")?);
+        let prop = conn.get_property(false, win, protocols, AtomEnum::ATOM, 0, 32).ok()?.reply().ok()?;
+        if !prop.value32()?.any(|a| a == delete) { return None; }
+        let event = ClientMessageEvent::new(32, win, protocols, [delete, x11rb::CURRENT_TIME, 0, 0, 0]);
+        conn.send_event(false, win, EventMask::NO_EVENT, event).ok()?.check().ok()
+    };
+    with_x11(ask).flatten().is_some()
 }
 
 /// Bring a running Steam game back in front of Home: its card, its tile, a tap. Caller holds

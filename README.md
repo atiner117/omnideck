@@ -79,9 +79,10 @@ profiles when the hardware can handle it.
   `Ctrl+Alt+Insert`) for a task overview: select Home or a recent running app, **Select**
   (or ✕) to close only that card, **B** to return to the previous foreground app. Neither
   Guide gesture ever closes anything else. This works over a running Steam game too: it stays
-  open behind Home, the next tap, its card or its tile goes back to it, and closing its card ends
-  just that game's launch tree, deepest process first, never Steam itself. The explicit close-all
-  (`Ctrl+Alt+End`, or **Close & return**) does the same to a Steam game OmniDeck launched.
+  open behind Home, and the next tap, its card or its tile goes back to it. Closing its card asks
+  the game to close, so it can save, and after 5 seconds ends what is left of just that game,
+  never Steam itself. The explicit close-all (`Ctrl+Alt+End`, or **Close & return**) does the
+  same to a Steam game OmniDeck launched.
 - 🎮➡️🖱️ **Controller drives launched apps too** (session) — while a launched PWA/browser/
   app is in front, the pad becomes a virtual keyboard+mouse (`/dev/uinput`): **right stick =
   mouse pointer** (the primary way to navigate any web UI), `A`/cross = click, dpad/left
