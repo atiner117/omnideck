@@ -56,6 +56,10 @@ fn check(app: &tauri::AppHandle) {
         if asked.as_ref().is_some_and(|a| !a.load(Ordering::SeqCst)) { return; } // still waiting for one
         *asked = Some(answered.clone());
     }
+    // Not while it loads: what is asked that early never comes back (wry drops the callback), and
+    // a page that was fine was ended right after the start.
+    let loading = answered.clone();
+    let _ = win.with_webview(move |webview| if webview.inner().is_loading() { loading.store(true, Ordering::SeqCst) });
     let answer = answered.clone();
     // An error is an answer too: then the process is gone, and that is already taken care of.
     if win.eval_with_callback("1", move |_| answer.store(true, Ordering::SeqCst)).is_err() {
