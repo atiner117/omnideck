@@ -159,7 +159,7 @@ pub fn run() {
         .setup(|app| {
             warm_steam_if_session();
             let handle = app.handle().clone();
-            std::thread::spawn(move || gamepad::gamepad_loop(handle));
+            std::thread::spawn(move || proc::keep_running("gamepad", || gamepad::gamepad_loop(handle.clone())));
             // Event-driven Now Playing: one session-bus watcher pushes `media-changed` events.
             tauri::async_runtime::spawn(mpris::watch(app.handle().clone()));
             // Session-only: global Ctrl+Alt+Home returns home while a launched app has focus.
