@@ -229,6 +229,20 @@ test("a game installed meanwhile shows up when OmniDeck is in front again", asyn
   expect(await focused.innerText()).toBe(at);
 });
 
+test("the games of a drive that comes up late appear by themselves", async ({ page }) => {
+  const { library } = defaultBackend(), { name } = library.games[0];
+  await page.clock.install();
+  await boot(page, { library: { ...library, games: [], errors: ["library 'NAS' does not answer"] } });
+  await expect(page.locator(".xitem", { hasText: name })).toHaveCount(0);
+  await page.evaluate((library) => { window.__omnideckMock.backend.library = library; }, library);
+  await page.clock.runFor(21_000);
+  await expect(page.locator(".xitem", { hasText: name })).not.toHaveCount(0);
+  const scans = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c === "get_library").length);
+  const done = await scans();
+  await page.clock.runFor(60_000);
+  expect(await scans()).toBe(done);
+});
+
 test("a pad that disconnects while held, or opens Now Playing, stops the repeat", async ({ page }) => {
   await page.clock.install();
   await boot(page, { nowPlaying: PLAYING });
