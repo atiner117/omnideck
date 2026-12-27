@@ -424,6 +424,11 @@ All notable changes to OmniDeck are documented here. Format follows
   with the login, for marking as watched as well. A redirect to another host, or from https down
   to http, is refused, so the login never goes there.
 - **A media library that fails to open says why**, not just "Media library".
+- **Media library browsing keeps your place**: Back returns to the row you opened (it went to the
+  top), a folder that answers late no longer pulls you back into it after Back or reopens over a
+  library opened again, a list read while a film was being marked watched no longer brings back
+  its old resume point, folders show all their items (they stopped at 500), and a pinned Media
+  Library tile shows on Home.
 - **Exit asks first**: the power menu opens on "Exit OmniDeck" / "Log out", so a double tap on
   Power ended the session. It now has the same confirm step as Restart and Shut down.
 - **Adaptive sync comes back on in games**: with a game in front, gamescope 3.17 rewrites its focus
