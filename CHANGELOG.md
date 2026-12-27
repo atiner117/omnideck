@@ -403,6 +403,11 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **The controller while an app is in front**: leaving an app with the right stick held no longer
+  makes the pointer drift by itself in the next app; a controller that disconnects mid-press no
+  longer leaves arrow presses, a mouse button or the pointer running; and a press on the phone
+  remote no longer starts the tile on the dashboard hidden behind the app. The phone gets an
+  error for it instead.
 - **Guide on Home with no app open** no longer shows the red "Couldn't switch app". It says
   "No app is open"; the error is left for an open app that would not come forward.
 - **One `[[apps]]` entry without an `id`** no longer makes the whole `config.toml` unreadable (and

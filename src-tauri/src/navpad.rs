@@ -23,7 +23,7 @@
 //
 // Input delivery is via the kernel, so it works for any X11 client under gamescope's
 // Xwayland — Chromium, Firefox, mpv, Qt — with zero per-app integration.
-use evdev::uinput::{VirtualDevice, VirtualDeviceBuilder};
+use evdev::uinput::VirtualDeviceBuilder;
 use evdev::{AttributeSet, EventType, InputEvent, Key, RelativeAxisType};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -72,8 +72,14 @@ impl Dir {
     }
 }
 
+/// Where the bridge writes: the uinput device, or a recorder in tests.
+type Out = Box<dyn FnMut(&[InputEvent]) -> std::io::Result<()>>;
+
 pub struct NavPad {
-    dev: VirtualDevice,
+    out: Out,
+    /// Tests have no gamescope to ask: is an app in front?
+    #[cfg(test)]
+    app_in_front: Option<bool>,
     // Activation gate (cached — an X round-trip per input event would be silly).
     cached_active: bool,
     last_check: Instant,
@@ -123,25 +129,9 @@ impl NavPad {
         let dev = VirtualDeviceBuilder::new()
             .and_then(|b| b.name("OmniDeck Navigation Bridge").with_keys(&keys)?.with_relative_axes(&rel)?.build());
         match dev {
-            Ok(dev) => {
+            Ok(mut dev) => {
                 tracing::info!("navpad: virtual keyboard/mouse ready (/dev/uinput)");
-                Some(NavPad {
-                    dev,
-                    cached_active: false,
-                    last_check: Instant::now() - ACTIVE_CACHE,
-                    seen_gen: 0,
-                    logged_active: false,
-                    emitted_since_active: false,
-                    emit_fails: 0,
-                    disabled: false,
-                    dirs: Default::default(),
-                    ptr_x: 0.0,
-                    ptr_y: 0.0,
-                    ptr_rem: (0.0, 0.0),
-                    wheel: 0,
-                    wheel_next: None,
-                    held: Vec::new(),
-                })
+                Some(Self::writing_to(Box::new(move |events| dev.emit(events))))
             }
             Err(e) => {
                 tracing::warn!(
@@ -153,9 +143,35 @@ impl NavPad {
         }
     }
 
+    fn writing_to(out: Out) -> NavPad {
+        NavPad {
+            out,
+            #[cfg(test)]
+            app_in_front: None,
+            cached_active: false,
+            last_check: Instant::now() - ACTIVE_CACHE,
+            seen_gen: 0,
+            logged_active: false,
+            emitted_since_active: false,
+            emit_fails: 0,
+            disabled: false,
+            dirs: Default::default(),
+            ptr_x: 0.0,
+            ptr_y: 0.0,
+            ptr_rem: (0.0, 0.0),
+            wheel: 0,
+            wheel_next: None,
+            held: Vec::new(),
+        }
+    }
+
     /// Is a launched app in front? Same gate policy as the switcher (session-only unless
     /// OMNIDECK_FORCE_HOTKEY), refreshed at most every ACTIVE_CACHE.
     fn active(&mut self) -> bool {
+        #[cfg(test)]
+        if let Some(active) = self.app_in_front {
+            return active;
+        }
         if self.disabled {
             return false; // uinput went bad — the whole bridge is inert (handle/tick no-op)
         }
@@ -189,7 +205,7 @@ impl NavPad {
         // Past this many consecutive failures the device is treated as gone: disable the bridge
         // so we stop trying (and stop logging) every tick, rather than flooding the log forever.
         const EMIT_FAIL_LIMIT: u32 = 20;
-        match self.dev.emit(events) {
+        match (self.out)(events) {
             Ok(()) => {
                 if self.emit_fails > 0 {
                     tracing::info!("navpad: uinput writes recovered after {} failure(s)", self.emit_fails);
@@ -276,6 +292,8 @@ impl NavPad {
             return false;
         }
         match *event {
+            // The pad is gone (battery, Bluetooth), so no release will come for what it held.
+            G::Disconnected => self.let_go(),
             G::ButtonPressed(b, _) | G::ButtonReleased(b, _) => {
                 let down = matches!(*event, G::ButtonPressed(..));
                 match b {
@@ -317,22 +335,25 @@ impl NavPad {
         true
     }
 
+    /// Forget everything the pad holds, and release the keys and buttons it holds down. The stick
+    /// positions too: the way back to the middle can happen while nobody listens here, and the
+    /// pointer would then run off by itself in the next app.
+    fn let_go(&mut self) {
+        for key in std::mem::take(&mut self.held) {
+            self.emit(&[InputEvent::new(EventType::KEY, key.code(), 0)]);
+        }
+        self.dirs = Default::default();
+        (self.wheel, self.wheel_next) = (0, None);
+        (self.ptr_x, self.ptr_y, self.ptr_rem) = (0.0, 0.0, (0.0, 0.0));
+    }
+
     /// Periodic work: auto-repeat, pointer motion, wheel repeat, and stuck-state cleanup
     /// when the app disappears mid-press. Call every gamepad-loop tick (~8 ms).
     pub fn tick(&mut self) {
         if !self.active() {
             // App went away (closed, hidden, Guide) — release everything we hold so no
             // key arrives stuck when focus lands somewhere else.
-            if !self.held.is_empty() || self.dirs.iter().any(|d| d.engaged()) || self.wheel != 0 {
-                for key in std::mem::take(&mut self.held) {
-                    self.emit(&[InputEvent::new(EventType::KEY, key.code(), 0)]);
-                }
-                self.dirs = Default::default();
-                self.wheel = 0;
-                self.wheel_next = None;
-                self.ptr_x = 0.0;
-                self.ptr_y = 0.0;
-            }
+            self.let_go();
             return;
         }
         let now = Instant::now();
@@ -369,5 +390,60 @@ impl NavPad {
         } else {
             self.ptr_rem = (0.0, 0.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    type Sent = Arc<Mutex<Vec<(EventType, u16, i32)>>>;
+
+    fn bridge() -> (NavPad, Sent) {
+        let sent = Sent::default();
+        let log = sent.clone();
+        let mut pad = NavPad::writing_to(Box::new(move |events| {
+            log.lock().unwrap().extend(events.iter().map(|e| (e.event_type(), e.code(), e.value())));
+            Ok(())
+        }));
+        pad.app_in_front = Some(true);
+        (pad, sent)
+    }
+
+    /// 60 ticks of the pad loop, and what they sent.
+    fn run(pad: &mut NavPad, sent: &Sent) -> Vec<(EventType, u16, i32)> {
+        sent.lock().unwrap().clear();
+        for _ in 0..60 { pad.tick(); }
+        sent.lock().unwrap().clone()
+    }
+
+    /// Leaving an app with the right stick held: the stick goes back to the middle on Home, where
+    /// the bridge does not listen. In the next app the pointer ran to the edge by itself.
+    #[test]
+    fn the_pointer_rests_after_an_app_was_left_with_the_stick_held() {
+        let (mut pad, sent) = bridge();
+        pad.ptr_x = 1.0;
+        assert!(!run(&mut pad, &sent).is_empty(), "control: a held stick moves the pointer");
+        pad.app_in_front = Some(false);
+        pad.tick();
+        pad.app_in_front = Some(true);
+        assert_eq!(run(&mut pad, &sent), []);
+    }
+
+    /// The battery dies with a direction, the click and the stick held: no release will come, and
+    /// the app got arrow presses, pointer motion and a held button until the pad was back.
+    #[test]
+    fn a_pad_that_disconnects_lets_go_of_everything() {
+        let (mut pad, sent) = bridge();
+        pad.key_down(Key::BTN_LEFT);
+        pad.set_dir(DOWN, false, true);
+        (pad.ptr_y, pad.wheel, pad.wheel_next) = (1.0, 1, Some(Instant::now()));
+        assert!(!run(&mut pad, &sent).is_empty());
+        sent.lock().unwrap().clear();
+        assert!(pad.handle(&gilrs::EventType::Disconnected));
+        assert_eq!(*sent.lock().unwrap(), [(EventType::KEY, Key::BTN_LEFT.code(), 0)]);
+        for d in pad.dirs.iter_mut() { if let Some(t) = d.next.as_mut() { *t = Instant::now(); } }
+        assert_eq!(run(&mut pad, &sent), []);
     }
 }
