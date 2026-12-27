@@ -2,6 +2,7 @@
 // (review #9). The class owns the modal's open/loading/view-stack/focus/poster state and
 // the browse drill-down flow; the page keeps what is genuinely page-level — input routing,
 // the status toast, the Now-Playing card list, and error reporting — injected as callbacks.
+import { tick } from "svelte";
 import * as api from "./backend";
 import type { MediaItem } from "./backend";
 import type { MediaRow } from "./MediaModal.svelte";
@@ -9,10 +10,14 @@ import { isBrowse, rowStartSecs, rowSub, rowSubPlain } from "./mediarow";
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
+/** One level of the browse stack. `focus` is where the cursor was when the user went one
+ *  level deeper, so Back puts it there again instead of on row 0. */
+type Frame = { title: string; rows: MediaRow[]; focus?: number };
+
 export class MediaNav {
   open = $state(false);
   loading = $state(false);
-  stack = $state<{ title: string; rows: MediaRow[] }[]>([]);
+  stack = $state<Frame[]>([]);
   focus = $state(0);
   posters = $state<Record<string, string>>({});
   readonly view = $derived(this.stack[this.stack.length - 1]);
@@ -29,6 +34,39 @@ export class MediaNav {
       holdstop: () => void;
     },
   ) {}
+
+  /**
+   * Request generation. Every navigation (open, drill in, back, close) bumps it, and a reply
+   * whose generation is no longer current is dropped: without this, a slow folder answering
+   * after Back threw the user into the folder they had just left, and a slow answer from a
+   * library they had closed replaced the one they opened next (FE-9, XF-5).
+   */
+  private gen = 0;
+
+  /**
+   * Watch-state changes the server confirmed, with the `seq` they were confirmed at. A read
+   * that started before a confirmation may carry the server's older state (XF-6: mark a film
+   * watched, open Movies at once, and the list came back unwatched with the old resume
+   * point), so rows installed from it get these changes laid over them.
+   */
+  private seq = 0;
+  private confirmed = new Map<string, { played: boolean; seq: number }>();
+
+  /** Lay confirmed watch changes newer than `since` over freshly read rows. */
+  private reconcile(rows: MediaRow[], since: number): MediaRow[] {
+    for (const r of rows) {
+      const c = this.confirmed.get(r.id);
+      if (c && c.seq > since && !r.browse) this.applyWatched(r, c.played);
+    }
+    return rows;
+  }
+
+  /** Bring the focused row into view after the list changed (only `move()` used to scroll,
+   *  so a restored or reset focus could sit off screen in a list still scrolled elsewhere). */
+  private reveal() {
+    if (typeof document === "undefined") return;
+    void tick().then(() => document.querySelector(`[data-med="${this.focus}"]`)?.scrollIntoView({ block: "nearest" }));
+  }
 
   /** The reason goes into the toast: a refused login and a server that is off need
    *  different things from the person on the couch. */
@@ -54,24 +92,31 @@ export class MediaNav {
 
   async openLibrary() {
     this.deps.holdstop();
+    const g = ++this.gen;
+    const since = this.seq;
     this.open = true;
     this.loading = true;
     this.stack = [];
     this.focus = 0;
     try {
       const s = await api.mediaSections();
+      if (g !== this.gen) return; // closed (or reopened) while this was on its way
       // An item can be in BOTH resume and latest — drop the duplicate (also: a keyed
       // {#each} throws on duplicate keys, which silently blanks the whole list).
       const seen = new Set(s.resume.map((i) => i.id));
+      // A film marked watched while this was loading can still be in Continue Watching
+      // here; reconcile at least fixes its marker and drops the stale resume point.
       this.stack = [{
         title: s.server_name,
-        rows: [
+        rows: this.reconcile([
           ...s.resume.map((i) => this.row(i, "Continue watching")),
           ...s.latest.filter((i) => !seen.has(i.id)).map((i) => this.row(i, "Latest")),
           ...s.libraries.map((l) => ({ id: l.id, name: l.name, sub: l.kind, group: "Libraries", browse: true })),
-        ],
+        ], since),
       }];
+      this.reveal();
     } catch (e) {
+      if (g !== this.gen) return; // an old failure must not close a newer library
       this.failed(e);
       this.open = false;
     }
@@ -82,12 +127,19 @@ export class MediaNav {
     const r = this.view?.rows[this.focus];
     if (!r || this.loading) return;
     if (r.browse) {
+      const g = ++this.gen;
+      const since = this.seq;
       this.loading = true;
       try {
         const items = await api.mediaBrowse(r.id);
-        this.stack = [...this.stack, { title: r.name, rows: items.map((i) => this.row(i)) }];
+        if (g !== this.gen) return; // the user went back or closed meanwhile
+        const parent = this.stack[this.stack.length - 1];
+        if (parent) parent.focus = this.focus;
+        this.stack = [...this.stack, { title: r.name, rows: this.reconcile(items.map((i) => this.row(i)), since) }];
         this.focus = 0;
+        this.reveal();
       } catch (e) {
+        if (g !== this.gen) return;
         this.failed(e);
       }
       this.loading = false;
@@ -138,26 +190,41 @@ export class MediaNav {
    * otherwise Enter on the root row resumes into a position the server no longer has.
    */
   private syncToggled(id: string, played: boolean) {
+    this.confirmed.set(id, { played, seq: ++this.seq });
     for (const frame of this.stack)
       for (const row of frame.rows)
-        if (row.id === id && !row.browse) {
-          row.played = played;
-          row.startSecs = undefined;
-          if (row.subPlain !== undefined) row.sub = row.subPlain;
-        }
+        if (row.id === id && !row.browse) this.applyWatched(row, played);
   }
 
+  private applyWatched(row: MediaRow, played: boolean) {
+    row.played = played;
+    row.startSecs = undefined;
+    if (row.subPlain !== undefined) row.sub = row.subPlain;
+  }
+
+  /** Back one level (B / Esc); at the root, close. Abandons any folder still loading. */
   back() {
     if (this.stack.length > 1) {
+      this.gen++;
+      this.loading = false;
       this.stack = this.stack.slice(0, -1);
-      this.focus = 0;
-    } else this.open = false;
+      const top = this.stack[this.stack.length - 1];
+      this.focus = clamp(top.focus ?? 0, 0, Math.max(0, top.rows.length - 1));
+      this.reveal();
+    } else this.close();
+  }
+
+  /** Close the library from anywhere (B at the root, the ✕ button, the backdrop). */
+  close() {
+    this.gen++;
+    this.loading = false;
+    this.open = false;
   }
 
   move(d: number) {
     const n = this.view?.rows.length ?? 0;
     if (!n) return;
     this.focus = clamp(this.focus + d, 0, n - 1);
-    queueMicrotask(() => document.querySelector(`[data-med="${this.focus}"]`)?.scrollIntoView({ block: "nearest" }));
+    this.reveal();
   }
 }

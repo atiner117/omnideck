@@ -1575,7 +1575,7 @@
       depth={mediaNav.stack.length}
       onfocus={(i) => (mediaNav.focus = i)}
       onactivate={() => mediaNav.activate()}
-      onclose={() => (mediaNav.open = false)}
+      onclose={() => mediaNav.close()}
     />
   {/if}
 
