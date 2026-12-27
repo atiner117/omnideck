@@ -55,6 +55,11 @@ All notable changes to OmniDeck are documented here. Format follows
   or season row — Jellyfin's `PlayedItems` accepts one, but marking a show watched clears
   every episode's resume point and un-marking never gives them back, so a single press could
   destroy a 60-episode series' progress.
+- **Watching in mpv moves Continue Watching**: OmniDeck read the resume point but never
+  reported back, so a film watched for 40 minutes came back at its old place and a finished
+  episode got no tick. mpv now gets an IPC socket, and a thread per playback posts
+  `/Sessions/Playing`, `/Progress` every 10 s and on pause, and `/Stopped` with the last
+  position, like any Jellyfin client. `jellyfinmediaplayer` reports for itself.
 - **Remote artwork is a disk-first resource** (`artwork_cache.rs`): cold boots re-fetched
   every Jellyfin poster over the network, so art popped in on the rail on every launch.
   Posters now land in an FNV-1a-keyed disk cache with `.meta` sidecars — under 24 h old
@@ -424,6 +429,11 @@ All notable changes to OmniDeck are documented here. Format follows
   with the login, for marking as watched as well. A redirect to another host, or from https down
   to http, is refused, so the login never goes there.
 - **A media library that fails to open says why**, not just "Media library".
+- **Media library browsing keeps your place**: Back returns to the row you opened (it went to the
+  top), a folder that answers late no longer pulls you back into it after Back or reopens over a
+  library opened again, a list read while a film was being marked watched no longer brings back
+  its old resume point, folders show all their items (they stopped at 500), and a pinned Media
+  Library tile shows on Home.
 - **Exit asks first**: the power menu opens on "Exit OmniDeck" / "Log out", so a double tap on
   Power ended the session. It now has the same confirm step as Restart and Shut down.
 - **Adaptive sync comes back on in games**: with a game in front, gamescope 3.17 rewrites its focus
@@ -481,7 +491,9 @@ All notable changes to OmniDeck are documented here. Format follows
 - **The controller no longer types into games**: in `games` tiles and imported games, which read
   the controller themselves, the sticks and buttons also arrived as arrow keys and mouse. The
   windows of Lutris and Heroic themselves and web tiles still get them.
-- **Keyboard and mouse**: an idle controller no longer dims the screen under someone typing.
+- **Keyboard and mouse**: an idle controller no longer dims the screen under someone typing, and
+  the first Enter on Home after an app was open works. It was taken for the auto-repeat of the
+  Enter that had opened the app.
 - **VRR**: a tile without a `category` that shows under Games counts as a game, and if the focus
   watcher loses its X connection VRR is turned back on while it reconnects.
 - **Play/Pause in the Now Playing controls stays Play/Pause**: when the music stopped by itself,
@@ -505,7 +517,12 @@ All notable changes to OmniDeck are documented here. Format follows
   and Guide pauses it while hidden. The next web tile waited 20 seconds for an answer, then
   killed it. The browser is now woken first. Opening a tile whose app or page is already open
   brings that one to the front instead of starting a second copy, and Guide goes back to the page
-  you left.
+  you left. The same goes for a plain browser tile next to a web tile, which also goes back to its
+  window instead of opening one more, and for Heroic and its games. What is left of a paused app that something killed is ended, not kept in memory.
+- **An app that closed to its tray opens again**: its tile, card or Guide could bring up a tiny
+  helper window, a black screen. Only windows that were on screen come back now; otherwise the
+  tile starts the app as usual.
+- **No false "Couldn't switch app"** after closing an app that leaves a helper process behind.
 - **AI interpolation: no black flash after skipping**: every arrow-key seek with F4 `ai` on
   started with two black source frames (~83 ms on 24p).
 - **F5 shaders respect the GPU budget when F4 changes the frame rate**: a shader picked at 24 fps

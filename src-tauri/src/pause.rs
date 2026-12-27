@@ -117,8 +117,10 @@ fn go_on(game: &Game) {
     }
 }
 
-fn resume_if(mut wanted: impl FnMut(&Game) -> bool) {
+/// True if there was one to resume.
+fn resume_if(mut wanted: impl FnMut(&Game) -> bool) -> bool {
     let mut list = games();
+    let before = list.len();
     list.retain(|game| {
         let resume = wanted(game);
         if resume {
@@ -126,11 +128,13 @@ fn resume_if(mut wanted: impl FnMut(&Game) -> bool) {
         }
         !resume
     });
+    list.len() < before
 }
 
-/// The game `key` is about to come back, or to be closed: let it run, or never stop it.
-pub(crate) fn resume(key: u32) {
-    resume_if(|game| game.key == key);
+/// The game `key` is about to come back, or to be closed: let it run, or never stop it. True if
+/// it was paused, or about to be.
+pub(crate) fn resume(key: u32) -> bool {
+    resume_if(|game| game.key == key)
 }
 
 /// Let every game run that one of `procs` belongs to: a stopped process does not act on SIGTERM.

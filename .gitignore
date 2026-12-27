@@ -45,3 +45,12 @@ vite.config.ts.timestamp-*
 
 # stray file-log dir from a mis-set XDG_STATE_HOME test run
 src-tauri/omnideck/
+
+# agent working files: plans, reviews, measurements, overnight-loop tooling and journal.
+# Keep them local; put anything contributors need in docs/ or a NOTES-*.md exception above.
+/artifacts/
+/.agents/
+/.claude/*
+!/.claude/settings.json
+/docs/night-log.md
+/docs/PR-TRIAGE-*.md
