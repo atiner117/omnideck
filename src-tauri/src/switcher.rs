@@ -1695,21 +1695,34 @@ pub(crate) fn resume_stopped_groups() {
     }
 }
 
+/// `pactl list sink-inputs`, None when there is no answer.
+fn sound_streams() -> Option<String> {
+    // Bounded: `.output()` alone waits forever, and a wedged pipewire-pulse would hang the
+    // whole deck-open path (this runs on the Guide-tap flow) until pactl exited. Those 3 seconds
+    // are paid once a minute, not on every press.
+    static NOT_BEFORE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    let mut not_before = crate::sync::lock_or_recover(&NOT_BEFORE, "switcher.NOT_BEFORE");
+    if not_before.is_some_and(|t| std::time::Instant::now() < t) {
+        return None;
+    }
+    let mut cmd = std::process::Command::new("pactl");
+    cmd.args(["list", "sink-inputs"]).env("LC_ALL", "C");
+    let answer = crate::proc::output_with_timeout(cmd, std::time::Duration::from_secs(3));
+    *not_before = match answer {
+        None => Some(std::time::Instant::now() + std::time::Duration::from_secs(60)),
+        Some(_) => None,
+    };
+    answer.filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
 /// Which of `candidates` have an ACTIVE (uncorked) audio stream, via the PipeWire pulse
 /// shim: `pactl list sink-inputs` blocks carrying `application.process.id` whose process
 /// group matches. Fail-open — if pactl is missing or errors, every candidate counts as
 /// audible: leaving a silent app running is recoverable, freezing the user's music is rude.
 fn audible_groups(candidates: &[u32]) -> Vec<u32> {
-    // Bounded: `.output()` alone waits forever, and a wedged pipewire-pulse would hang the
-    // whole deck-open path (this runs on the Guide-tap flow) until pactl exited.
-    let mut cmd = std::process::Command::new("pactl");
-    cmd.args(["list", "sink-inputs"]).env("LC_ALL", "C");
-    let out = match crate::proc::output_with_timeout(cmd, std::time::Duration::from_secs(3)) {
-        Some(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).into_owned(),
-        _ => {
-            tracing::info!("switcher: pactl unavailable — treating all hidden groups as audible");
-            return candidates.to_vec();
-        }
+    let Some(out) = sound_streams() else {
+        tracing::info!("switcher: pactl unavailable — treating all hidden groups as audible");
+        return candidates.to_vec();
     };
     let sandboxed = sandboxed_pids(candidates);
     let mut audible = Vec::new();
