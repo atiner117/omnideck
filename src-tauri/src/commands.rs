@@ -5,7 +5,7 @@ use crate::{apps, capability, config, icons, library, mpris, steamgriddb, watchd
 
 /// System power actions (logind handles auth for the active local session, no sudo needed).
 #[tauri::command]
-pub fn power_action(action: String) -> Result<(), String> {
+pub async fn power_action(action: String) -> Result<(), String> {
     let verb = match action.as_str() {
         "suspend" => "suspend",
         "reboot" => "reboot",
@@ -14,12 +14,13 @@ pub fn power_action(action: String) -> Result<(), String> {
     };
     // `.status()` (not `.spawn()`): wait for systemctl's exit so a polkit denial — it execs,
     // prints to stderr, then exits non-zero *after* logind decides — surfaces as Err (the UI
-    // toasts it) instead of resolving Ok the instant fork+exec succeeds. systemctl returns
-    // promptly once logind accepts the request, so blocking here is fine.
-    let status = std::process::Command::new("systemctl")
-        .arg(verb)
-        .status()
-        .map_err(|e| e.to_string())?;
+    // toasts it) instead of resolving Ok the instant fork+exec succeeds. Started from a text
+    // console it would ask for a password there, behind the picture, and wait for good.
+    let status = blocking(move || {
+        std::process::Command::new("systemctl").args(["--no-ask-password", verb]).status()
+    })
+    .await?
+    .map_err(|e| e.to_string())?;
     if status.success() {
         return Ok(());
     }
@@ -130,8 +131,8 @@ fn valid_backup_path(p: &std::path::Path) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn get_capability() -> capability::Capability {
-    capability::probe()
+pub async fn get_capability() -> Result<capability::Capability, String> {
+    blocking(capability::probe).await
 }
 
 #[tauri::command]
@@ -281,13 +282,13 @@ fn launch_game_now(app: tauri::AppHandle, appid: String, name: Option<String>, i
 }
 
 #[tauri::command]
-pub fn get_apps() -> Vec<apps::App> {
-    apps::list()
+pub async fn get_apps() -> Result<Vec<apps::App>, String> {
+    blocking(apps::list).await
 }
 
 #[tauri::command]
-pub fn get_config() -> config::Config {
-    for_ipc(config::load_or_create())
+pub async fn get_config() -> Result<config::Config, String> {
+    blocking(|| for_ipc(config::load_or_create())).await
 }
 
 /// The config as the webview may see it — every credential masked, presence flags set.
@@ -811,8 +812,8 @@ fn spawn_new(
 }
 
 #[tauri::command]
-pub fn get_catalog() -> Vec<apps::App> {
-    apps::catalog()
+pub async fn get_catalog() -> Result<Vec<apps::App>, String> {
+    blocking(apps::catalog).await
 }
 
 #[tauri::command]

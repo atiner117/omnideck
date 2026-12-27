@@ -157,11 +157,10 @@ fn installed_flatpaks() -> std::collections::HashSet<String> {
         std::sync::OnceLock::new();
     FLATPAKS
         .get_or_init(|| {
-            match std::process::Command::new("flatpak")
-                .args(["list", "--app", "--columns=application"])
-                .output()
-            {
-                Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
+            let mut cmd = std::process::Command::new("flatpak");
+            cmd.args(["list", "--app", "--columns=application"]);
+            match crate::proc::output_with_timeout(cmd, std::time::Duration::from_secs(10)) {
+                Some(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
                     .lines()
                     .map(|s| s.trim().to_string())
                     .collect(),
