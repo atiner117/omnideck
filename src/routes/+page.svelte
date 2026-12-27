@@ -5,6 +5,7 @@
   import type { App, Game, Config, Capability, MediaInfo, Settings, LiveApp } from "$lib/backend";
   import { clamp, railWindow } from "$lib/nav";
   import { mintLaunchId, baseId } from "$lib/launchId";
+  import { HeldKeys } from "$lib/heldKeys";
   import { artUrl } from "$lib/art";
   import { cardActions, nowPlayingCards, overlayCard, type NowCard, type NpAction } from "$lib/npActions";
   import Modal from "$lib/Modal.svelte";
@@ -307,7 +308,9 @@
   };
   let items = $derived.by<Tile[]>(() => {
     switch (catId) {
-      case "dashboard": return [...allTiles.filter((t) => favorites.includes(t.id)), ...recentTiles];
+      // The Media Library tile is not in allTiles (it is injected into Movies & TV), so a pin on
+      // it got a star and was saved, but never showed on Home (XF-15). It counts here too.
+      case "dashboard": return [...allTiles, ...(mediaAvail ? [MEDIA_TILE] : [])].filter((t) => favorites.includes(t.id)).concat(recentTiles);
       case "games": return allTiles.filter((t) => t.cat === "games");
       case "video": return [...(mediaAvail ? [MEDIA_TILE] : []), ...appTiles.filter((t) => t.cat === "video")];
       case "music": return appTiles.filter((t) => t.cat === "music");
@@ -1184,6 +1187,14 @@
   ];
   const topOverlay = () => OVERLAYS.find((o) => o.open());
 
+  // Whether the key event under way repeats a held key (not `e.repeat`: see $lib/heldKeys). Noted
+  // while capturing, so a press that the screensaver swallows to wake up is known here too.
+  const held = new HeldKeys();
+  let repeat = false;
+  const noteKeyDown = (e: KeyboardEvent) => { repeat = held.press(e); };
+  const noteKeyUp = (e: KeyboardEvent) => held.release(e);
+  const keysElsewhere = () => held.clear();
+
   function onKey(e: KeyboardEvent) {
     // F5 retries a failed boot from anywhere (the panel's keyboard twin) — cheap and global,
     // independent of the XMB nav state.
@@ -1202,8 +1213,8 @@
     if (arrow || e.key === "Enter" || e.key === "Escape") e.preventDefault();
     // Allow hold-to-repeat for arrows (throttled by navGate); ignore auto-repeat for
     // action keys so holding Enter can't launch a dozen times.
-    if (e.repeat && !arrow) return;
-    if (arrow && !navGate(e.repeat)) return;
+    if (repeat && !arrow) return;
+    if (arrow && !navGate(repeat)) return;
     const ov = topOverlay();
     // "?" opens Help even on top of the list modals (which type their own charsets and never
     // consume it) — but not over the deck/wizard/info/help, which own all their input.
@@ -1304,7 +1315,10 @@
   });
 
   onMount(() => {
+    window.addEventListener("keydown", noteKeyDown, true);
+    window.addEventListener("keyup", noteKeyUp, true);
     window.addEventListener("keydown", onKey);
+    window.addEventListener("blur", keysElsewhere);
     window.addEventListener("blur", holdStop);
     const formatter = new Intl.DateTimeFormat([], { hour: "2-digit", minute: "2-digit" });
     const tick = () => { clock = formatter.format(new Date()); };
@@ -1393,7 +1407,10 @@
     }).then((u) => off.push(u));
 
     return () => {
+      window.removeEventListener("keydown", noteKeyDown, true);
+      window.removeEventListener("keyup", noteKeyUp, true);
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener("blur", keysElsewhere);
       window.removeEventListener("blur", holdStop);
       clearInterval(clockTimer);
       clearTimeout(toastErrTimer);
@@ -1593,7 +1610,7 @@
       depth={mediaNav.stack.length}
       onfocus={(i) => (mediaNav.focus = i)}
       onactivate={() => mediaNav.activate()}
-      onclose={() => (mediaNav.open = false)}
+      onclose={() => mediaNav.close()}
     />
   {/if}
 

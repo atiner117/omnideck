@@ -508,7 +508,14 @@ fn media_play_blocking(
     let prefer_mpv = ms.kind.is_empty() || ms.prefer_mpv; // adopted-pairing default: mpv
     let has_mpv = apps::has_bin("mpv");
     let has_client = apps::has_bin("jellyfinmediaplayer");
-    let exec: Vec<String> = if has_mpv && (prefer_mpv || !has_client) {
+    // Per-LAUNCH number, not per item (same fix launchTile got): replaying an item while
+    // an earlier instance is still alive must not share an exit key or a control socket.
+    static MEDIA_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = MEDIA_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let use_mpv = has_mpv && (prefer_mpv || !has_client);
+    // jellyfinmediaplayer is a Jellyfin client and reports for itself; only mpv needs us.
+    let report_sock = if use_mpv { crate::media_server::mpv_ipc_path(seq) } else { None };
+    let exec: Vec<String> = if use_mpv {
         let mut exec = vec!["mpv".to_string()];
         // Resolve the session's real refresh rate once and reuse it for both the CLI
         // override and the auto-profile tier (avoids a second X11/RandR round-trip).
@@ -561,6 +568,12 @@ fn media_play_blocking(
         }
         // The login is in a private file, not in the URL or on this command line.
         exec.push(format!("--include={}", srv.mpv_login_file()?.display()));
+        // The control socket the playback reporter reads the position from (Jellyfin keeps a
+        // resume point only from what a client reports). After every config include, so a
+        // profile's own `input-ipc-server` can't take it away.
+        if let Some(sock) = &report_sock {
+            exec.push(format!("--input-ipc-server={}", sock.display()));
+        }
         exec.push(srv.stream_url(&id));
         exec
     } else if has_client {
@@ -568,17 +581,15 @@ fn media_play_blocking(
     } else {
         return Err("neither mpv nor jellyfinmediaplayer is installed".into());
     };
-    // Per-LAUNCH exit key, not per item (same fix launchTile got): replaying an item while
-    // an earlier instance is still alive must not share a key, or the first exit clears the
-    // survivor's Now Playing card. Returned so the frontend keys its card identically.
-    static MEDIA_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let key = format!(
-        "media-{id}#{}",
-        MEDIA_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    );
+    // The exit key shares the launch number, or the first exit of two plays of one item
+    // clears the survivor's Now Playing card. Returned so the frontend keys its card identically.
+    let key = format!("media-{id}#{seq}");
     // Through the normal launch path: own process group + watch_child, so the Guide
     // button, the switcher, and the Now Playing card treat playback like any launched app.
     launch_command_blocking(app, exec, Some(name), Some(key.clone()))?;
+    if let Some(sock) = report_sock {
+        srv.report_playback(id, sock, crate::media_server::PROGRESS_EVERY);
+    }
     Ok(key)
 }
 
@@ -705,8 +716,10 @@ fn spawn_tracked(
     handoff: Option<watchdog::GameMarker>,
     game: bool,
 ) -> Result<(), String> {
-    if !crate::switcher::show_if_open(id.as_deref(), &exec) {
-        return spawn_new(app, exec, overrides, name, id, handoff, game);
+    if let crate::switcher::Open::Start(thawed) = crate::switcher::show_if_open(id.as_deref(), &exec) {
+        let group = spawn_new(app, exec, overrides, name, id, handoff, game)?;
+        crate::switcher::freeze_again(thawed, group);
+        return Ok(());
     }
     end_repeat_card(app, id);
     Ok(())
@@ -804,7 +817,7 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
 }
 
 /// Spawn `exec` as its own process-group leader and hand it to the watchdog. `name` empty →
-/// the command name.
+/// the command name. Returns the group.
 fn spawn_new(
     app: tauri::AppHandle,
     exec: Vec<String>,
@@ -813,7 +826,7 @@ fn spawn_new(
     id: Option<String>,
     handoff: Option<watchdog::GameMarker>,
     game: bool,
-) -> Result<(), String> {
+) -> Result<u32, String> {
     let (cmd, args) = exec.split_first().ok_or("empty command")?;
     use std::os::unix::process::CommandExt;
     let mut command = std::process::Command::new(cmd);
@@ -844,8 +857,9 @@ fn spawn_new(
     }
     let child = command.spawn().map_err(|e| spawn_error(cmd, &e))?;
     let name = if name.is_empty() { cmd.clone() } else { name };
-    watchdog::watch_child(app, child, name, id, handoff, game);
-    Ok(())
+    let group = child.id();
+    watchdog::watch_child(app, child, exec, name, id, handoff, game);
+    Ok(group)
 }
 
 #[tauri::command]

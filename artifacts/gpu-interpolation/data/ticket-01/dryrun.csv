@@ -1,6 +1,0 @@
-epoch,elapsed,time_pos,idle_active,pause,estimated_vf_fps,frame_drop_count,vo_delayed_frame_count,mistimed_frame_count,avsync,display_fps,container_fps,video_params_w,video_params_h,video_params_pixelformat,video_out_params_pixelformat,video_out_params_gamma,video_out_params_primaries,video_target_params_gamma,video_target_params_primaries,hwdec_current,vf,cpu_cores,gpu_mem_used,gpu_mem_free,gpu_util,gpu_power
-"1797400911.659548465","1.00","","true","false","","","","","","","","","","","","","","","","","","0.000","1681","22431","26","119.40"
-"1797400912.659435123","2.00","","true","false","","","","","","","","","","","","","","","","","","0.000","1681","22431","26","119.31"
-"1797400913.659373438","3.00","","true","false","","","","","","","","","","","","","","","","","","0.000","1681","22431","26","119.26"
-"1797400914.659363652","4.00","","true","false","","","","","","","","","","","","","","","","","","0.000","1681","22431","25","119.28"
-"1797400915.659479933","5.00","","true","false","","","","","","","","","","","","","","","","","","0.000","1681","22431","26","119.17"

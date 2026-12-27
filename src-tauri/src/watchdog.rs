@@ -32,6 +32,11 @@ pub struct LiveApp {
     #[serde(skip)]
     #[cfg_attr(test, ts(skip))]
     pub survivors: Vec<(u32, u64)>,
+    /// The command it was launched with. Kept, because /proc does not show it reliably: in a
+    /// session with a D-Bus bus, Chromium replaces its arguments by one string with spaces.
+    #[serde(skip)]
+    #[cfg_attr(test, ts(skip))]
+    pub exec: Vec<String>,
 }
 
 /// ALL still-running launched apps. The switcher matches session windows to these groups
@@ -445,6 +450,11 @@ fn end_game_group(group: u32) -> bool {
 /// freeze/thaw lifecycle be exercised against real processes without a `tauri::AppHandle`.
 #[cfg(test)]
 pub(crate) fn track_group_for_test(group: u32) {
+    track_launch_for_test(group, &[]);
+}
+
+#[cfg(test)]
+pub(crate) fn track_launch_for_test(group: u32, exec: &[&str]) {
     crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS").push(LiveApp {
         group,
         name: "test".into(),
@@ -452,6 +462,7 @@ pub(crate) fn track_group_for_test(group: u32) {
         starttime: proc_start_time(group).unwrap_or(0),
         game: false,
         survivors: Vec::new(),
+        exec: exec.iter().map(|a| a.to_string()).collect(),
     });
 }
 
@@ -483,6 +494,7 @@ pub(crate) static TEST_REGISTRIES: std::sync::Mutex<()> = std::sync::Mutex::new(
 pub fn watch_child(
     app: tauri::AppHandle,
     mut child: std::process::Child,
+    exec: Vec<String>,
     name: String,
     id: Option<String>,
     handoff: Option<GameMarker>,
@@ -499,6 +511,7 @@ pub fn watch_child(
         starttime: proc_start_time(pid).unwrap_or(0),
         game,
         survivors: Vec::new(),
+        exec,
     });
     // The frontend correlates Now Playing entries by this launch id (the tile id), falling back
     // to the name for any legacy caller, so two same-named launchables don't clobber on exit.
@@ -514,6 +527,7 @@ pub fn watch_child(
         // Clear only if a newer launch hasn't already replaced us as the current app.
         crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS").retain(|a| a.group != pid);
         crate::switcher::forget_recent(pid);
+        crate::switcher::end_frozen_leftovers(pid);
         if let Some(marker) = handoff.filter(|_| quick && !carried_on) {
             follow_handoff(&marker, &exit_key);
         }
@@ -924,7 +938,7 @@ pub(crate) fn steam_card(game: &SteamGame) -> LiveApp {
     let (name, id) = label.unwrap_or_else(|| {
         (crate::library::steam_title(&game.appid).unwrap_or_else(|| "Steam game".into()), None)
     });
-    LiveApp { group: game.reaper, name, id, starttime: game.starttime, game: true, survivors: Vec::new() }
+    LiveApp { group: game.reaper, name, id, starttime: game.starttime, game: true, exec: Vec::new(), survivors: Vec::new() }
 }
 
 /// Is a `reaper SteamLaunch AppId=<appid>` process alive? Scans /proc; the registry.vdf
@@ -1187,7 +1201,7 @@ mod tests {
     }
 
     // A real /proc/<pid>/cmdline of Steam's launch wrapper (r2d2, 2026-09-13).
-    const REAPER: &[u8] = b"/home/atiner/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=2552450 -- /mnt/games/Steam/steamapps/common/SteamLinuxRuntime_4/_v2-entry-point ";
+    const REAPER: &[u8] = b"/home/me/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=2552450 -- /mnt/games/Steam/steamapps/common/SteamLinuxRuntime_4/_v2-entry-point ";
 
     #[test]
     fn reaper_cmdline_matches_exact_appid_only() {
