@@ -10,7 +10,7 @@ bun install
 bun run tauri dev
 ```
 
-Requirements: `webkit2gtk-4.1`, Rust 1.80+, Node 20+ or Bun. On Arch:
+Requirements: `webkit2gtk-4.1`, Rust 1.89+, Node 20+ or Bun. On Arch:
 `sudo pacman -S webkit2gtk-4.1 base-devel`.
 
 ## Project layout

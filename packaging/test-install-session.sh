@@ -201,5 +201,33 @@ else
   pass=$((pass + 1))
 fi
 
+# 9b. LightDM and ly only look in /usr/share, whatever an unused SDDM's settings say.
+for dm in lightdm ly sddm gdm; do
+  newroot "dm-$dm"
+  put etc/sddm.conf "[Wayland]\nSessionDir=$L\n"
+  mkdir -p "$root/etc/systemd/system"
+  ln -s "/usr/lib/systemd/system/$dm.service" "$root/etc/systemd/system/display-manager.service"
+  case "$dm" in lightdm | ly) check "dm-$dm" link "$U/omnideck.desktop" ;; *) check "dm-$dm" link "" ;; esac
+done
+
+# 10. The binary is written into the launcher as a whole path: the session starts in another
+#     folder. A link stays a link; a folder or a plain file is no binary.
+check_binary() { # <case> <argument> <expected>
+  local got
+  got="$(cd "$tmp/bin" && . "$script" --print-session-dirs >/dev/null && find_binary "$2")" || got=none
+  if [ "$got" = "$3" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); printf 'FAIL binary %s\n  expected: %s\n  got:      %s\n' "$1" "$3" "$got"; fi
+}
+mkdir -p "$tmp/bin/sub dir"
+printf '#!/bin/sh\n' >"$tmp/bin/sub dir/omnideck"
+chmod +x "$tmp/bin/sub dir/omnideck"
+ln -s "sub dir/omnideck" "$tmp/bin/current"
+: >"$tmp/bin/plain"
+check_binary relative "./sub dir/omnideck" "$tmp/bin/sub dir/omnideck"
+check_binary up "sub dir/../current" "$tmp/bin/current"
+check_binary whole "$tmp/bin/sub dir/omnideck" "$tmp/bin/sub dir/omnideck"
+check_binary folder "sub dir" none
+check_binary plain plain none
+check_binary missing nothing none
+
 echo "install-session: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
