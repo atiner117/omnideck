@@ -490,7 +490,12 @@ pub fn load_or_create() -> Config {
 /// line, which can be the one with a token, and the log is what goes into a bug report.
 fn parse_problem(e: &toml::de::Error) -> String {
     let text = e.to_string();
-    format!("{}: {}", text.lines().next().unwrap_or("parse error"), e.message().replace('\n', ", "))
+    let mut why = e.message().replace('\n', ", ");
+    // "invalid type: integer `987654`, expected a string": the value can be the token as well.
+    if let (true, Some(from), Some(to)) = (why.starts_with("invalid "), why.find(['`', '"']), why.rfind(", expected ")) {
+        if from < to { why.replace_range(from..to, "(not shown)"); }
+    }
+    format!("{}: {why}", text.lines().next().unwrap_or("parse error"))
 }
 
 /// The config in `path` and the text it was read from (empty if it could not be read).
@@ -1060,6 +1065,12 @@ accent = "#e50914"
             let text = format!("[media_server]\ntoken = {line}\n");
             let problem = super::parse_problem(&toml::from_str::<Config>(&text).err().expect(line));
             assert!(problem.contains("line 2") && !problem.contains("SECRET"), "{problem}");
+        }
+        // A value of the wrong kind is quoted by the error itself.
+        for line in ["token = 7654321", "token = 7654321.5", "display_fps = \"7654321\"", "display_fps = \"a, expected 7654321\""] {
+            let text = format!("[media_server]\n{line}\n");
+            let problem = super::parse_problem(&toml::from_str::<Config>(&text).err().expect(line));
+            assert!(problem.contains("line 2") && problem.contains("expected") && !problem.contains("7654321"), "{problem}");
         }
     }
 
