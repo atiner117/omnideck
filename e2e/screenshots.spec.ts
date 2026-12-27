@@ -463,6 +463,19 @@ test("while the overview opens, the pad does nothing behind it (XF-4)", async ({
   expect(await launches()).toBe(0);
 });
 
+test("Delete in the overview closes the card Tab is on, not the one selected before (XF-11)", async ({ page }) => {
+  await boot(page, { liveApps: LIVE_APPS, inSession: true });
+  await emit(page, "guide-hold", null);
+  await expect(page.locator(".deck-card.sel")).toContainText("ELDEN RING");
+  await expect(page.locator('[data-deck="1"]')).toBeFocused();
+  await page.keyboard.press("Tab"); // ELDEN RING's Close
+  await page.keyboard.press("Tab"); // Spotify's Open: the selection does not follow
+  await expect(page.locator('[data-deck="2"]')).toBeFocused();
+  await page.keyboard.press("Delete");
+  await expect(page.locator(".deck-card", { hasText: "Spotify" })).toHaveCount(0);
+  await expect(page.locator(".deck-card", { hasText: "ELDEN RING" })).toHaveCount(1);
+});
+
 test("the overview closes Now Playing's transport instead of opening under it (XF-3)", async ({ page }) => {
   await boot(page, { nowPlaying: PLAYING, liveApps: LIVE_APPS, inSession: true });
   await page.keyboard.press("n"); // L1 on a pad

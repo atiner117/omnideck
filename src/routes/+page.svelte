@@ -1060,14 +1060,15 @@
         if (["ArrowLeft", "ArrowRight", "Enter", "Delete", "Backspace", "Escape"].includes(e.key)) e.preventDefault();
         if (e.key === "ArrowLeft") deckMove(-1);
         else if (e.key === "ArrowRight") deckMove(1);
-        else if (e.key === "Enter") {
-          // Enter on a keyboard-focused Close button must not also open its card.
-          const close = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-deck-close]");
-          if (close) deckKill(Number(close.dataset.deckClose)); else deckSelect();
-        }
-        else if (e.key === "Delete" || e.key === "Backspace") {
-          const close = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-deck-close]");
-          deckKill(close ? Number(close.dataset.deckClose) : deckFocus);
+        else if (e.key === "Enter" || e.key === "Delete" || e.key === "Backspace") {
+          // The card of the focused button: Tab moves the focus without moving the selection, so
+          // the selection alone opened or closed the card Tab had left (XF-11). Enter on a
+          // keyboard-focused Close must not also open its card.
+          const el = e.target as HTMLElement | null;
+          const close = el?.closest<HTMLElement>("[data-deck-close]");
+          const open = el?.closest<HTMLElement>("[data-deck]");
+          const card = close ? Number(close.dataset.deckClose) : open ? Number(open.dataset.deck) : deckFocus;
+          if (e.key === "Enter" && !close) deckSelect(card); else deckKill(card);
         }
         else if (e.key === "Escape") closeDeck();
       },
