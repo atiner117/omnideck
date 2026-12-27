@@ -1495,8 +1495,12 @@
             {#if s.type === "header"}
               <div class="xitem xshead" aria-hidden="true"><span class="xthumb settings hollow"></span><span class="xsheadlbl">{s.label}</span></div>
             {:else}
-            <button class="xitem near" class:focused={i === focus} class:editing={settingsEditing && i === focus && (s.type === "num" || s.type === "text")}
-              onclick={() => settingRowClick(s, i)}>
+            {@const editingHere = settingsEditing && i === focus && (s.type === "num" || s.type === "text")}
+            <!-- The row being edited is not a <button> (FE-11): its text field sits inside, and Space
+                 in a field inside a button activates the button, which closed the editor at the
+                 first space of "My Pictures" and ran the rest of the typing as shortcuts. -->
+            <svelte:element this={editingHere ? "div" : "button"} class="xitem near" class:focused={i === focus} class:editing={editingHere}
+              role={editingHere ? "group" : undefined} onclick={editingHere ? undefined : () => settingRowClick(s, i)}>
               <span class="xthumb settings"><Icon name={settingIcons[s.key] ?? (s.type === "action" ? "chevron" : "sliders")} /></span>
               <span class="xname">{s.label}
                 {#if s.type === "num" && settingsEditing && i === focus}
@@ -1514,7 +1518,7 @@
                 {#if s.key === "accent"}<span class="swatch" style="background:{accent}"></span><input class="cwheel" type="color" value={accent} oninput={onAccentColor} onclick={(e) => e.stopPropagation()} />{/if}
                 {#if s.key === "bgcolor"}<span class="swatch" style="background:{cfg?.settings?.background_color ?? '#05070b'}"></span><input class="cwheel" type="color" value={cfg?.settings?.background_color ?? '#05070b'} oninput={onBgColor} onclick={(e) => e.stopPropagation()} />{/if}
               </span>
-            </button>
+            </svelte:element>
             {/if}
           {/each}
         </div>

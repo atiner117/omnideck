@@ -364,6 +364,20 @@ test("the overview keeps the picked card when another app exits (FE-5)", async (
   await expect(page.locator(".deck-card.sel")).toContainText("Spotify"); // the slot now holds Netflix
 });
 
+test("a path with a space can be typed into a Settings text field (FE-11)", async ({ page }) => {
+  const be = defaultBackend();
+  be.config.settings.background_default = "image";
+  await boot(page, { config: be.config });
+  await page.keyboard.press("p");
+  const row = () => page.locator(".xitem.focused .xname").first().innerText().then((t) => t.replace(/\s+/g, " "));
+  for (let i = 0; i < 40 && !/^Background image/.test(await row()); i++) await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("/home/me/My Pictures/a.jpg");
+  await expect(page.locator("input.textedit")).toHaveValue("/home/me/My Pictures/a.jpg");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".xitem.focused .xname")).toContainText("a.jpg");
+});
+
 test.describe("modals", () => {
   test("07 search", async ({ page }) => {
     await boot(page);
