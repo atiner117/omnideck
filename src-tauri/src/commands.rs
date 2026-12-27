@@ -254,7 +254,23 @@ fn sniff_matches(mime: &str, bytes: &[u8]) -> bool {
 #[tauri::command]
 pub async fn launch_game(app: tauri::AppHandle, appid: String, name: Option<String>, id: Option<String>) -> Result<(), String> {
     crate::switcher::cancel_home_guard().await;
+    // Running behind Home: its tile brings it back, like the tile of any open app.
+    let running = appid.clone();
+    if blocking(move || crate::switcher::show_steam_game(&running)).await.unwrap_or(false) {
+        end_repeat_card(app, id);
+        return Ok(());
+    }
     launch_game_now(app, appid, name, id)
+}
+
+/// The page adds a "running" card for every launch. When the launch only brought an open app or
+/// game to the front, end that card once the page has it; the card of the running one stays.
+fn end_repeat_card(app: tauri::AppHandle, id: Option<String>) {
+    let Some(id) = id else { return };
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let _ = tauri::Emitter::emit(&app, "app-exited", id);
+    });
 }
 
 fn launch_game_now(app: tauri::AppHandle, appid: String, name: Option<String>, id: Option<String>) -> Result<(), String> {
@@ -266,9 +282,10 @@ fn launch_game_now(app: tauri::AppHandle, appid: String, name: Option<String>, i
     // Already launching/running: don't ask Steam again (it would only pop "already
     // running" and re-raise the game mid-load). Re-emit app-launched so the UI lands on
     // "now playing" either way.
-    let Some(guard) = watchdog::SteamWatchGuard::claim(&appid) else {
+    let Some(guard) = watchdog::SteamWatchGuard::claim(&appid, &label, id.as_deref()) else {
         tracing::info!("launch_game: '{label}' already launching/running — ignoring repeat");
         let _ = app.emit("app-launched", label);
+        end_repeat_card(app, id);
         return Ok(());
     };
     // Steam's URI handler returns immediately, so the running game has no child handle
@@ -603,9 +620,10 @@ pub async fn deck_cancel() -> bool {
 }
 
 /// Current live-app cards without touching window state (e.g. refreshing after one closes).
+/// Async: finding the Steam games among them scans /proc and waits for the X lock.
 #[tauri::command]
-pub fn deck_list() -> Vec<watchdog::LiveApp> {
-    crate::switcher::recent_apps()
+pub async fn deck_list() -> Result<Vec<watchdog::LiveApp>, String> {
+    blocking(crate::switcher::recent_apps).await
 }
 
 /// Choose Home instead of cancelling the overview back to the foreground app.
@@ -614,11 +632,16 @@ pub fn deck_home() {
     crate::switcher::deck_home();
 }
 
-/// Only group ids the watchdog is actually tracking may reach `kill`: the id comes from the
+/// Only group ids the watchdog is actually tracking (or a running Steam game's launch wrapper,
+/// which its card carries) may reach `kill`: the id comes from the
 /// webview, and an arbitrary u32 (or a stale id from a recycled pgid) must not signal
 /// unrelated processes — `kill -TERM -1` would TERM the user's entire session.
 fn known_group(group: u32) -> Result<(), String> {
-    if watchdog::live_groups().contains(&group) { Ok(()) } else { Err("unknown app group".into()) }
+    if watchdog::live_groups().contains(&group) || watchdog::steam_game_of(group).is_some() {
+        Ok(())
+    } else {
+        Err("unknown app group".into())
+    }
 }
 
 /// Bring one app group to the front (deck card selected).
@@ -666,13 +689,7 @@ fn spawn_tracked(
     if !crate::switcher::show_if_open(id.as_deref(), &exec) {
         return spawn_new(app, exec, overrides, name, id, handoff, game);
     }
-    let Some(id) = id else { return Ok(()) };
-    // The page adds a "running" card for every launch. This one is not a new app, so end it
-    // once the page has it; the card of the running app stays.
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        let _ = tauri::Emitter::emit(&app, "app-exited", id);
-    });
+    end_repeat_card(app, id);
     Ok(())
 }
 

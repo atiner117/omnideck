@@ -161,6 +161,20 @@ pub fn steam_root() -> Option<String> {
     .find(|p| Path::new(&format!("{p}/steamapps/libraryfolders.vdf")).exists())
 }
 
+/// The title of one Steam game, from its manifest in whichever library folder holds it.
+pub(crate) fn steam_title(appid: &str) -> Option<String> {
+    let folders = fs::read_to_string(format!("{}/steamapps/libraryfolders.vdf", steam_root()?)).ok()?;
+    title_in(keyvalues_serde::from_str(&folders).ok()?, appid)
+}
+
+fn title_in(folders: BTreeMap<String, LibFolder>, appid: &str) -> Option<String> {
+    folders.values().filter(|f| f.apps.contains_key(appid)).find_map(|f| {
+        let text = fs::read_to_string(format!("{}/steamapps/appmanifest_{appid}.acf", f.path)).ok()?;
+        let manifest: AppManifest = keyvalues_serde::from_str(&text).ok()?;
+        Some(manifest.name)
+    })
+}
+
 /// Every source, merged into one list sorted by name. A source that isn't installed adds
 /// nothing (Steam reports itself in `errors`; Lutris stays silent unless its DB is unreadable).
 pub fn scan() -> Library {

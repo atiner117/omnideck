@@ -456,8 +456,15 @@ All notable changes to OmniDeck are documented here. Format follows
   windows that state no process id, and in apps opened by a script that then ends, Guide did
   nothing and there was no way Home without a keyboard. A window's app is now looked up at the X
   server instead of taken from the window. Over a window OmniDeck did not open, Guide goes Home
-  and the next tap goes back; a running Steam game is still left in front. An app counts as
-  running for as long as it has a window, so its card and "Close" stay too.
+  and the next tap goes back. An app counts as running for as long as it has a window, so its
+  card and "Close" stay too.
+- **Guide reaches Home while a Steam game runs**: it did nothing in the game, in any app opened
+  while a game was running, and for two minutes after a Steam launch that failed. Home now comes
+  up over the game, which keeps running behind it. The next tap goes back, the overview has a
+  card for the game (also for one started from Big Picture) with a working "Close", and pressing
+  the tile of a running game brings it back instead of doing nothing. If Steam answers the same
+  press by opening Big Picture, that is undone once, as it already was without a game. OmniDeck
+  still never takes the screen from a game by itself.
 - **The controller no longer types into games**: in `games` tiles and imported games, which read
   the controller themselves, the sticks and buttons also arrived as arrow keys and mouse. The
   windows of Lutris and Heroic themselves and web tiles still get them.

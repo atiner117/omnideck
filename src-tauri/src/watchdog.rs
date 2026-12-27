@@ -109,6 +109,9 @@ pub(crate) const CLOSE_ALL_ENDS_STEAM_GAMES: bool = true;
 /// Close a single launched app group (the deck switcher's per-card close). Same CONT-then-
 /// TERM discipline as return_home; the child's watch_child thread reaps + emits app-exited.
 pub fn close_group(group: u32) -> bool {
+    if let Some(game) = steam_game_of(group) {
+        return close_steam_game(&game.appid);
+    }
     let ok = signal_group(group);
     // The group is going away — its pgid must not linger in the switcher's freeze list,
     // where the exit hook's blanket SIGCONT could later hit a recycled pgid.
@@ -556,21 +559,25 @@ fn steam_app_running(text: &str, appid: &str) -> Option<bool> {
     Some(&after[q1 + 1..q1 + 1 + q2] == "1")
 }
 
-/// Steam appids with a live launch watcher (launching or running). Held by
-/// [`SteamWatchGuard`] for the watcher thread's lifetime.
-static STEAM_WATCHED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+/// Steam appids with a live launch watcher (launching or running), each with the name and
+/// launch id it was started with. Held by [`SteamWatchGuard`] for the watcher thread's lifetime.
+static STEAM_WATCHED: std::sync::LazyLock<Mutex<std::collections::HashMap<String, SteamLabel>>> =
     std::sync::LazyLock::new(Default::default);
+
+/// How a launched Steam game is called on its card: name, and the launch id the page knows it by.
+type SteamLabel = (String, Option<String>);
 
 /// Claim `appid` for one watcher; `None` when it is already launching/running. Dropping the
 /// guard releases it, whichever way the watcher ends (started+exited, or gave up).
 pub(crate) struct SteamWatchGuard(String);
 impl SteamWatchGuard {
-    pub(crate) fn claim(appid: &str) -> Option<Self> {
-        STEAM_WATCHED
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(appid.to_string())
-            .then(|| Self(appid.to_string()))
+    pub(crate) fn claim(appid: &str, name: &str, id: Option<&str>) -> Option<Self> {
+        let mut watched = STEAM_WATCHED.lock().unwrap_or_else(|e| e.into_inner());
+        if watched.contains_key(appid) {
+            return None;
+        }
+        watched.insert(appid.to_string(), (name.to_string(), id.map(str::to_string)));
+        Some(Self(appid.to_string()))
     }
 }
 impl Drop for SteamWatchGuard {
@@ -584,27 +591,72 @@ pub(crate) fn steam_game_active() -> bool {
     !STEAM_WATCHED.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
 }
 
-/// Does `cmdline` (a /proc/<pid>/cmdline, NUL-separated) belong to Steam's launch wrapper
-/// for `appid`? Every Linux Steam launch since the 2022 client goes through
+/// The appid of Steam's launch wrapper, if `cmdline` (a /proc/<pid>/cmdline, NUL-separated) is
+/// one. Every Linux Steam launch since the 2022 client goes through
 /// `ubuntu12_32/reaper SteamLaunch AppId=<appid> -- <game>`, and that reaper outlives the
 /// game by design (it is the process Steam waits on), so its presence is the running state.
-/// Exact-argument match: "AppId=570" must not hit "AppId=5700".
-fn cmdline_is_steam_launch(cmdline: &[u8], appid: &str) -> bool {
-    let want = format!("AppId={appid}");
+fn steam_launch_appid(cmdline: &[u8]) -> Option<&str> {
     let mut args = cmdline.split(|b| *b == 0);
     while let Some(a) = args.next() {
         if a == b"SteamLaunch" {
-            if args.next().map(|n| n == want.as_bytes()) != Some(true) {
-                return false;
-            }
+            let appid = std::str::from_utf8(args.next()?.strip_prefix(b"AppId=")?).ok()?;
             // Steam's install-script evaluator uses the SAME reaper shape with one extra
             // token — `SteamLaunch AppId=<id> Install=1 -- … iscriptevaluator.exe` — and runs
             // for a few seconds BEFORE the real launch. Couch box 2026-09-13: the watcher saw
             // it, then its absence, and declared the game exited 4 s before its exe started.
-            return args.next().is_none_or(|x| x != b"Install=1");
+            return args.next().is_none_or(|x| x != b"Install=1").then_some(appid);
         }
     }
-    false
+    None
+}
+
+/// Is `cmdline` the launch wrapper for exactly `appid`? "AppId=570" must not hit "AppId=5700".
+fn cmdline_is_steam_launch(cmdline: &[u8], appid: &str) -> bool {
+    steam_launch_appid(cmdline) == Some(appid)
+}
+
+/// A running Steam game, launched by OmniDeck or from Big Picture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SteamGame {
+    /// Steam's launch wrapper. The game and everything it starts are its descendants, so its
+    /// pid stands for the game the way a process group stands for a launched app.
+    pub reaper: u32,
+    pub starttime: u64,
+    pub appid: String,
+}
+
+/// The Steam games running now, oldest first, one per appid.
+pub(crate) fn steam_games() -> Vec<SteamGame> {
+    let mut games: Vec<SteamGame> = proc_pids()
+        .filter_map(|pid| {
+            let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+            let appid = steam_launch_appid(&cmdline)?.to_string();
+            Some(SteamGame { reaper: pid, starttime: proc_start_time(pid)?, appid })
+        })
+        .collect();
+    // A wrapper that forks shows up twice for a moment. The parent is the older one.
+    games.sort_by_key(|g| (g.starttime, g.reaper));
+    let mut seen = std::collections::HashSet::new();
+    games.retain(|g| seen.insert(g.appid.clone()));
+    games
+}
+
+/// The running Steam game whose card carries `reaper` as its group. The process is looked at
+/// again on every call, so the number of a game that has ended, or a recycled one, is nobody.
+pub(crate) fn steam_game_of(reaper: u32) -> Option<SteamGame> {
+    let cmdline = std::fs::read(format!("/proc/{reaper}/cmdline")).ok()?;
+    let appid = steam_launch_appid(&cmdline)?.to_string();
+    Some(SteamGame { reaper, starttime: proc_start_time(reaper)?, appid })
+}
+
+/// The overview card of a running Steam game. One that was started from Big Picture has no name
+/// from us: its title comes from the Steam library.
+pub(crate) fn steam_card(game: &SteamGame) -> LiveApp {
+    let label = STEAM_WATCHED.lock().unwrap_or_else(|e| e.into_inner()).get(&game.appid).cloned();
+    let (name, id) = label.unwrap_or_else(|| {
+        (crate::library::steam_title(&game.appid).unwrap_or_else(|| "Steam game".into()), None)
+    });
+    LiveApp { group: game.reaper, name, id, starttime: game.starttime, game: true, survivors: Vec::new() }
 }
 
 /// Is a `reaper SteamLaunch AppId=<appid>` process alive? Scans /proc; the registry.vdf
@@ -693,19 +745,21 @@ fn never_close_as_steam_game(pid: u32) -> bool {
 /// polls and emits `app-exited` exactly as it does for a normal quit — no special path.
 pub(crate) fn close_steam_games() -> bool {
     let watched: Vec<String> =
-        STEAM_WATCHED.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect();
-    let mut any = false;
-    for appid in watched {
-        let tree = steam_app_process_tree(&appid);
-        if tree.is_empty() {
-            continue; // still launching (no reaper yet) or already gone
-        }
-        tracing::info!(appid, procs = tree.len(), "watchdog: closing the Steam game's process tree");
-        for (pid, st) in tree {
-            any |= signal_pid_verified(pid, st, libc::SIGTERM);
-        }
+        STEAM_WATCHED.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
+    // Every game, not just the first one that takes the signal.
+    watched.iter().fold(false, |any, appid| close_steam_game(appid) | any)
+}
+
+/// SIGTERM one Steam game's launch tree (see `close_steam_games`): also what "Close" on its
+/// overview card does, there for a game started from Big Picture too, because the user pointed
+/// at it. False if nothing of it is running (still launching, or already gone).
+pub(crate) fn close_steam_game(appid: &str) -> bool {
+    let tree = steam_app_process_tree(appid);
+    if tree.is_empty() {
+        return false;
     }
-    any
+    tracing::info!(appid, procs = tree.len(), "watchdog: closing the Steam game's process tree");
+    tree.into_iter().fold(false, |any, (pid, st)| signal_pid_verified(pid, st, libc::SIGTERM) | any)
 }
 
 /// Exit watchdog for a Steam launch (M2): the `steam://` URI returns immediately, so we
@@ -798,7 +852,8 @@ mod tests {
     use super::{
         close_handoff_games, close_steam_games, cmdline_is_steam_launch, marker_processes,
         proc_ppid_and_start, proc_start_time, signal_pid_verified, steam_app_process_tree,
-        steam_app_running, GameMarker, SteamWatchGuard, HANDOFF, TEST_REGISTRIES,
+        steam_app_running, steam_card, steam_game_of, steam_games, GameMarker, SteamWatchGuard, HANDOFF,
+        TEST_REGISTRIES,
     };
 
     /// Poll `f` every 10 ms for up to 3 s.
@@ -864,13 +919,40 @@ mod tests {
         assert!(!cmdline_is_steam_launch(b"", "2552450"));
     }
 
+    /// The card of a running Steam game: found by Steam's launch wrapper, named after the launch
+    /// OmniDeck made, and closed through the wrapper's tree. A pid that is no such wrapper is no
+    /// card, so a stale or made-up number from the page signals nothing.
+    #[test]
+    fn a_running_steam_game_has_a_card_that_closes_it() {
+        let _serial = crate::sync::lock_or_recover(&TEST_REGISTRIES, "watchdog.TEST_REGISTRIES");
+        let appid = format!("7{}", std::process::id());
+        let mut sh = std::process::Command::new("sh")
+            .args(["-c", "sleep 30; sleep 30", "SteamLaunch", &format!("AppId={appid}")])
+            .stdin(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn sh");
+        assert!(wait_for(|| steam_app_process_tree(&appid).len() >= 2), "sh never forked sleep");
+        let game = steam_games().into_iter().find(|g| g.appid == appid).expect("listed");
+        assert_eq!(game.reaper, sh.id());
+        assert_eq!(steam_game_of(sh.id()).as_ref(), Some(&game));
+        assert_eq!(steam_game_of(std::process::id()), None);
+        assert_eq!(steam_card(&game).name, "Steam game", "started elsewhere and not in the library");
+        let guard = SteamWatchGuard::claim(&appid, "Half-Life", Some("steam:70#1")).expect("not watched yet");
+        let card = steam_card(&game);
+        assert_eq!((card.group, card.name.as_str(), card.id.as_deref()), (sh.id(), "Half-Life", Some("steam:70#1")));
+        drop(guard);
+        assert!(super::close_group(card.group), "no signal landed");
+        assert!(wait_for(|| sh.try_wait().ok().flatten().is_some()), "the wrapper survived");
+        assert!(!super::close_group(card.group), "closing it twice must signal nothing");
+    }
+
     #[test]
     fn one_watcher_per_appid_until_released() {
-        let a = SteamWatchGuard::claim("900001").expect("first claim");
-        assert!(SteamWatchGuard::claim("900001").is_none(), "second launch must be a no-op");
-        assert!(SteamWatchGuard::claim("900002").is_some(), "other appids unaffected");
+        let a = SteamWatchGuard::claim("900001", "Game", None).expect("first claim");
+        assert!(SteamWatchGuard::claim("900001", "Game", None).is_none(), "second launch must be a no-op");
+        assert!(SteamWatchGuard::claim("900002", "Game", None).is_some(), "other appids unaffected");
         drop(a);
-        assert!(SteamWatchGuard::claim("900001").is_some(), "released when the watcher ends");
+        assert!(SteamWatchGuard::claim("900001", "Game", None).is_some(), "released when the watcher ends");
     }
 
     /// Explicit close-all must reach a Steam game OmniDeck launched (couch box 2026-09-15: the
@@ -882,7 +964,7 @@ mod tests {
     fn close_steam_games_terminates_the_whole_reaper_tree_deepest_first() {
         let _serial = crate::sync::lock_or_recover(&TEST_REGISTRIES, "watchdog.TEST_REGISTRIES");
         let appid = format!("9{}", std::process::id()); // unique per test process
-        let _guard = SteamWatchGuard::claim(&appid).expect("appid not yet watched");
+        let _guard = SteamWatchGuard::claim(&appid, "Game", None).expect("appid not yet watched");
         // Two commands, so sh must stay resident as the parent (a lone `sleep` gets exec'd).
         let mut sh = std::process::Command::new("sh")
             .args(["-c", "sleep 30; sleep 30", "SteamLaunch", &format!("AppId={appid}")])
@@ -912,7 +994,7 @@ mod tests {
     fn steam_close_never_signals_the_steam_client_or_its_children() {
         let _serial = crate::sync::lock_or_recover(&TEST_REGISTRIES, "watchdog.TEST_REGISTRIES");
         let appid = format!("8{}", std::process::id());
-        let _guard = SteamWatchGuard::claim(&appid).expect("appid not yet watched");
+        let _guard = SteamWatchGuard::claim(&appid, "Game", None).expect("appid not yet watched");
         let dir = std::env::temp_dir().join(format!("omnideck-steam-comm-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
