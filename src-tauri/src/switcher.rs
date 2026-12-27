@@ -151,7 +151,7 @@ fn remember_leaderless(f: &Frozen) {
 
 /// `(ppid, pgid)` for `pid` from /proc/<pid>/stat fields 4 and 5 (0s when gone/unreadable).
 fn parent_and_pgid(pid: u32) -> (u32, u32) {
-    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { return (0, 0) };
+    let Some(stat) = crate::proc::read_proc(pid, "stat") else { return (0, 0) };
     // comm (field 2) can contain spaces/parens — split after the LAST ')'. After that the
     // remaining whitespace fields are: state(0) ppid(1) pgrp(2) ...
     let Some(rest) = stat.rsplit_once(')').map(|(_, r)| r) else { return (0, 0) };
@@ -1746,7 +1746,7 @@ fn sandboxed_pids(groups: &[u32]) -> Vec<(u32, u32)> {
     let Ok(entries) = std::fs::read_dir("/proc") else { return Vec::new() };
     let pids = entries.flatten().filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok());
     pids.filter_map(|pid| {
-        let inside = pid_inside(&std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?)?;
+        let inside = pid_inside(&crate::proc::read_proc(pid, "status")?)?;
         Some((inside, owning_group(pid, groups)?))
     })
     .collect()
