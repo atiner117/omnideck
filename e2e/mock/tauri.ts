@@ -84,7 +84,8 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       // --- persistence ---
       save_settings: accept,
       save_appearance: accept,
-      add_app: (a: { app: App }) => (be.config.apps = [...be.config.apps, a.app]),
+      // Like config::push_app: a tile that is there already is not added twice.
+      add_app: (a: { app: App }) => (be.config.apps = [...be.config.apps.filter((x) => x.id !== a.app.id), a.app]),
       remove_app: (a: { id: string }) => (be.config.apps = be.config.apps.filter((x) => x.id !== a.id)),
       set_favorite: accept,
       add_recent_app: accept,
