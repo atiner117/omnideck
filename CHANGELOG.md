@@ -465,6 +465,9 @@ All notable changes to OmniDeck are documented here. Format follows
   the tile of a running game brings it back instead of doing nothing. If Steam answers the same
   press by opening Big Picture, that is undone once, as it already was without a game. OmniDeck
   still never takes the screen from a game by itself.
+- **An app that hangs can be closed from the couch**: "Close" on its card a second time, a few
+  seconds after the first, ends it for good. Before, an app that ignored the request could never
+  be closed.
 - **Guide in an app that came up over the overview**: opening the overview while an app was still
   loading left it open under that app. The next tap only closed it, unseen, and a hold did nothing.
 - **Closing a game lets it save**: a Windows game, from Steam, Lutris, Heroic or a `games` tile,
