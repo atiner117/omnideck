@@ -461,7 +461,9 @@ All notable changes to OmniDeck are documented here. Format follows
 - **The controller no longer types into games**: in `games` tiles and imported games, which read
   the controller themselves, the sticks and buttons also arrived as arrow keys and mouse. The
   windows of Lutris and Heroic themselves and web tiles still get them.
-- **Keyboard and mouse**: an idle controller no longer dims the screen under someone typing.
+- **Keyboard and mouse**: an idle controller no longer dims the screen under someone typing, and
+  the first Enter on Home after an app was open works. It was taken for the auto-repeat of the
+  Enter that had opened the app.
 - **VRR**: a tile without a `category` that shows under Games counts as a game, and if the focus
   watcher loses its X connection VRR is turned back on while it reconnects.
 - **Play/Pause in the Now Playing controls stays Play/Pause**: when the music stopped by itself,
