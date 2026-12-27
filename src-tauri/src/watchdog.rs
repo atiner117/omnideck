@@ -213,15 +213,18 @@ const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 /// know if you are sure, gets the SIGTERM after all.
 fn end_after_grace(running: impl Fn() -> bool + Send + 'static, end: impl FnOnce() -> bool + Send + 'static) {
     std::thread::spawn(move || {
-        let deadline = std::time::Instant::now() + CLOSE_GRACE;
-        while running() {
-            if std::time::Instant::now() >= deadline {
-                end();
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(200));
-        }
+        if !wait_for_close(running) { end(); }
     });
+}
+
+/// Did it stop `running` within `CLOSE_GRACE`?
+fn wait_for_close(running: impl Fn() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + CLOSE_GRACE;
+    while running() {
+        if std::time::Instant::now() >= deadline { return false; }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    true
 }
 
 /// Close one launched app: a game is asked first (`end_after_grace`), anything else gets SIGTERM
@@ -231,13 +234,25 @@ fn close_app(group: u32) -> bool {
     // from the switcher right after this one: Chromium quits cleanly on the first and dies on the
     // second, before it has saved.
     crate::switcher::thaw_hidden(&[group]);
-    let game = live_apps().into_iter().find(|a| a.group == group && a.game);
-    let asked = game.filter(|_| crate::switcher::ask_to_close(&Closing::Group(group)));
-    let Some(app) = asked else { return signal_group(group) };
-    tracing::info!("watchdog: asked game group {group} to close");
-    // Its launcher or helpers can outlive the game's window; they are ended with the rest then.
-    let same_launch = move || live_apps().iter().any(|a| a.group == group && a.starttime == app.starttime);
-    end_after_grace(same_launch, move || signal_group(group));
+    let Some(app) = live_apps().into_iter().find(|a| a.group == group) else { return signal_group(group) };
+    if app.game {
+        if !crate::switcher::ask_to_close(&Closing::Group(group)) { return signal_group(group); }
+        tracing::info!("watchdog: asked game group {group} to close");
+        // Its launcher or helpers can outlive the game's window; they are ended with the rest then.
+        let same_launch = move || live_apps().iter().any(|a| a.group == group && a.starttime == app.starttime);
+        end_after_grace(same_launch, move || signal_group(group));
+        return true;
+    }
+    // Lutris or Heroic itself, with a game running that was started in it.
+    let games = launcher_games(group);
+    if games.is_empty() || !crate::switcher::ask_to_close(&Closing::Processes(&games)) { return signal_group(group); }
+    tracing::info!("watchdog: asked the game in group {group} to close");
+    let games_running = move || games.iter().any(|&(pid, st)| proc_start_time(pid) == Some(st));
+    std::thread::spawn(move || {
+        wait_for_close(games_running);
+        // The launcher goes too, whether or not its game did what it was asked.
+        signal_group(group);
+    });
     true
 }
 
@@ -477,6 +492,14 @@ fn marker_processes(marker: &GameMarker) -> Vec<(u32, u64)> {
         .collect()
 }
 
+/// The processes of the games that a Lutris or Heroic in process group `group` is running.
+fn launcher_games(group: u32) -> Vec<(u32, u64)> {
+    ["LUTRIS_GAME_UUID", "HEROIC_APP_NAME"].iter()
+        .flat_map(|key| marker_processes(&GameMarker::new(&[], vec![(key.to_string(), None)])))
+        .filter(|&(pid, _)| crate::switcher::pgid_of(pid) == group)
+        .collect()
+}
+
 /// Handed-off games being followed right now (see `watch_child`), keyed by their
 /// launch exit key. close-all signals their marked processes.
 static HANDOFF: Mutex<Vec<(String, GameMarker)>> = Mutex::new(Vec::new());
@@ -513,12 +536,21 @@ pub(crate) fn close_handoff_games() -> bool {
         .iter()
         .map(|(_, m)| m.clone())
         .collect();
+    let ours = live_groups();
+    let mut games: Vec<Vec<(u32, u64)>> = Vec::new();
+    for marker in markers {
+        let mut pids = marker_processes(&marker);
+        // In a launcher that is open as an app, it has just been asked with that (`close_app`).
+        pids.retain(|&(pid, _)| !ours.contains(&crate::switcher::pgid_of(pid)));
+        pids.sort_unstable();
+        // Started again right after it was closed, a game is followed twice for a while.
+        if !pids.is_empty() && !games.contains(&pids) { games.push(pids); }
+    }
     let end = |pids: &[(u32, u64)]| {
         pids.iter().fold(false, |any, &(pid, st)| signal_pid_verified(pid, st, libc::SIGTERM) | any)
     };
     let mut any = false;
-    for marker in markers {
-        let pids = marker_processes(&marker);
+    for pids in games {
         if !crate::switcher::ask_to_close(&Closing::Processes(&pids)) {
             any |= end(&pids);
             continue;
@@ -1189,6 +1221,27 @@ mod tests {
         // Electron helpers of the same install are not the main process
         assert!(!heroic.is_launcher_cmdline(b"electron43\0--type=zygote\0"));
         assert!(!heroic.is_launcher_cmdline(b"/usr/bin/heroic-helper\0"));
+    }
+
+    /// The game of a Lutris that is open as an app: found by the marker, in that group only.
+    #[test]
+    fn the_game_of_an_open_launcher_is_found_in_its_group() {
+        use std::os::unix::process::CommandExt;
+        let spawn = |marked: bool| {
+            let mut c = std::process::Command::new("sh");
+            c.args(["-c", "sleep 30; :"]).process_group(0);
+            if marked { c.env("LUTRIS_GAME_UUID", "test-uuid"); }
+            c.spawn().expect("spawn sh")
+        };
+        let (mut launcher, mut other) = (spawn(true), spawn(true));
+        let mut plain = spawn(false);
+        assert!(wait_for(|| super::launcher_games(launcher.id()).len() == 2), "sh and its sleep");
+        assert!(super::launcher_games(launcher.id()).iter().all(|&(p, _)| crate::switcher::pgid_of(p) == launcher.id()));
+        assert!(super::launcher_games(plain.id()).is_empty());
+        for c in [&mut launcher, &mut other, &mut plain] {
+            unsafe { libc::kill(-(c.id() as i32), libc::SIGKILL) };
+            let _ = c.wait();
+        }
     }
 
     /// A handed-off Lutris game is not our child; close-all must still end it, by marker, and

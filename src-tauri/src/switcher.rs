@@ -899,7 +899,7 @@ pub(crate) enum Closing<'a> {
     Steam(&'a SteamGame),
     /// A game in one of our process groups: what it has on screen, and what we hid of it.
     Group(u32),
-    /// A game that a running Lutris or Heroic took over: the windows of its processes.
+    /// A game that Lutris or Heroic runs: the windows of its processes, on screen or hidden by us.
     Processes(&'a [(u32, u64)]),
 }
 
@@ -912,7 +912,8 @@ pub(crate) fn ask_to_close(whose: &Closing) -> bool {
             Closing::Steam(game) => steam_game_window(conn, root, game).into_iter().collect(),
             Closing::Group(group) => hidden_of_group(conn, root, group).into_iter()
                 .chain(visible_owned(conn, root, &[group]).into_iter().map(|(w, _)| w)).collect(),
-            Closing::Processes(pids) => focusable_windows(conn, root).into_iter()
+            Closing::Processes(pids) => crate::sync::lock_or_recover(&HIDDEN, "switcher.HIDDEN").clone().into_iter()
+                .chain(focusable_windows(conn, root))
                 .filter(|&w| window_pid(conn, w).is_some_and(|p| pids.iter().any(|&(q, _)| q == p))).collect(),
         };
         // Once each: a number in HIDDEN can belong to a window that is on screen again.
