@@ -170,8 +170,17 @@ pub fn scan() -> Library {
     lib.games.extend(lutris.games);
     lib.errors.extend(lutris.errors);
     lib.games.extend(crate::heroic::scan());
+    one_per_id(&mut lib.games);
     lib.games.sort_by_key(|g| g.name.to_lowercase());
     lib
+}
+
+/// A Steam game can be in two library folders (a copied one, a drive shared with another PC). The
+/// installed one stays. The dashboard draws nothing at all when an id comes twice.
+fn one_per_id(games: &mut Vec<Game>) {
+    games.sort_by_key(|g| !g.installed);
+    let mut seen = std::collections::HashSet::new();
+    games.retain(|g| seen.insert(g.id.clone()));
 }
 
 /// Drop imported games that a configured launcher tile already covers, so the same game never
@@ -457,6 +466,15 @@ mod tests {
         assert_eq!(json["source"], "steam");
         assert_eq!(json["launch"], serde_json::json!({ "kind": "steam", "appid": "570" }));
         assert!(json.get("aliases").is_none(), "internal fields stay off the IPC shape");
+    }
+
+    #[test]
+    fn a_game_in_two_library_folders_is_one_tile() {
+        let at = |appid: &str, path: &str, installed| Game { library_path: path.into(), installed, ..steam(appid) };
+        let mut games = vec![at("1", "a", false), at("2", "a", true), at("1", "b", true), at("2", "b", true)];
+        one_per_id(&mut games);
+        let left: Vec<_> = games.iter().map(|g| (g.id.as_str(), g.library_path.as_str())).collect();
+        assert_eq!(left, [("steam:2", "a"), ("steam:1", "b")]);
     }
 
     #[test]

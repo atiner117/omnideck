@@ -403,6 +403,8 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **A Steam game in two library folders** (a copied folder, a drive shared with another PC) no longer
+  leaves the dashboard empty and frozen.
 - **Covers of Steam games**: the cover Steam has on disk is used under its older file name too
   (`library_600x900.jpg`), which is what most games have. They showed the wide header or were
   downloaded from SteamGridDB.
