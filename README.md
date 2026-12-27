@@ -95,7 +95,7 @@ profiles when the hardware can handle it.
 - 🧊 **Silent hidden apps are frozen** (session) — switching away keeps *audible* apps
   running (background music is a feature), but a hidden app with no active audio stream
   is SIGSTOPped until you switch back — a hidden software-rendering PWA no longer burns
-  hundreds of watts behind the dashboard.
+  hundreds of watts behind the dashboard. A **game** is always paused behind Home.
 - 🔎 **Global search** — find games & apps instantly, with a configurable web-search
   fallback (DuckDuckGo / Google / Brave / Bing, or your own SearXNG via config).
 - 🌊 **Live wallpaper & ambient music** — PSP-style wave ribbons and a synthesized
@@ -194,8 +194,11 @@ Power (Exit / Suspend / Restart / Shut down) is in the **⏻** menu in the top b
 For **OmniDeck-launched** apps, Guide reads controller hardware directly and the keyboard
 chords are session-wide X grabs. The switcher hides apps instead of killing them: audible apps
 (music) keep playing, and a card restores that app. Over a window OmniDeck did not open, Guide
-still goes Home, and the next tap goes back. That includes Steam games, which are only covered:
-OmniDeck never hides or pauses one, so it keeps running (and playing sound) behind Home.
+still goes Home, and the next tap goes back. That includes Steam games.
+
+A **game** is paused a second after you left it for Home, sound too, and goes on when you come back.
+An online game drops its connection if you stay away for long. Clients that show a game running
+somewhere else (Moonlight, Steam Link, web pages) are not paused.
 
 On a controller, **Select** opens search with an **on-screen keyboard** (D-pad to move,
 ✕/A to type, bumpers to pick a result) — search and launch without a keyboard.

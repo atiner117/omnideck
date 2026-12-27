@@ -29,8 +29,10 @@
 //
 // Guide always reaches Home, though: over a window that is nobody's, OmniDeck comes to the
 // front and remembers it, and the next tap goes back (`FOREIGN`). A running Steam game is such
-// a window. It is never hidden, frozen or unmapped to make room; it only gets covered, and it
+// a window. It is never hidden or unmapped to make room; it only gets covered, and it
 // has a card in the overview. What OmniDeck does by itself (the guards) never covers a game.
+//
+// A game is paused while Home is in front of it, however it was started (`pause.rs`).
 use crate::watchdog::SteamGame;
 use std::sync::Mutex;
 use x11rb::connection::Connection;
@@ -79,6 +81,8 @@ struct Foreign {
     newest: bool,
     /// The overview is open on top of it, so dismissing the overview goes back to it.
     under_overview: bool,
+    /// What `pause` knows it by, if it is a game.
+    game: Option<u32>,
 }
 static FOREIGN: Mutex<Option<Foreign>> = Mutex::new(None);
 
@@ -481,6 +485,11 @@ pub fn front_kind() -> crate::power_save::Front {
     })
     .unwrap_or_default();
     crate::power_save::classify(facts, std::process::id())
+}
+
+/// The process whose window gamescope presents.
+pub(crate) fn pid_in_front() -> Option<u32> {
+    with_x11(|conn, root| window_pid(conn, gamescope_focused_window(conn, root)?)).flatten()
 }
 
 /// The process behind a window, as a pid we can look up. The X server knows who is at the other
@@ -939,10 +948,14 @@ fn show_steam_game_locked(game: &SteamGame, gen: u64) -> bool {
     let Some(win) = with_x11(|conn, root| steam_game_window(conn, root, game)).flatten() else { return false };
     // Already in front: a second press on its tile while Home was closing.
     if with_x11(|conn, root| gamescope_focused_window(conn, root) == Some(win)) == Some(true) { return true; }
-    if raise_foreign(win, gen, None) != Reclaim::Done(true) { return false; }
+    crate::pause::resume(game.reaper); // before its window: gamescope shows a new picture, not the old one
+    if raise_foreign(win, gen, None) != Reclaim::Done(true) {
+        crate::watchdog::pause_steam_game(game);
+        return false;
+    }
     deck_home();
     remember_group(game.reaper);
-    *crate::sync::lock_or_recover(&FOREIGN, "switcher.FOREIGN") = Some(Foreign { win, newest: true, under_overview: false });
+    *crate::sync::lock_or_recover(&FOREIGN, "switcher.FOREIGN") = Some(Foreign { win, newest: true, under_overview: false, game: Some(game.reaper) });
     guard_with(gen, "the game", move |epoch, over| raise_foreign(win, epoch, Some(over)));
     true
 }
@@ -966,24 +979,40 @@ fn home_from_foreign(gen: u64, under_overview: bool) -> bool {
     if raise_deck(gen, Over::AnyWindow) != Reclaim::Done(true) { return false; }
     deck_home();
     if let Some(win) = left {
+        let (pid, appid) = with_x11(|conn, _| (window_pid(conn, win), steam_appid(conn, win, steam_game_atom(conn))))
+            .unwrap_or_default();
         // A Steam game has a card, which belongs in front of the apps used before it.
         let game = crate::watchdog::steam_games().into_iter()
-            .find(|g| with_x11(|conn, _| is_game_window(window_pid(conn, win), steam_appid(conn, win, steam_game_atom(conn)), g, std::process::id())) == Some(true));
-        if let Some(game) = game { remember_group(game.reaper); }
-        *crate::sync::lock_or_recover(&FOREIGN, "switcher.FOREIGN") = Some(Foreign { win, newest: true, under_overview });
+            .find(|g| is_game_window(pid, appid, g, std::process::id())).map(|g| g.reaper);
+        if let Some(reaper) = game { remember_group(reaper); }
+        let game = game.or_else(|| crate::watchdog::pause_handed_off_game(pid?));
+        *crate::sync::lock_or_recover(&FOREIGN, "switcher.FOREIGN") = Some(Foreign { win, newest: true, under_overview, game });
     }
+    pause_covered_steam_games();
     guard_from_steam(gen, None);
     true
+}
+
+/// Home is in front: pause the Steam games behind it. Not one that has no window yet, it is
+/// still starting.
+fn pause_covered_steam_games() {
+    for game in crate::watchdog::steam_games() {
+        if with_x11(|conn, root| steam_game_window(conn, root, &game)).flatten().is_some() {
+            crate::watchdog::pause_steam_game(&game);
+        }
+    }
 }
 
 /// The way back from `home_from_foreign`. False when there is no such window (any more).
 fn back_to_foreign(gen: u64) -> bool {
     let Some(f) = *crate::sync::lock_or_recover(&FOREIGN, "switcher.FOREIGN") else { return false };
     if !f.newest && !crate::watchdog::live_groups().is_empty() { return false; }
+    if let Some(game) = f.game { crate::pause::resume(game); }
     if raise_foreign(f.win, gen, None) != Reclaim::Done(true) {
         // Closed meanwhile, or it would not come forward and is still there to return to.
         let gone = with_x11(|conn, _| !conn.get_window_attributes(f.win).is_ok_and(|c| c.reply().is_ok()));
         if gone == Some(true) { *crate::sync::lock_or_recover(&FOREIGN, "switcher.FOREIGN") = None; }
+        else if let Some(game) = f.game { crate::watchdog::pause_foreign_game(game); }
         return false;
     }
     guard_with(gen, "the window", move |epoch, over| raise_foreign(f.win, epoch, Some(over)));
@@ -1392,7 +1421,9 @@ impl HideOps for XHide {
     fn record_and_freeze(&mut self, visible: &[(Window, u32)], front: Option<u32>) -> Option<(Vec<Window>, Vec<u32>)> {
         // Phase 3a (no lock): the audio probe (pactl, up to 3 s) runs OUTSIDE X11, so the
         // gamepad's front-ness polls never wait behind it.
-        let mut candidates = freeze_candidates(visible, &[]);
+        // A game is paused whether it can be heard or not, and wherever its processes are.
+        let (games, mut candidates): (Vec<u32>, Vec<u32>) =
+            freeze_candidates(visible, &[]).into_iter().partition(|&g| crate::watchdog::runs_a_game(g));
         // SIGSTOP reaches a process group. An app that runs outside the one we launched (umu
         // gives a game a session of its own) would keep going while its launcher stands still.
         let outside = with_x11(|conn, _| visible.iter()
@@ -1412,6 +1443,9 @@ impl HideOps for XHide {
             let still: Vec<u32> = candidates.iter().copied()
                 .filter(|g| visible.iter().any(|&(_, v)| v == *g)).collect();
             let frozen_now = freeze_groups(&still, &audible);
+            for &g in games.iter().filter(|&&g| visible.iter().any(|&(_, v)| v == g)) {
+                crate::watchdog::pause_group(g);
+            }
             // Snapshot THIS hide's effect (not the whole HIDDEN/STOPPED backlog): a deck
             // dismissed without picking a card restores exactly what opening it took away —
             // apps hidden on an earlier deck round stay hidden.
@@ -1428,6 +1462,7 @@ impl HideOps for XHide {
     }
 
     fn arm(&mut self, gen: u64) {
+        pause_covered_steam_games(); // one that was behind the app
         guard_from_steam(gen, None);
     }
 }
@@ -1456,7 +1491,13 @@ static CANCEL_BODY_RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::Atomi
 /// every other restore. A launch that landed first vetoes it (snapshot kept, the app stays
 /// hidden and recoverable), and one that lands meanwhile waits for it, off the UI thread.
 fn deck_cancel_locked(gen: u64) -> bool {
-    if_current(gen, deck_cancel_body).unwrap_or(false)
+    if_current(gen, || {
+        let front = crate::sync::lock_or_recover(&LAST_HIDE, "switcher.LAST_HIDE").2;
+        if let Some(group) = front { crate::pause::resume(group); }
+        let back = deck_cancel_body();
+        if let Some(group) = front.filter(|_| !back) { crate::watchdog::pause_launched_game(group); }
+        back
+    }).unwrap_or(false)
 }
 
 fn deck_cancel_body() -> bool {
@@ -1596,6 +1637,7 @@ pub(crate) fn show_if_open(id: Option<&str>, exec: &[String]) -> bool {
 /// Let frozen groups run again, without showing them.
 pub(crate) fn thaw_hidden(groups: &[u32]) {
     for &group in groups {
+        crate::pause::resume(group);
         let frozen = crate::sync::lock_or_recover(&STOPPED, "switcher.STOPPED").iter().any(|f| f.group == group);
         if frozen && cont_group(group) {
             tracing::info!("switcher: thawed hidden group {group}");
@@ -1673,7 +1715,9 @@ fn show_group_locked(group: u32, gen: u64) -> bool {
             let wins = windows_of_group(conn, root, group);
             crate::sync::lock_or_recover(&HIDDEN, "switcher.HIDDEN").iter().rev().copied().find(|w| wins.contains(w))
         }).flatten();
+        crate::pause::resume(group);
         let shown = show_group_body(group);
+        if !shown { crate::watchdog::pause_launched_game(group); }
         if let Some(win) = front.filter(|_| shown) { raise_window(win); }
         shown
     }).unwrap_or(false)
@@ -1828,6 +1872,7 @@ fn freeze_groups(candidates: &[u32], audible: &[u32]) -> Vec<u32> {
 /// Also the process-exit hook (lib.rs): frozen groups must not outlive the launcher —
 /// SIGTERM can't wake a SIGSTOPped process, so exiting without this stranded them forever.
 pub(crate) fn resume_stopped_groups() {
+    crate::pause::resume_all();
     let stopped: Vec<Frozen> =
         std::mem::take(&mut *crate::sync::lock_or_recover(&STOPPED, "switcher.STOPPED"));
     // Put back anything that could NOT be thawed rather than dropping it: on the toggle path a
@@ -2374,7 +2419,7 @@ mod tests {
     fn moving_on_forgets_what_the_overview_was_opened_over() {
         let _serial = crate::sync::lock_or_recover(&GUARD_TESTS, "switcher.tests.GUARD_TESTS");
         let set = || *crate::sync::lock_or_recover(&super::FOREIGN, "test") =
-            Some(super::Foreign { win: 5, newest: true, under_overview: true });
+            Some(super::Foreign { game: None, win: 5, newest: true, under_overview: true });
         let get = || crate::sync::lock_or_recover(&super::FOREIGN, "test").map(|f| (f.newest, f.under_overview));
         set();
         super::deck_home(); // Home picked: a later tap may still go back to it
