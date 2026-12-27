@@ -170,6 +170,11 @@ mod tests {
     use crate::watchdog::proc_start_time;
     use std::process::{Child, Command};
 
+    /// Another test's close-all ends the paused games it does not know: these here.
+    fn alone() -> std::sync::MutexGuard<'static, ()> {
+        crate::sync::lock_or_recover(&crate::watchdog::TEST_REGISTRIES, "watchdog.TEST_REGISTRIES")
+    }
+
     const SOON: Duration = Duration::from_millis(20);
 
     /// A stand-in for a game. The caller kills it.
@@ -195,6 +200,7 @@ mod tests {
 
     #[test]
     fn a_game_stops_after_a_moment_and_goes_on_when_it_comes_back() {
+        let _alone = alone();
         let child = game("sleep 30; :");
         let proc = this(&child);
         start(proc.0, SOON, SOON, move || vec![proc], || None);
@@ -207,6 +213,7 @@ mod tests {
 
     #[test]
     fn a_quick_look_at_home_does_not_stop_it() {
+        let _alone = alone();
         let child = game("sleep 30; :");
         let proc = this(&child);
         let pause = start(proc.0, Duration::from_millis(150), SOON, move || vec![proc], || None).unwrap();
@@ -218,6 +225,7 @@ mod tests {
 
     #[test]
     fn what_it_starts_meanwhile_is_stopped_too() {
+        let _alone = alone();
         let children = [game("sleep 30; :"), game("sleep 30; :"), game("sleep 30; :")];
         let procs: Vec<Proc> = children.iter().map(this).collect();
         let (found, looks) = (procs.clone(), std::sync::atomic::AtomicUsize::new(0));
@@ -232,6 +240,7 @@ mod tests {
 
     #[test]
     fn a_paused_game_that_is_in_front_goes_on() {
+        let _alone = alone();
         let child = game("sleep 30; :");
         let proc = this(&child);
         let front = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
@@ -248,6 +257,7 @@ mod tests {
 
     #[test]
     fn a_killed_game_is_forgotten() {
+        let _alone = alone();
         let child = game("sleep 30; :");
         let proc = this(&child);
         let pause = start(proc.0, SOON, SOON, move || vec![proc], || None).unwrap();
@@ -259,6 +269,7 @@ mod tests {
 
     #[test]
     fn close_all_ends_only_what_nobody_knows() {
+        let _alone = alone();
         let (known, orphan) = (game("exec sleep 30"), game("exec sleep 30"));
         let (k, o) = (this(&known), this(&orphan));
         for p in [k, o] {
