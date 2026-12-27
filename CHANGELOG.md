@@ -403,6 +403,9 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **A game installed while OmniDeck runs** (in Big Picture, Lutris, Heroic) shows up when you come
+  back to OmniDeck, and one you removed goes away. It took a restart before. `omnideck doctor`
+  now says why games are missing, such as a library drive that is not mounted.
 - **Guide on Home with no app open** no longer shows the red "Couldn't switch app". It says
   "No app is open"; the error is left for an open app that would not come forward.
 - **One `[[apps]]` entry without an `id`** no longer makes the whole `config.toml` unreadable (and

@@ -1239,10 +1239,29 @@
     try {
       const lib = await api.getLibrary();
       allGames = lib.games ?? [];
+      scanned = { games: JSON.stringify(allGames), errors: lib.errors.length };
       setBootError("library", null);
     } catch (e) {
       setBootError("library", `Library error: ${e}`);
     }
+  }
+  // OmniDeck is in front again: a game may have been installed or removed meanwhile (Big
+  // Picture, another launcher), or a drive with games came up late.
+  let scanned: { games: string; errors: number } | undefined; // the scan `allGames` is from
+  async function rescanLibrary() {
+    if (!scanned) return;
+    const lib = await api.getLibrary().catch(() => undefined);
+    // More errors than before: a launcher is writing its files, or a drive is gone for a moment.
+    if (!lib || lib.errors.length > scanned.errors || topOverlay()) return;
+    const games = JSON.stringify(lib.games);
+    if (games === scanned.games) return;
+    scanned = { games, errors: lib.errors.length };
+    // Steam drops the "installed" flag of a game while it updates it.
+    const had = new Set(allGames.filter((g) => g.installed).map((g) => g.id));
+    const on = items[focus]?.id;
+    allGames = lib.games.map((g) => (had.has(g.id) ? { ...g, installed: true } : g));
+    const at = items.findIndex((t) => t.id === on); // the cursor stays on its tile
+    if (at >= 0) focusRaw = at;
   }
   /** Re-run the boot loaders that are currently in an error state (the panel's Retry). */
   function retryBoot() {
@@ -1289,6 +1308,7 @@
   onMount(() => {
     window.addEventListener("keydown", onKey);
     window.addEventListener("blur", holdStop);
+    window.addEventListener("focus", rescanLibrary);
     const formatter = new Intl.DateTimeFormat([], { hour: "2-digit", minute: "2-digit" });
     const tick = () => { clock = formatter.format(new Date()); };
     tick();
@@ -1377,6 +1397,7 @@
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("blur", holdStop);
+      window.removeEventListener("focus", rescanLibrary);
       clearInterval(clockTimer);
       clearTimeout(toastErrTimer);
       clearTimeout(bgTimer);

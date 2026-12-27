@@ -24,6 +24,8 @@ export type MockHandle = {
   unmocked: string[];
   /** Every command name invoked, in order. */
   calls: string[];
+  /** What the handlers answer from; a test can change it while the page runs. */
+  backend: Backend;
 };
 
 declare global {
@@ -178,6 +180,7 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
     w.__omnideckMock = {
       unmocked,
       calls,
+      backend: be,
       emit(event: string, payload: unknown) {
         const byId = listeners.get(event);
         if (!byId) return 0;
