@@ -278,7 +278,6 @@ impl Panel {
             let _ = self.conn.free_gc(gc);
         }
         self.typist.clear(&self.conn);
-        let _ = self.conn.flush();
     }
 
     /// Returns the layer the page has to draw first, if that is one we have no picture of.
@@ -313,10 +312,9 @@ struct Typist {
     first: Keycode,
     per: usize,
     map: Vec<Keysym>,
-    /// Keycodes with nothing on them, and the one to use next.
-    spare: Vec<Keycode>,
+    /// Keycodes with nothing on them, what we put there (0: nothing yet), and which is next.
+    spare: Vec<(Keycode, Keysym)>,
     next: usize,
-    used: Vec<Keycode>,
 }
 
 const XK_BACKSPACE: Keysym = 0xff08;
@@ -335,9 +333,9 @@ impl Typist {
         let (first, last) = (conn.setup().min_keycode, conn.setup().max_keycode);
         let reply = conn.get_keyboard_mapping(first, last - first + 1)?.reply()?;
         let per = usize::from(reply.keysyms_per_keycode);
-        let empty = |(i, keys): (usize, &[Keysym])| keys.iter().all(|&k| k == 0).then_some(first + i as u8);
+        let empty = |(i, keys): (usize, &[Keysym])| keys.iter().all(|&k| k == 0).then_some((first + i as u8, 0));
         let spare = reply.keysyms.chunks(per).enumerate().filter_map(empty).collect();
-        Ok(Typist { first, per, map: reply.keysyms, spare, next: 0, used: Vec::new() })
+        Ok(Typist { first, per, map: reply.keysyms, spare, next: 0 })
     }
 
     /// The key that gives `sym` without a modifier.
@@ -355,17 +353,19 @@ impl Typist {
             Act::CaretRight => XK_RIGHT,
             Act::Shift | Act::Symbols => return Ok(()),
         };
-        let code = match self.find(sym) {
+        let known = self.find(sym).or_else(|| self.spare.iter().find(|&&(_, on)| on == sym).map(|&(code, _)| code));
+        let code = match known {
             Some(code) => code,
             None => {
-                let code = *self.spare.get(self.next % self.spare.len().max(1)).ok_or("no unused keycode")?;
-                self.next += 1;
-                self.used.push(code);
-                conn.change_keyboard_mapping(1, code, 2, &[sym, sym])?;
+                let at = self.next % self.spare.len().max(1);
+                self.next = at + 1;
+                let (code, on) = self.spare.get_mut(at).ok_or("no unused keycode")?;
+                *on = sym;
+                conn.change_keyboard_mapping(1, *code, 2, &[sym, sym])?;
                 conn.sync()?;
                 // The app has to hear about the new key before it is pressed.
                 std::thread::sleep(std::time::Duration::from_millis(12));
-                code
+                *code
             }
         };
         for event in [KEY_PRESS_EVENT, KEY_RELEASE_EVENT] {
@@ -375,11 +375,14 @@ impl Typist {
         Ok(())
     }
 
-    /// Give back the keycodes that were borrowed.
+    /// Give back the keycodes that were borrowed. Waits for the server: a connection that ends
+    /// right after the requests takes them with it, and the next keyboard would find none.
     fn clear(&mut self, conn: &RustConnection) {
-        for code in self.used.drain(..) {
-            let _ = conn.change_keyboard_mapping(1, code, 1, &[0]);
+        for (code, on) in self.spare.iter_mut().filter(|(_, on)| *on != 0) {
+            *on = 0;
+            let _ = conn.change_keyboard_mapping(1, *code, 1, &[0]);
         }
+        let _ = conn.sync();
     }
 }
 
@@ -449,6 +452,7 @@ pub fn press(press: Press) {
         // The X server is gone, or never let us type: better no keyboard than a dead one.
         Err(e) => {
             tracing::warn!("keyboard: closed: {e}");
+            p.hide();
             *open = None;
         }
     }
