@@ -468,6 +468,7 @@ All notable changes to OmniDeck are documented here. Format follows
 - **An app that hangs can be closed from the couch**: "Close" on its card a second time, a few
   seconds after the first, ends it for good. Before, an app that ignored the request could never
   be closed.
+- **Log out, restart and shut down say what is still open**, such as a game that waits behind Home.
 - **Guide in an app that came up over the overview**: opening the overview while an app was still
   loading left it open under that app. The next tap only closed it, unseen, and a hold did nothing.
 - **Closing a game lets it save**: a Windows game, from Steam, Lutris, Heroic or a `games` tile,

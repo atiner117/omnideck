@@ -805,7 +805,7 @@
   // ---- power menu · confirm · custom-launcher form ----
   let powerOpen = $state(false);
   let powerFocus = $state(0);
-  let confirmAct = $state<{ key: string; label: string } | null>(null);
+  let confirmAct = $state<{ key: string; label: string; open?: string[] } | null>(null);
   let formOpen = $state(false); // custom-launcher form ($lib/LauncherForm.svelte owns the fields)
   const powerLabel = (p: (typeof POWER)[number]) => (p.key === "exit" && inSession ? "Log out" : p.label);
   function openPower() { holdStop(); powerOpen = true; powerFocus = 0; }
@@ -817,7 +817,11 @@
     // Exit is the row the menu opens on, so it needs the confirm step too: without it a double
     // tap on the Power tile ended the session.
     if (key === "suspend") api.powerAction("suspend").catch((e) => reportError("Suspend failed", e));
-    else confirmAct = { key, label: powerLabel(POWER[powerFocus]) };
+    else {
+      confirmAct = { key, label: powerLabel(POWER[powerFocus]) };
+      // A game can wait behind Home, unsaved and out of sight.
+      api.deckList().then((open) => { if (confirmAct?.key === key) confirmAct.open = open.map((a) => a.name); }).catch(() => {});
+    }
   }
   function doConfirm() {
     if (!confirmAct) return;
@@ -1672,6 +1676,7 @@
         {#if confirmAct.key === "exit"}This will close OmniDeck{inSession ? " and end the session" : ""}.
         {:else}This will {confirmAct.key === "reboot" ? "restart" : "shut down"} the computer.{/if}
       </p>
+      {#if confirmAct.open?.length}<p class="wlead">Still open: <b>{confirmAct.open.join(", ")}</b>. What is not saved may be lost.</p>{/if}
       <div class="confirm-btns">
         <button class="cbtn" onclick={() => (confirmAct = null)}>Cancel</button>
         <button class="cbtn danger" onclick={doConfirm}>{confirmAct.label}</button>
