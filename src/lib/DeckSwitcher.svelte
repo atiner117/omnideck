@@ -78,7 +78,7 @@
   .deck { --u: calc(max(1px, min(100vh / 1080, 100vw / 1920)) * var(--scale)); position: fixed; inset: 0; z-index: 41; display: flex; flex-direction: column;
     align-items: center; justify-content: center; gap: 22px; pointer-events: none; color: #e7ecf6; }
   h2 { margin: 0; font-size: calc(25 * var(--u)); font-weight: 650; }
-  .deck-row { display: flex; gap: 22px; padding: 22px 6vw; max-width: 100vw; overflow-x: auto;
+  .deck-row { display: flex; gap: 22px; padding: 22px 6vw; max-width: 100%; box-sizing: border-box; overflow-x: auto; /* FE-18: 100vw + padding ran off screen */
     align-items: center; pointer-events: auto; scrollbar-width: thin; }
   .deck-card { position: relative; flex: 0 0 auto; }
   .deck-open { display: flex; flex-direction: column; align-items: center; justify-content: center;

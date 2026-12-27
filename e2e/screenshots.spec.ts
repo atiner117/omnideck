@@ -373,6 +373,20 @@ test("dialogs stay inside the overscan safe area (FE-18)", async ({ page }) => {
   }
 });
 
+test("with many apps the overview's last card can be reached on screen (FE-18)", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const many = Array.from({ length: 7 }, (_, i) => ({ group: 6000 + i, name: `App ${i + 1}`, id: `app-${i + 1}` }));
+  await boot(page, { liveApps: many });
+  await emit(page, "guide-hold", null);
+  await expect(page.locator("section.deck")).toBeVisible();
+  await nav(page, "ArrowRight", 7);
+  const last = page.locator(".deck-card.sel");
+  await expect(last).toContainText("App 7");
+  await last.scrollIntoViewIfNeeded();
+  const b = (await last.boundingBox())!;
+  expect(b.x + b.width).toBeLessThanOrEqual(1920 + 8); // the picked card is scaled 1.03; before the fix it ended at 2035
+});
+
 test("the Size setting reaches the dialogs", async ({ page }) => {
   const sizeAt = async (ui_scale: string) => {
     const be = defaultBackend();
