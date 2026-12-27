@@ -927,7 +927,16 @@
   let searchWeb = $state(false);
   let searchFocus = $derived(searchWeb || !searchResults.length ? searchResults.length : Math.min(searchFocusRaw, searchResults.length - 1));
   function openSearch() { holdStop(); searchOpen = true; searchQuery = ""; searchFocusRaw = 0; searchWeb = false; oskFocus = 0; oskDim = false; }
-  function searchPick(i: number) { searchFocusRaw = i; searchWeb = i >= searchResults.length; }
+  // With nothing to search yet the web row is the only row, so being on it then is no choice.
+  function searchPick(i: number) { searchFocusRaw = i; searchWeb = searchResults.length > 0 && i >= searchResults.length; }
+  // The picked row stays in view while the query changes: a web row picked on purpose stays
+  // picked as more letters narrow the list, and it sat below the visible part then.
+  $effect(() => {
+    if (!searchOpen) return;
+    const at = searchFocus;
+    void searchQuery;
+    document.querySelector(`[data-sr="${at}"]`)?.scrollIntoView({ block: "nearest" });
+  });
   function searchMove(d: number) {
     searchPick(clamp(searchFocus + d, 0, searchResults.length)); // last index = web-search row
     queueMicrotask(() => document.querySelector(`[data-sr="${searchFocus}"]`)?.scrollIntoView({ block: "nearest" }));

@@ -519,6 +519,22 @@ test("the web row stays picked once chosen, and is the pick with no local match 
   await expect(page.locator(".prefs .crow.focused")).toContainText("Search the web");
 });
 
+test("down on an empty search, then typing, still picks a game; the picked row is in view (XF-13)", async ({ page }) => {
+  await boot(page);
+  await page.keyboard.press("/");
+  await page.keyboard.press("ArrowDown"); // the web row is the only row before anything is typed
+  await page.keyboard.type("e");
+  const picked = page.locator(".prefs .crow.focused");
+  await expect(picked).not.toContainText("Search the web");
+  // And a web row picked on purpose, then narrowed, stays picked and in view.
+  for (let i = 0; i < 80 && !(await picked.innerText()).includes("Search the web"); i++) await page.keyboard.press("ArrowDown");
+  await expect(picked).toContainText("Search the web");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("a");
+  await expect(picked).toContainText("Search the web");
+  await expect(picked).toBeInViewport();
+});
+
 test.describe("modals", () => {
   test("07 search", async ({ page }) => {
     await boot(page);
