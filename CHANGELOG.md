@@ -625,6 +625,8 @@ All notable changes to OmniDeck are documented here. Format follows
   check, so it needs `vapoursynth-plugin-mvtools`, and says so at the start if that is missing.
 
 ### Security
+- **A message of another program can no longer cut Now Playing off from D-Bus** (zbus 6.9,
+  RUSTSEC-2026-0724).
 - **The Jellyfin token is no longer on mpv's command line**, where every process list and pasted
   diagnostics showed it. mpv reads it from an owner-only file in the runtime directory.
 - **The SteamGridDB key no longer reaches the webview**: `get_config` masks it like the
