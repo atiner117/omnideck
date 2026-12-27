@@ -468,7 +468,10 @@ All notable changes to OmniDeck are documented here. Format follows
 - **An app that hangs can be closed from the couch**: "Close" on its card a second time, a few
   seconds after the first, ends it for good. Before, an app that ignored the request could never
   be closed.
-- **Log out, restart and shut down say what is still open**, such as a game that waits behind Home.
+- **Log out, restart and shut down close what is open first**, and say so before. A game that waits
+  behind Home is asked to close, so it can save. Until now it was cut off with the session, a
+  Windows game without any warning. An app that does not answer holds this up for 10 seconds at
+  most. If the system refuses to restart or shut down, nothing is closed.
 - **A game is paused while Home is in front of it**, a second after you left it: a Steam game, one from
   Lutris or Heroic, and a `games` tile. All of it stands still, sound too, and goes on when you come back
   or close it. A game that is played online loses its connection if you stay away for long. Not paused:

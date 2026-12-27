@@ -72,7 +72,10 @@ pub fn group_of_id(id: &str) -> Option<u32> {
 /// Best-effort SIGTERM per group; each child's `watch_child` thread reaps its own exit and
 /// emits `app-exited`. Returns true if a signal reached anything.
 pub fn return_home() -> bool {
-    let groups = live_groups();
+    close_all(live_groups())
+}
+
+fn close_all(groups: Vec<u32>) -> bool {
     let mut any = false;
     for pid in groups {
         any |= close_app(pid);
@@ -99,6 +102,58 @@ pub fn return_home() -> bool {
     // Only report success if a signal actually reached something — otherwise the caller would
     // emit "app-closed" while the window is still on screen.
     any
+}
+
+/// How long the end of the session waits for what is open: a game that does not answer gets its
+/// SIGTERM after `CLOSE_GRACE`, and a few seconds to act on that.
+const CLOSE_ALL_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The session is about to end: close what is open first, and wait until it is gone. Without this
+/// a game only gets the SIGTERM of gamescope or systemd, and Wine ends a Windows game on that
+/// before it can save.
+///
+/// On a desktop nothing is closed: what was started from OmniDeck there goes on without it.
+pub(crate) fn close_everything() {
+    if crate::switcher::session_ok() { close_and_wait(steam_games(), CLOSE_ALL_WITHIN); }
+}
+
+/// `games`: the Steam games to close, also those that were started in Steam itself.
+fn close_and_wait(games: Vec<SteamGame>, limit: std::time::Duration) {
+    let deadline = std::time::Instant::now() + limit;
+    let gone = |procs: &[(u32, u64)]| {
+        while procs.iter().any(|&(pid, st)| proc_start_time(pid) == Some(st)) {
+            if std::time::Instant::now() >= deadline { return false; }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        true
+    };
+    // A Close from a moment ago must not make this the second one, which kills.
+    crate::sync::lock_or_recover(&TOLD, "watchdog.TOLD").clear();
+    // Steam goes last, or it takes its games with it.
+    let (steam, others): (Vec<u32>, Vec<u32>) = live_groups().into_iter().partition(|&g| runs_program(g, &["steam"]));
+    crate::switcher::thaw_hidden(&steam);
+    let mut open = crate::switcher::leaderless_members();
+    for &group in &others {
+        open.extend(crate::switcher::group_members(group));
+        open.extend(outside_the_group(group));
+    }
+    for (_, marker) in crate::sync::lock_or_recover(&HANDOFF, "watchdog.HANDOFF").iter() {
+        open.extend(marker_processes(marker));
+    }
+    for game in &games {
+        open.extend(steam_app_process_tree(&game.appid));
+        // The others are closed with everything else.
+        let watched = STEAM_WATCHED.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&game.appid);
+        if !watched { close_steam_game(&game.appid); }
+    }
+    close_all(others);
+    let mut closed = gone(&open);
+    for &group in &steam {
+        let members = crate::switcher::group_members(group);
+        close_app(group);
+        closed &= gone(&members);
+    }
+    if !closed { tracing::warn!("watchdog: not everything has closed; the session ends anyway"); }
 }
 
 /// Policy (Andrew's D1, 2026-11-14): does the explicit close-all — `Ctrl+Alt+End` and the
@@ -274,6 +329,13 @@ fn outside_the_group(group: u32) -> Vec<(u32, u64)> {
         .collect()
 }
 
+/// Is one of `programs` running in process group `group`?
+fn runs_program(group: u32, programs: &[&str]) -> bool {
+    crate::switcher::group_members(group).iter().any(|&(pid, _)| {
+        std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|name| programs.contains(&name.trim_end()))
+    })
+}
+
 /// Does launched app `group` run a game, to be paused while Home is in front? Not Steam (its games
 /// have their own way), nor a client that shows a game running somewhere else: that one goes on
 /// without it, and the connection would be lost. Nor a web page, a launcher without a game.
@@ -281,8 +343,7 @@ pub(crate) fn runs_a_game(group: u32) -> bool {
     const CLIENTS: [&str; 5] = ["steam", "moonlight", "moonlight-qt", "steamlink", "chiaki"];
     let tile = live_apps().iter().any(|a| a.group == group && a.game);
     if !tile && !needs_mouse(group) { return false; }
-    let comm = |pid: u32| std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
-    if crate::switcher::group_members(group).iter().any(|&(pid, _)| CLIENTS.contains(&comm(pid).trim_end())) { return false; }
+    if runs_program(group, &CLIENTS) { return false; }
     (tile && !needs_mouse(group)) || !launcher_games(group).is_empty()
 }
 
@@ -1404,6 +1465,34 @@ mod tests {
         assert!(wait_for(|| app.try_wait().ok().flatten().is_some()), "the app survived");
         assert!(wait_for(|| super::proc_start_time(game.0) != Some(game.1)), "its game survived");
         super::forget_group_for_test(group);
+    }
+
+    /// The end of the session waits for an app that saves, also when its first process is gone at
+    /// once, and not for ever for one that does not listen. A Close from before does not count.
+    #[test]
+    fn the_end_of_the_session_waits_for_what_is_closing() {
+        use std::os::unix::process::CommandExt;
+        let _serial = crate::sync::lock_or_recover(&TEST_REGISTRIES, "watchdog.TEST_REGISTRIES");
+        let run = |script: &str, wait: u64| {
+            let mut app = std::process::Command::new("sh").args(["-c", script]).process_group(0).spawn().expect("spawn sh");
+            let group = app.id();
+            assert!(wait_for(|| crate::switcher::group_members(group).len() == 3), "all of it runs");
+            super::track_group_for_test(group);
+            let long_ago = std::time::Instant::now() - super::CLOSE_GRACE * 2;
+            super::TOLD.lock().unwrap().push(((group, proc_start_time(group).unwrap()), long_ago));
+            // As `watch_child` does.
+            let reaper = std::thread::spawn(move || { let _ = app.wait(); super::forget_group_for_test(group); });
+            let start = std::time::Instant::now();
+            super::close_and_wait(Vec::new(), std::time::Duration::from_millis(wait));
+            let left = crate::switcher::group_members(group).len();
+            unsafe { libc::kill(-(group as i32), libc::SIGKILL) };
+            reaper.join().unwrap();
+            (start.elapsed().as_millis(), left)
+        };
+        let (ms, left) = run("sh -c 'trap \"sleep .5; exit\" TERM; sleep 30 & wait' & exec sleep 30", 3000);
+        assert!((400..2500).contains(&ms) && left == 0, "it could not save: {ms} ms, {left} left");
+        let (ms, left) = run("trap '' TERM; sleep 30 & sleep 30; :", 600);
+        assert!((600..2000).contains(&ms) && left == 3, "deaf: {ms} ms, {left} left");
     }
 
     /// The game of a Lutris that is open as an app: found by the marker, in that group only.
