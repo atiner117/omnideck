@@ -4,6 +4,7 @@
      and all input; pointer interactions report back through the on* callbacks. Row/OSK
      styling comes from the shared modal vocabulary in Modal.svelte. -->
 <script lang="ts">
+  import { pointerMoved } from "./pointer";
   import Modal from "./Modal.svelte";
   import { OSK_FLAT } from "./osk";
   import type { Tile } from "./tiles";
@@ -47,13 +48,13 @@
   <div class="catlist">
     {#if query && !results.length}<div class="cgroup">no library matches — ⏎ searches the web</div>{/if}
     {#each results as t, i (t.id)}
-      <button type="button" class="crow" class:focused={i === focus} data-sr={i} onmouseenter={() => onfocus(i)} onclick={() => { onfocus(i); onactivate(); }}>
+      <button type="button" class="crow" class:focused={i === focus} data-sr={i} onmousemove={(e) => pointerMoved(e) && onfocus(i)} onclick={() => { onfocus(i); onactivate(); }}>
         <span class="cicon" style="background:{t.kind === 'app' && appIcons[t.app.id] ? (iconBg[t.app.id] ?? '#f4f5f8') : t.kind === 'app' ? t.app.accent : '#22304a'}">{#if t.kind === "app" && appIcons[t.app.id]}<img class="appicon" src={appIcons[t.app.id]} alt="" />{:else}{t.kind === "app" ? t.app.icon : "🎮"}{/if}</span>
         <span class="cname">{t.kind === "app" ? t.app.name : t.game.name}</span>
         <span class="ccat">{t.cat}</span>
       </button>
     {/each}
-    <button type="button" class="crow" class:focused={focus === results.length} data-sr={results.length} onmouseenter={() => onfocus(results.length)} onclick={() => onwebsearch()}>
+    <button type="button" class="crow" class:focused={focus === results.length} data-sr={results.length} onmousemove={(e) => pointerMoved(e) && onfocus(results.length)} onclick={() => onwebsearch()}>
       <span class="cicon" style="background:#3a3f4a">{#if engineIcon}<img class="appicon" src={engineIcon} alt="" />{:else}🌐{/if}</span>
       <span class="cname">Search the web{query ? ` for “${query}”` : "…"}</span>
     </button>
@@ -63,7 +64,7 @@
   <div class="osk" class:dim={oskDim} role="group" aria-label="On-screen keyboard">
     {#each OSK_FLAT as k, i}
       <button class="oskkey" class:focused={i === oskFocus} class:special={"␣⌫✕⏎".includes(k)}
-        onmouseenter={() => onoskfocus(i)} onclick={() => { onoskfocus(i); onoskpress(k); }}>{k}</button>
+        onmousemove={(e) => pointerMoved(e) && onoskfocus(i)} onclick={() => { onoskfocus(i); onoskpress(k); }}>{k}</button>
     {/each}
   </div>
   <p class="phint">keyboard: type · ↑↓ select · Enter open — controller: D-pad + ✕ to type · bumpers pick result · ⏎ go · ◯ clear/close</p>

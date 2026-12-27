@@ -409,6 +409,24 @@ test("an app tile can be removed from its info sheet with the pad, after a confi
   await expect(page.getByRole("dialog").getByRole("button", { name: "Remove" })).toHaveCount(0);
 });
 
+test("a pointer resting over a list does not pull the pad cursor back (FE-2)", async ({ page }) => {
+  await boot(page);
+  await page.keyboard.press("a");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  const rows = await page.locator(".crow").count();
+  const box = (await page.locator(".catlist").boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); // a real move: it may pick that row
+  const at = () => page.locator(".crow.focused").first().getAttribute("data-cat").then(Number);
+  for (let i = 0; i < rows; i++) await page.keyboard.press("ArrowDown");
+  await expect.poll(at).toBe(rows - 1);
+  // A real move still picks the row under the pointer.
+  const first = (await page.locator(".crow").first().boundingBox())!;
+  await page.locator(".crow").first().scrollIntoViewIfNeeded();
+  const now = (await page.locator(".crow").first().boundingBox())!;
+  await page.mouse.move(now.x + now.width / 2, now.y + now.height / 2 + (first ? 1 : 0));
+  await expect.poll(at).toBe(0);
+});
+
 test.describe("modals", () => {
   test("07 search", async ({ page }) => {
     await boot(page);

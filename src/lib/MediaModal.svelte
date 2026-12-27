@@ -5,6 +5,7 @@
      Row styling comes from the shared modal vocabulary in Modal.svelte; the poster thumb
      is the one media-specific addition (2:3, served via omnideck://). -->
 <script lang="ts">
+  import { pointerMoved } from "./pointer";
   import Modal from "./Modal.svelte";
 
   export type MediaRow = {
@@ -62,7 +63,7 @@
     {#each rows as r, i (`${r.group ?? ""}:${r.id}`)}
       {#if r.group && rows[i - 1]?.group !== r.group}<div class="cgroup">{r.group}</div>{/if}
       <button type="button" class="crow" class:focused={i === focus} data-med={i}
-        onmouseenter={() => onfocus(i)} onclick={() => { onfocus(i); onactivate(); }}>
+        onmousemove={(e) => pointerMoved(e) && onfocus(i)} onclick={() => { onfocus(i); onactivate(); }}>
         <span class="mposter">{#if posters[r.id]}<img src={posters[r.id]} alt="" loading="lazy" />{:else}{r.browse ? "📁" : "🎬"}{/if}</span>
         <span class="cname">{r.name}</span>
         <!-- Always rendered: .cstate reserves min-width 72px, so a conditional span would
