@@ -893,20 +893,43 @@ fn focusable_windows(conn: &RustConnection, root: Window) -> Vec<Window> {
     read().unwrap_or_default()
 }
 
-/// Ask a Steam game to close, as the ✕ of its window would (WM_DELETE_WINDOW). True if it has a
-/// window that takes the request; whether it follows it is up to the game.
-pub(crate) fn ask_game_to_close(game: &SteamGame) -> bool {
+/// Whose windows to ask to close.
+pub(crate) enum Closing<'a> {
+    /// A Steam game: the window it has in front.
+    Steam(&'a SteamGame),
+    /// A game in one of our process groups: what it has on screen, and what we hid of it.
+    Group(u32),
+    /// A game that a running Lutris or Heroic took over: the windows of its processes.
+    Processes(&'a [(u32, u64)]),
+}
+
+/// Ask a game to close, as the ✕ of its window would (WM_DELETE_WINDOW). True if a window of it
+/// takes the request; whether the game follows it is up to the game.
+pub(crate) fn ask_to_close(whose: &Closing) -> bool {
     if !session_ok() { return false; }
-    let ask = |conn: &RustConnection, root: Window| {
-        let win = steam_game_window(conn, root, game)?;
-        let atom = |name: &[u8]| Some(conn.intern_atom(false, name).ok()?.reply().ok()?.atom);
-        let (protocols, delete) = (atom(b"WM_PROTOCOLS")?, atom(b"WM_DELETE_WINDOW")?);
-        let prop = conn.get_property(false, win, protocols, AtomEnum::ATOM, 0, 32).ok()?.reply().ok()?;
-        if !prop.value32()?.any(|a| a == delete) { return None; }
-        let event = ClientMessageEvent::new(32, win, protocols, [delete, x11rb::CURRENT_TIME, 0, 0, 0]);
-        conn.send_event(false, win, EventMask::NO_EVENT, event).ok()?.check().ok()
-    };
-    with_x11(ask).flatten().is_some()
+    with_x11(|conn, root| {
+        let mut wins: Vec<Window> = match *whose {
+            Closing::Steam(game) => steam_game_window(conn, root, game).into_iter().collect(),
+            Closing::Group(group) => hidden_of_group(conn, root, group).into_iter()
+                .chain(visible_owned(conn, root, &[group]).into_iter().map(|(w, _)| w)).collect(),
+            Closing::Processes(pids) => focusable_windows(conn, root).into_iter()
+                .filter(|&w| window_pid(conn, w).is_some_and(|p| pids.iter().any(|&(q, _)| q == p))).collect(),
+        };
+        // Once each: a number in HIDDEN can belong to a window that is on screen again.
+        wins.sort_unstable();
+        wins.dedup();
+        // Every window, not only the first that takes it.
+        wins.into_iter().filter(|&w| send_close(conn, w).is_some()).count() > 0
+    }) == Some(true)
+}
+
+fn send_close(conn: &RustConnection, win: Window) -> Option<()> {
+    let atom = |name: &[u8]| Some(conn.intern_atom(false, name).ok()?.reply().ok()?.atom);
+    let (protocols, delete) = (atom(b"WM_PROTOCOLS")?, atom(b"WM_DELETE_WINDOW")?);
+    let prop = conn.get_property(false, win, protocols, AtomEnum::ATOM, 0, 32).ok()?.reply().ok()?;
+    if !prop.value32()?.any(|a| a == delete) { return None; }
+    let event = ClientMessageEvent::new(32, win, protocols, [delete, x11rb::CURRENT_TIME, 0, 0, 0]);
+    conn.send_event(false, win, EventMask::NO_EVENT, event).ok()?.check().ok()
 }
 
 /// Bring a running Steam game back in front of Home: its card, its tile, a tap. Caller holds
@@ -1570,11 +1593,11 @@ pub(crate) fn show_if_open(id: Option<&str>, exec: &[String]) -> bool {
 }
 
 /// Let frozen groups run again, without showing them.
-fn thaw_hidden(groups: &[u32]) {
+pub(crate) fn thaw_hidden(groups: &[u32]) {
     for &group in groups {
         let frozen = crate::sync::lock_or_recover(&STOPPED, "switcher.STOPPED").iter().any(|f| f.group == group);
         if frozen && cont_group(group) {
-            tracing::info!("switcher: thawed hidden group {group} for a new launch");
+            tracing::info!("switcher: thawed hidden group {group}");
             crate::sync::lock_or_recover(&STOPPED, "switcher.STOPPED").retain(|f| f.group != group);
         }
     }

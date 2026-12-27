@@ -3,6 +3,7 @@
 // the "current child" (PWAs/native apps we spawned), the Steam exit watchdog (Steam's URI
 // handler returns immediately, so we poll registry.vdf), and the STEAM_GAME atom that drives
 // gamescope's focus-return path.
+use crate::switcher::Closing;
 use std::sync::Mutex;
 use tauri::Emitter;
 
@@ -74,7 +75,7 @@ pub fn return_home() -> bool {
     let groups = live_groups();
     let mut any = false;
     for pid in groups {
-        any |= signal_group(pid);
+        any |= close_app(pid);
     }
     // ...and then the apps LIVE_GROUPS can no longer see. A process group outlives its leader,
     // so a frozen app whose leader has been reaped is absent from the loop above while its
@@ -112,7 +113,7 @@ pub fn close_group(group: u32) -> bool {
     if let Some(game) = steam_game_of(group) {
         return close_steam_game(&game.appid);
     }
-    let ok = signal_group(group);
+    let ok = close_app(group);
     // The group is going away — its pgid must not linger in the switcher's freeze list,
     // where the exit hook's blanket SIGCONT could later hit a recycled pgid.
     crate::switcher::forget_stopped(group);
@@ -200,6 +201,45 @@ pub(crate) fn signal_group_verified(group: u32, sig: i32) -> bool {
 fn signal_group(pid: u32) -> bool {
     let _ = signal_group_verified(pid, libc::SIGCONT);
     signal_group_verified(pid, libc::SIGTERM)
+}
+
+/// How long a game that was asked to close may take before its processes are ended.
+const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// A game was asked to close: `end` it if it is still `running` after `CLOSE_GRACE`.
+///
+/// Games are asked first because Wine ends a Windows game on SIGTERM without the game hearing of
+/// it, so nothing would be saved. The request is what Alt+F4 does. A game that hangs, or wants to
+/// know if you are sure, gets the SIGTERM after all.
+fn end_after_grace(running: impl Fn() -> bool + Send + 'static, end: impl FnOnce() -> bool + Send + 'static) {
+    std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + CLOSE_GRACE;
+        while running() {
+            if std::time::Instant::now() >= deadline {
+                end();
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    });
+}
+
+/// Close one launched app: a game is asked first (`end_after_grace`), anything else gets SIGTERM
+/// at once, which browsers and desktop apps take as a request to quit.
+fn close_app(group: u32) -> bool {
+    let game = live_apps().into_iter().find(|a| a.group == group && a.game);
+    let asked = game.filter(|_| {
+        // Paused behind Home it would not hear the question. And what is still recorded as paused
+        // gets a SIGTERM from the switcher right after this.
+        crate::switcher::thaw_hidden(&[group]);
+        crate::switcher::ask_to_close(&Closing::Group(group))
+    });
+    let Some(app) = asked else { return signal_group(group) };
+    tracing::info!("watchdog: asked game group {group} to close");
+    // Its launcher or helpers can outlive the game's window; they are ended with the rest then.
+    let same_launch = move || live_apps().iter().any(|a| a.group == group && a.starttime == app.starttime);
+    end_after_grace(same_launch, move || signal_group(group));
+    true
 }
 
 /// Test-only stand-ins for the two halves of `watch_child`'s bookkeeping — registering a
@@ -465,8 +505,8 @@ fn follow_handoff(marker: &GameMarker, key: &str) {
     tracing::info!("watchdog: handed-off '{key}' exited");
 }
 
-/// SIGTERM every process of every handed-off game being followed, each verified against the
-/// start time read moments ago. The marker is inherited by the whole game tree (the launcher's
+/// Close every handed-off game being followed. It is asked first (`end_after_grace`), then every
+/// process of it gets SIGTERM, each verified against the start time read moments ago. The marker is inherited by the whole game tree (the launcher's
 /// wrapper, wine, the game) and never set on the launcher itself, so this ends the game and
 /// leaves the launcher running. Returns true if any signal landed.
 pub(crate) fn close_handoff_games() -> bool {
@@ -474,11 +514,22 @@ pub(crate) fn close_handoff_games() -> bool {
         .iter()
         .map(|(_, m)| m.clone())
         .collect();
+    let end = |pids: &[(u32, u64)]| {
+        pids.iter().fold(false, |any, &(pid, st)| signal_pid_verified(pid, st, libc::SIGTERM) | any)
+    };
     let mut any = false;
     for marker in markers {
-        for (pid, st) in marker_processes(&marker) {
-            any |= signal_pid_verified(pid, st, libc::SIGTERM);
+        let pids = marker_processes(&marker);
+        if !crate::switcher::ask_to_close(&Closing::Processes(&pids)) {
+            any |= end(&pids);
+            continue;
         }
+        tracing::info!("watchdog: asked a handed-off game to close");
+        any = true;
+        // Only the processes of now: the game may be started again meanwhile.
+        let now = pids.clone();
+        let running = move || now.iter().any(|&(pid, st)| proc_start_time(pid) == Some(st));
+        end_after_grace(running, move || end(&pids));
     }
     any
 }
@@ -750,31 +801,20 @@ pub(crate) fn close_steam_games() -> bool {
     watched.iter().fold(false, |any, appid| close_steam_game(appid) | any)
 }
 
-/// How long a game that was asked to close may take before its processes are ended.
-const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
-
 /// Close one Steam game: also what "Close" on its overview card does, there for a game started
 /// from Big Picture too, because the user pointed at it. False if nothing of it is running
 /// (still launching, or already gone).
 ///
-/// Its window is asked first, like with Alt+F4. Wine ends a Windows game on SIGTERM without the
-/// game hearing of it, so nothing would be saved. What has not closed after `CLOSE_GRACE` (it
-/// hangs, or wants to know if you are sure) gets the SIGTERM.
+/// Its window is asked first (`end_after_grace`).
 pub(crate) fn close_steam_game(appid: &str) -> bool {
     let game = steam_games().into_iter().find(|g| g.appid == appid);
-    let Some(game) = game.filter(crate::switcher::ask_game_to_close) else { return end_steam_game(appid) };
+    let asked = game.filter(|g| crate::switcher::ask_to_close(&Closing::Steam(g)));
+    let Some(game) = asked else { return end_steam_game(appid) };
     tracing::info!(appid, "watchdog: asked the Steam game to close");
-    std::thread::spawn(move || {
-        let deadline = std::time::Instant::now() + CLOSE_GRACE;
-        // This very run of it: the same game may be started again meanwhile.
-        while proc_start_time(game.reaper) == Some(game.starttime) {
-            if std::time::Instant::now() >= deadline {
-                end_steam_game(&game.appid);
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(200));
-        }
-    });
+    // This very run of it: the same game may be started again meanwhile.
+    let same_run = move || proc_start_time(game.reaper) == Some(game.starttime);
+    let appid = appid.to_string();
+    end_after_grace(same_run, move || end_steam_game(&appid));
     true
 }
 
