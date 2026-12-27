@@ -11,7 +11,7 @@ struct Cli {
 }
 
 #[derive(clap::Subcommand)]
-enum CliCommand {
+pub enum CliCommand {
     /// Capability probe: tier + GPU/KMS/Vulkan detection (human-readable + JSON)
     Probe,
     /// Scan the Steam library
@@ -296,10 +296,12 @@ fn doctor(clear_art_cache: bool) {
     println!("(network probes are separate on purpose: `omnideck mediasrv` tests the media server)");
 }
 
-/// Parse argv and run a headless subcommand if one was given. Returns true when a subcommand
-/// ran (the caller should exit instead of launching the GUI).
-pub fn handle() -> bool {
-    let Some(command) = Cli::parse().command else { return false };
+/// The headless subcommand in argv; None launches the GUI.
+pub fn parse() -> Option<CliCommand> {
+    Cli::parse().command
+}
+
+pub fn run(command: CliCommand) {
     match command {
         CliCommand::Probe => {
             let cap = crate::capability::probe();
@@ -373,7 +375,7 @@ pub fn handle() -> bool {
         CliCommand::Mediasrv => {
             let Some(srv) = crate::media_server::server() else {
                 println!("no media server configured (config [media_server] or shim pairing)");
-                return true;
+                return;
             };
             match tauri::async_runtime::block_on(srv.sections()) {
                 Err(e) => println!("sections FAILED: {e}"),
@@ -426,7 +428,6 @@ pub fn handle() -> bool {
             }
         }
     }
-    true
 }
 
 #[cfg(test)]

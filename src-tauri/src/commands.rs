@@ -709,9 +709,7 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
     // token is processed, so override args on a browser tile go through the same URL-only
     // guard as everything else; env is applied at spawn below.
     let cfg = id.as_ref().map(|_| config::load_or_create());
-    let overrides = id
-        .as_deref()
-        .and_then(|i| cfg.as_ref()?.launch_overrides.get(i).cloned());
+    let overrides = id.as_deref().and_then(|i| cfg.as_ref()?.launch_override(i).cloned());
     // A tile in the `games` category keeps VRR while in front (power_save.rs). The id may be
     // a per-launch key (`<tile id>#<seq>`, src/lib/launchId.ts); the tile id is before the `#`.
     let game = id.as_deref().and_then(|i| i.split('#').next()).is_some_and(|tile| {

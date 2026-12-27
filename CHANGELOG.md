@@ -403,6 +403,13 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **`[launch_overrides]` works for app tiles.** Extra arguments and environment were only applied to
+  imported games. The key is the tile's `id`, as in `[launch_overrides.retroarch]`.
+- **A typo on a token line of `config.toml`** no longer writes the token to the log.
+- **A linked `config.toml` whose target is missing** (a dotfiles folder that is not mounted yet) is
+  reported, and no longer replaced by a new default file.
+- **`omnideck logs` after midnight** shows the last log of the app again, not an empty file that the
+  command itself had just started. Subcommands no longer write to the log files.
 - **Guide on Home with no app open** no longer shows the red "Couldn't switch app". It says
   "No app is open"; the error is left for an open app that would not come forward.
 - **One `[[apps]]` entry without an `id`** no longer makes the whole `config.toml` unreadable (and

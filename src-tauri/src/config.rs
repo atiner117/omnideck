@@ -251,10 +251,13 @@ impl Settings {
 /// "per-game launch options"), hand-editable ("config is king"):
 ///
 /// ```toml
-/// [launch_overrides."app:retroarch"]
+/// [launch_overrides.retroarch]
 /// env = { MANGOHUD = "1" }
 /// args = ["--verbose"]
 /// ```
+///
+/// The key is the tile's `id` in `[[apps]]`; an imported game's has its store in front and
+/// needs quotes (`"lutris:12"`).
 ///
 /// `env` is applied to the spawned process, `args` are appended to the tile's argv —
 /// custom launchers and catalog apps only (launch_command). Steam titles don't go through
@@ -271,6 +274,14 @@ pub struct LaunchOverride {
     pub env: std::collections::BTreeMap<String, String>,
     /// Extra argv appended after the tile's own exec args.
     pub args: Vec<String>,
+}
+
+impl Config {
+    /// The `[launch_overrides]` entry for a tile. `id` may be a per-launch key
+    /// (`<tile id>#<seq>`, src/lib/launchId.ts).
+    pub fn launch_override(&self, id: &str) -> Option<&LaunchOverride> {
+        self.launch_overrides.get(id.split('#').next().unwrap_or(id))
+    }
 }
 
 impl LaunchOverride {
@@ -456,22 +467,31 @@ pub fn load_or_create() -> Config {
     }
 }
 
+/// "TOML parse error at line N, column M", and why. Never the error's own text: it quotes the
+/// line, which can be the one with a token, and the log is what goes into a bug report.
+fn parse_problem(e: &toml::de::Error) -> (String, String) {
+    let place = e.to_string().lines().next().unwrap_or("parse error").to_string();
+    (place, e.message().replace('\n', ", "))
+}
+
 /// The config in `path` and the text it was read from (empty if it could not be read).
 fn load_from(path: &Path) -> (Config, String) {
     let path_str = path.to_string_lossy().into_owned();
 
-    if path.exists() {
+    // A link whose target is missing (a dotfiles folder that is not mounted yet) is not a first
+    // run: the defaults would replace the link, and the real file would never be read again.
+    if fs::symlink_metadata(path).is_ok() {
         let read = fs::read_to_string(path);
         let mut cfg = match &read {
             Ok(text) => match toml::from_str::<Config>(text) {
                 Ok(c) => c,
                 Err(e) => {
                     // Don't clobber the user's file; report the error so the UI can warn instead
-                    // of looking like it ignored their edit. Full detail to the log, first line
-                    // (TOML's "parse error at line N, column M") to the toast.
-                    tracing::warn!("config.toml parse error — using defaults:\n{e}");
-                    let first = e.to_string().lines().next().unwrap_or("parse error").to_string();
-                    error_defaults(format!("config.toml: {first} — using defaults until fixed"))
+                    // of looking like it ignored their edit. The place goes to the toast, the
+                    // reason to the log as well.
+                    let (place, reason) = parse_problem(&e);
+                    tracing::warn!("config.toml: {place}: {reason} — using defaults");
+                    error_defaults(format!("config.toml: {place} — using defaults until fixed"))
                 }
             },
             Err(e) => {
@@ -1032,6 +1052,31 @@ accent = "#e50914"
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn a_typo_on_the_token_line_keeps_the_token_out_of_the_log() {
+        for line in ["\"0123abcdSECRET", "0123abcdSECRET", "SECRET", "'SECRET\"", "\"SECRET\" x"] {
+            let text = format!("[media_server]\ntoken = {line}\n");
+            let (place, reason) = super::parse_problem(&toml::from_str::<Config>(&text).err().expect(line));
+            assert!(place.contains("line 2"), "{place}");
+            assert!(!reason.is_empty() && !format!("{place}{reason}").contains("SECRET"), "{reason}");
+        }
+    }
+
+    /// The folder a linked config lives in is not mounted yet when the session starts.
+    #[test]
+    fn a_link_to_a_missing_config_is_reported_and_kept() {
+        let dir = scratch("dangling-link");
+        let (path, real) = (dir.join("config.toml"), dir.join("dotfiles.toml"));
+        std::os::unix::fs::symlink(&real, &path).unwrap();
+        let cfg = load_from(&path).0;
+        assert!(cfg.config_error.is_some() && cfg.settings.onboarded, "no first-run wizard");
+        assert!(!real.exists() && std::fs::symlink_metadata(&path).unwrap().file_type().is_symlink());
+
+        std::fs::write(&real, HAND_MADE).unwrap();
+        assert!(load_from(&path).0.config_error.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// LC-1 and LC-2: the page read the config at start (here: it was broken, so it holds the
     /// defaults), the file was edited since, and then something is starred, added and set.
     #[test]
@@ -1252,12 +1297,13 @@ accent = "#e50914"
     #[test]
     fn launch_overrides_parse_from_toml() {
         let text = r#"
-[launch_overrides."app:retroarch"]
+[launch_overrides.retroarch]
 env = { MANGOHUD = "1" }
 args = ["--verbose"]
 "#;
         let cfg: super::Config = toml::from_str(text).unwrap();
-        let ov = cfg.launch_overrides.get("app:retroarch").expect("override parsed");
+        assert!(cfg.launch_override("retroarch").is_some() && cfg.launch_override("retro#1").is_none());
+        let ov = cfg.launch_override("retroarch#7").expect("found by the id of one launch");
         assert_eq!(ov.env.get("MANGOHUD").map(String::as_str), Some("1"));
         assert_eq!(ov.args, vec!["--verbose".to_string()]);
         // Empty map stays out of the serialized default config (opt-in table).
