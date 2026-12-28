@@ -593,13 +593,21 @@
     else if (key === "power") openPower();
   }
   // numeric settings: also typeable via a real <input> while editing
+  // Escape (and the pad's East) leave a settings field without saving it: the blur that ends
+  // the edit fires `change`, which would otherwise save the very text being thrown away (FE-21).
+  let discardingEdit = false;
+  function discardEdit() {
+    discardingEdit = true;
+    try { (document.activeElement as HTMLElement | null)?.blur?.(); } finally { discardingEdit = false; }
+    settingsEditing = false;
+  }
   function setNum(d: NumDef, raw: number) {
-    if (!cfg || Number.isNaN(raw)) return;
+    if (!cfg || discardingEdit || Number.isNaN(raw)) return;
     patchSettings(d.set(normalizeNum(d, raw)));
   }
   // text settings (background image path, search URL)
   function setText(d: TextDef, raw: string) {
-    if (!cfg) return;
+    if (!cfg || discardingEdit) return;
     patchSettings(d.set(raw.trim()));
   }
   function onBgColor(e: Event) {
@@ -1259,6 +1267,9 @@
     },
   ];
   const topOverlay = () => OVERLAYS.find((o) => o.open());
+  // Behind an open dialog the page is inert: Tab and Shift+Tab cannot reach a tile, so Space
+  // cannot launch one while the dialog stays up (XF-10). Keys still reach the window's handler.
+  const covered = $derived(!!topOverlay());
 
   // Whether the key event under way repeats a held key (not `e.repeat`: see $lib/heldKeys). Noted
   // while capturing, so a press that the screensaver swallows to wake up is known here too.
@@ -1282,10 +1293,10 @@
     // A real <input>/<select> is focused (settings number field, custom-launcher form):
     // let it handle typing/arrows natively; only Enter/Escape blur out of it.
     if (isTyping()) {
-      if (e.key === "Enter" || e.key === "Escape") {
+      if (e.key === "Escape") { discardEdit(); formOpen = false; }
+      else if (e.key === "Enter") {
         (document.activeElement as HTMLElement)?.blur();
         settingsEditing = false;
-        if (e.key === "Escape") formOpen = false;
       }
       return;
     }
@@ -1480,7 +1491,7 @@
         if (p.code === "West") { favCurrent(); return; }
         if (p.code === "RightTrigger") { showInfo(); return; }
         if (p.code === "LeftTrigger" && npCard) { openNowPlaying(); return; } // L1 → Now Playing transport
-        if (p.code === "East") { settingsEditing = false; return; }
+        if (p.code === "East") { if (settingsEditing) discardEdit(); return; }
         if (p.code === "DPadLeft") holdStart(p.code, () => horiz(-1));
         else if (p.code === "DPadRight") holdStart(p.code, () => horiz(1));
         else if (p.code === "DPadUp") holdStart(p.code, () => moveItem(-1));
@@ -1576,7 +1587,7 @@
   {#if liveWallpaper === "waves" || liveWallpaper === "waves-plain"}<Waves {accent} concealed={wavesConcealed(liveWallpaper, { art: overlay?.kind === "art", imagery: hasImagery })} software={cap?.software_paint} />{/if}
   <div class="xbg-fade" class:dim={!hasImagery}></div>
 
-  <header>
+  <header inert={covered}>
     <div class="brand"><Icon name="mark" size="1.55em" />OMNIDECK</div>
     <div class="meta">
       <button class="badge gear" onclick={openSearch} title="Search (/)" aria-label="Search"><Icon name="search" /></button>
@@ -1588,7 +1599,7 @@
   </header>
 
   <!-- XMB cross -->
-  <div class="xmb">
+  <div class="xmb" inert={covered}>
     <div class="xcats" use:slide={catSel} style="transform: translate3d(calc(var(--axis) - {catSel + .5} * var(--cw)), 0, 0)">
       {#each CATEGORIES as c, i}
         <button class="xcat" class:sel={i === catSel} aria-current={i === catSel ? "true" : undefined} onclick={() => selectCategory(i)}>
@@ -1708,10 +1719,6 @@
       onsortswap={() => (catSort = catSort === "group" ? "alpha" : "group")}
       onclose={() => (catalogOpen = false)}
     />
-  {/if}
-
-  {#if helpOpen}
-    <HelpModal {inSession} onclose={() => (helpOpen = false)} />
   {/if}
 
   {#if mediaNav.open}
@@ -1837,6 +1844,10 @@
       accents={ACCENTS} accent={cfg.settings.accent ?? "#4cc2ff"} />
   {/if}
 
+  <!-- Help last: "?" opens it over the list dialogs, so it must be drawn above them (FE-17). -->
+  {#if helpOpen}
+    <HelpModal {inSession} onclose={() => (helpOpen = false)} />
+  {/if}
   {#if overscanOpen}
     <OverscanCalibration bind:this={overscanCal} pct={cfg?.settings?.overscan_pct ?? 0}
       onpreview={(p) => (overscanPreview = p)} onconfirm={overscanDone} oncancel={() => overscanDone(null)} />
@@ -1861,7 +1872,7 @@
     </div>
   {/if}
 
-  <footer>
+  <footer inert={covered}>
     {#if diagnostics}
       <button class="fpsbtn" title="Webview frames · click to reset" onclick={resetFpsStats}>{fps} fps · avg {fpsAvg} · lo {fpsLo > 999 ? "—" : fpsLo} · hi {fpsHi} · {cap?.tier ?? "?"}</button>
     {:else if catId !== "settings" && itemCount}
