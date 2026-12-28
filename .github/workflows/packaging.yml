@@ -12,12 +12,34 @@ name: packaging
 # real artifact. (No `tags:` trigger on purpose: combined with `paths:` filters GitHub
 # skips tag pushes of already-pushed commits — the post-tag push is the reliable hook.)
 
+# The paths are everything makepkg reads besides the sources CI builds anyway: the lockfiles it
+# installs from, the Tauri config it builds with and the files package() copies (PK-8).
 on:
   push:
     branches: [main]
-    paths: ['packaging/**', '.github/workflows/packaging.yml']
+    paths:
+      - 'packaging/**'
+      - '.github/workflows/packaging.yml'
+      - 'package.json'
+      - 'bun.lock'
+      - 'src-tauri/Cargo.toml'
+      - 'src-tauri/Cargo.lock'
+      - 'src-tauri/tauri.conf.json'
+      - 'src-tauri/icons/**'
+      - 'icon.svg'
+      - 'LICENSE'
   pull_request:
-    paths: ['packaging/**', '.github/workflows/packaging.yml']
+    paths:
+      - 'packaging/**'
+      - '.github/workflows/packaging.yml'
+      - 'package.json'
+      - 'bun.lock'
+      - 'src-tauri/Cargo.toml'
+      - 'src-tauri/Cargo.lock'
+      - 'src-tauri/tauri.conf.json'
+      - 'src-tauri/icons/**'
+      - 'icon.svg'
+      - 'LICENSE'
   workflow_dispatch:
 
 # Read-only token: no job writes to the repository or uses a secret (PK-15). Artifact uploads
