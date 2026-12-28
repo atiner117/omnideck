@@ -13,6 +13,9 @@ use webkit2gtk::WebViewExt;
 /// never hit one that is only busy: reading a big library after the start takes a second or two.
 const STUCK: Duration = Duration::from_secs(8);
 
+/// The page is gone and its next load is still to come. Whoever takes this loads it.
+static GONE: AtomicBool = AtomicBool::new(false);
+
 pub fn watch(app: &tauri::AppHandle) {
     let Some(win) = app.get_webview_window("main") else { return };
     let watched = win.with_webview(|webview| {
@@ -23,8 +26,9 @@ pub fn watch(app: &tauri::AppHandle) {
             crashes.set((count, Instant::now()));
             let wait = pause_before_reload(count);
             tracing::error!("webview: the page's process is gone ({why:?}); loading the page again in {wait:?}");
+            GONE.store(true, Ordering::SeqCst);
             let view = view.clone();
-            webkit2gtk::glib::timeout_add_local_once(wait, move || view.reload());
+            webkit2gtk::glib::timeout_add_local_once(wait, move || if GONE.swap(false, Ordering::SeqCst) { view.reload() });
         });
     });
     if let Err(e) = watched {
@@ -36,7 +40,8 @@ pub fn watch(app: &tauri::AppHandle) {
     }
 }
 
-/// The first reload at once. A page that dies again and again must not keep the machine busy.
+/// The first reload at once. A page that dies again and again must not keep the machine busy. A
+/// Guide press does not wait for this (`check`).
 fn pause_before_reload(crashes: u32) -> Duration {
     Duration::from_secs(match crashes {
         0 | 1 => 0,
@@ -50,6 +55,11 @@ fn check(app: &tauri::AppHandle) {
     /// The last question, true once it was answered.
     static ASKED: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
     let Some(win) = app.get_webview_window("main") else { return };
+    // Somebody is waiting for it now, maybe in an app without another way out. The next press works.
+    if GONE.swap(false, Ordering::SeqCst) {
+        let _ = win.with_webview(|webview| webview.inner().reload());
+        return;
+    }
     let answered = Arc::new(AtomicBool::new(false));
     {
         let mut asked = crate::sync::lock_or_recover(&ASKED, "webview.ASKED");
