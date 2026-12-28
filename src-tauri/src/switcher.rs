@@ -2976,8 +2976,10 @@ mod tests {
         use std::os::unix::process::CommandExt as _;
         let _serial = crate::sync::lock_or_recover(&REGISTRIES, "watchdog.TEST_REGISTRIES");
 
+        // `exec`: dash starts a command with vfork and sits in state 'D' until the child runs. A
+        // SIGSTOP in that instant holds both, but the leader then never reads 'T' (seen in CI).
         let mut leader = std::process::Command::new("sh")
-            .args(["-c", "sleep 30"])
+            .args(["-c", "exec sleep 30"])
             .process_group(0) // its own group, the way every launch spawns
             .spawn()
             .expect("spawn test group leader");

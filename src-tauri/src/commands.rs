@@ -388,6 +388,12 @@ pub async fn check_update(force: bool) -> Result<crate::update::UpdateInfo, Stri
     crate::update::check(force).await
 }
 
+/// An error of the page that nothing caught (src/lib/pageErrors.ts).
+#[tauri::command]
+pub fn page_error(message: String) {
+    tracing::error!("page: {}", message.chars().take(1500).collect::<String>());
+}
+
 /// Prepare the custom wallpaper: a display-sized, cached copy served over `omnideck://`
 /// (the frontend wraps the returned path in its `artUrl`). Returns None when the source is
 /// unreadable/undecodable — the frontend then falls back to the full-image `get_art` path,
