@@ -45,9 +45,7 @@ impl Aside {
         let Ok(Ok(tree)) = conn.query_tree(root).map(|c| c.reply()) else { return };
         self.game = game;
         for win in tree.children {
-            let shown = mapped.contains(&win) || conn.get_window_attributes(win).ok().and_then(|c| c.reply().ok())
-                .is_some_and(|a| a.map_state == MapState::VIEWABLE && a.class == WindowClass::INPUT_OUTPUT);
-            if win == game || !shown { continue; }
+            if win == game || !(mapped.contains(&win) || is_shown(conn, win)) { continue; }
             let own = number(conn, win, style, 0);
             self.others.push((win, own));
             let marked = own.unwrap_or(0) | WS_DISABLED;
@@ -57,16 +55,21 @@ impl Aside {
     }
 
     /// Wait until the game has been in front and not minimised for a moment. Wine answers within
-    /// 200 ms; a game that needs longer than `TICKS` gets no more help.
+    /// 200 ms; a game that needs longer than `TICKS` gets no more help. Nothing to wait for when
+    /// the game ends meanwhile, or when an app that was just started comes up.
     pub(crate) fn until_settled(self) {
         if self.others.is_empty() { return; }
         let mut calm = 0;
         for _ in 0..TICKS {
             std::thread::sleep(TICK);
-            let fine = with_x11(|conn, root| {
-                gamescope_focused_window(conn, root) == Some(self.game) && !is_minimised(conn, self.game)
-            });
-            calm = if fine == Some(true) { calm + 1 } else { 0 };
+            let look = with_x11(|conn, root| {
+                let front = gamescope_focused_window(conn, root);
+                let new = front.is_some_and(|w| w != self.game && !self.others.iter().any(|&(o, _)| o == w));
+                if new || !is_shown(conn, self.game) { return None; }
+                Some(front == Some(self.game) && !is_minimised(conn, self.game))
+            }).flatten();
+            let Some(fine) = look else { return };
+            calm = if fine { calm + 1 } else { 0 };
             if calm == CALM { return; }
         }
         tracing::info!("switcher: the Windows program did not restore its window in time");
@@ -79,6 +82,8 @@ impl Drop for Aside {
         with_x11(|conn, _| {
             let Some(style) = atom(conn, b"_WINE_HWND_STYLE") else { return };
             for &(win, own) in &self.others {
+                // Changed by Wine meanwhile: then it is right as it is.
+                if number(conn, win, style, 0) != Some(own.unwrap_or(0) | WS_DISABLED) { continue; }
                 let _ = match own {
                     Some(own) => conn.change_property32(PropMode::REPLACE, win, style, AtomEnum::CARDINAL, &[own]),
                     None => conn.delete_property(win, style),
@@ -114,6 +119,11 @@ fn is_exe(instance: Option<&str>) -> bool {
 fn is_minimised(conn: &RustConnection, win: Window) -> bool {
     let state = atom(conn, b"WM_STATE").and_then(|p| number(conn, win, p, 0));
     state == Some(ICONIC) || number(conn, win, AtomEnum::WM_HINTS.into(), 2) == Some(ICONIC)
+}
+
+fn is_shown(conn: &RustConnection, win: Window) -> bool {
+    conn.get_window_attributes(win).ok().and_then(|c| c.reply().ok())
+        .is_some_and(|a| a.map_state == MapState::VIEWABLE && a.class == WindowClass::INPUT_OUTPUT)
 }
 
 fn atom(conn: &RustConnection, name: &[u8]) -> Option<Atom> {
