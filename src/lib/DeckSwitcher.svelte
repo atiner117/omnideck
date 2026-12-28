@@ -42,7 +42,9 @@
 
 <div class="deck-scrim" role="button" tabindex="-1" aria-label="Dismiss task overview"
      onclick={onclose} onkeydown={(e) => { if (e.key === "Escape") onclose(); }}></div>
-<section class="deck" aria-label="Task overview">
+<!-- ARIA in HTML allows role=dialog on <section>; kept a section so `section.deck` selectors stay. -->
+<!-- svelte-ignore a11y_no_noninteractive_element_to_interactive_role -->
+<section class="deck" role="dialog" aria-modal="true" aria-label="Task overview">
   <h2>Recent apps</h2>
   <div class="deck-row">
     <div class="deck-card" class:sel={focus === 0}>
@@ -72,29 +74,32 @@
 </section>
 
 <style>
-  .deck-scrim { position: fixed; inset: 0; z-index: 40; background: rgba(3,5,11,0.78); border: 0; }
-  .deck { position: fixed; inset: 0; z-index: 41; display: flex; flex-direction: column;
+  /* Dark enough that List rows or an open dialog behind do not show through the hint line. */
+  .deck-scrim { position: fixed; inset: 0; z-index: 40; background: rgba(3,5,11,0.93); border: 0; }
+  /* --u is one 1080p pixel, so the overview grows with the screen (it stopped at 1080p sizes, a
+     15 px Close label on a 4K TV); never below today's size on a smaller window. */
+  .deck { --u: calc(max(1px, min(100vh / 1080, 100vw / 1920)) * var(--scale)); position: fixed; inset: 0; z-index: 41; display: flex; flex-direction: column;
     align-items: center; justify-content: center; gap: 22px; pointer-events: none; color: #e7ecf6; }
-  h2 { margin: 0; font-size: calc(25px * var(--scale)); font-weight: 650; }
-  .deck-row { display: flex; gap: 22px; padding: 22px 6vw; max-width: 100vw; overflow-x: auto;
+  h2 { margin: 0; font-size: calc(25 * var(--u)); font-weight: 650; }
+  .deck-row { display: flex; gap: 22px; padding: 22px 6vw; max-width: 100%; box-sizing: border-box; overflow-x: auto; /* FE-18: 100vw + padding ran off screen */
     align-items: center; pointer-events: auto; scrollbar-width: thin; }
   .deck-card { position: relative; flex: 0 0 auto; }
   .deck-open { display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 14px; width: calc(240px * var(--scale)); height: calc(150px * var(--scale));
+    gap: 14px; width: calc(240 * var(--u)); height: calc(150 * var(--u));
     border-radius: 18px; border: 2px solid rgba(255,255,255,0.25);
     background: linear-gradient(160deg, #141a26, #0c1119); color: #e7ecf6; cursor: pointer;
     transition: transform .16s cubic-bezier(.2,.7,.2,1), border-color .16s, box-shadow .16s; }
   .deck-card.sel .deck-open, .deck-open:focus-visible { transform: translateY(-8px) scale(1.03); border-color: var(--accent);
     box-shadow: 0 12px 36px color-mix(in srgb, var(--accent) 40%, transparent); outline: 2px solid var(--accent); outline-offset: 3px; }
-  .deck-icon { font-size: calc(46px * var(--scale)); line-height: 1; }
-  .deck-name { font-size: calc(17px * var(--scale)); font-weight: 600; max-width: 90%;
+  .deck-icon { font-size: calc(46 * var(--u)); line-height: 1; }
+  .deck-name { font-size: calc(17 * var(--u)); font-weight: 600; max-width: 90%;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .deck-x { position: absolute; top: -14px; right: -12px; min-width: 88px; min-height: 44px; padding: 0 10px;
-    border-radius: 22px; border: 2px solid rgba(255,255,255,0.5); background: #141a26;
-    color: #fff; cursor: pointer; font-size: 15px; font-weight: 600; }
+  .deck-x { position: absolute; top: -.6em; right: -.5em; min-width: 3.7em; min-height: 1.85em; padding: 0 .4em;
+    border-radius: .95em; border: 2px solid rgba(255,255,255,0.5); background: #141a26;
+    color: #fff; cursor: pointer; font-size: calc(15 * var(--u)); font-weight: 600; }
   .deck-x:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
   .deck-empty, .deck-hint { margin: 0; pointer-events: none; color: #c2cbdb; text-align: center;
-    font-size: calc(14px * var(--scale)); letter-spacing: .02em; }
+    font-size: calc(14 * var(--u)); letter-spacing: .02em; }
   .deck-hint { padding: 0 5vw; }
   @media (prefers-reduced-motion: reduce) {
     .deck-open { transition: none !important; }
