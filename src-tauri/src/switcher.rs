@@ -1232,7 +1232,8 @@ enum HideStart {
     NotOurs,
     /// An owned app is in front of a live Steam game. OmniDeck has to come to the front BEFORE
     /// the app is unmapped: unmapping first exposes whatever gamescope picks next, and the game
-    /// would flash up and get the focus and the pad for a moment.
+    /// would flash up and get the focus and the pad for a moment. Or a Windows game is in front,
+    /// which minimises itself when it loses the screen (see `aside`).
     GameBehind,
     /// Unmap the owned windows and settle on the deck.
     Unmap,
@@ -1400,7 +1401,10 @@ impl HideOps for XHide {
             let visible = visible_owned(conn, root, &crate::watchdog::live_groups());
             let front = foreground_group(conn, root, &visible);
             let on_deck = front.is_none() && deck_is_focused(conn, root);
-            let start = hide_start(front, on_deck, || steam_game_present(conn, root));
+            let start = hide_start(front, on_deck, || {
+                gamescope_focused_window(conn, root).is_some_and(|w| crate::aside::is_windows_program(conn, w))
+                    || steam_game_present(conn, root)
+            });
             match start {
                 HideStart::NotOurs => return HideUnmap::NotOurs,
                 HideStart::AlreadyHome => {
@@ -1427,6 +1431,7 @@ impl HideOps for XHide {
     }
 
     fn unmap_covered(&mut self, visible: Vec<(Window, u32)>, front: Option<u32>) -> HideUnmap {
+        if let Some(&(win, _)) = visible.last() { crate::aside::wait_until_minimised(win); } // was in front
         with_x11(|conn, _| unmap_all(conn, visible, front)).unwrap_or(HideUnmap::Done(false))
     }
 

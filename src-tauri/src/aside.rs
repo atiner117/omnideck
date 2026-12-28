@@ -40,8 +40,8 @@ impl Aside {
     /// `game` is about to be in front, `mapped` are the windows that get mapped with it. Does
     /// nothing unless `game` is a Windows program's window.
     pub(crate) fn make_room(&mut self, conn: &RustConnection, root: Window, game: Window, mapped: &[Window]) {
+        if !is_windows_program(conn, game) { return; }
         let Some(style) = atom(conn, b"_WINE_HWND_STYLE") else { return };
-        if number(conn, game, style, 0).is_none() && !is_exe(wm_instance(conn, game).as_deref()) { return; }
         let Ok(Ok(tree)) = conn.query_tree(root).map(|c| c.reply()) else { return };
         self.game = game;
         for win in tree.children {
@@ -87,6 +87,22 @@ impl Drop for Aside {
             let _ = conn.flush();
         });
     }
+}
+
+/// Give a Windows game that Home covers a moment to minimise itself. Its window must not be
+/// unmapped before that: Wine maps a window again to minimise it, so the game would come back.
+pub(crate) fn wait_until_minimised(game: Window) {
+    for _ in 0..8 {
+        let wait = with_x11(|conn, _| is_windows_program(conn, game) && !is_minimised(conn, game));
+        if wait != Some(true) { return; }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// Is `win` a window of Wine or Proton?
+pub(crate) fn is_windows_program(conn: &RustConnection, win: Window) -> bool {
+    let styled = atom(conn, b"_WINE_HWND_STYLE").and_then(|p| number(conn, win, p, 0)).is_some();
+    styled || is_exe(wm_instance(conn, win).as_deref())
 }
 
 /// Wine names a window after its program. Proton names it after the Steam game, but sets the style.
