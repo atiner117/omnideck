@@ -408,6 +408,10 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **Imported games and films are no longer at risk of being killed about nine seconds after they
+  start.** They were started from a worker thread that ends when idle, and Linux then ends every
+  program that asked to go down with its parent (gamescope's launch helper does). Everything the
+  user launches now starts from one thread that lasts as long as OmniDeck.
 - **Guide on Home with no app open** no longer shows the red "Couldn't switch app". It says
   "No app is open"; the error is left for an open app that would not come forward.
 - **One `[[apps]]` entry without an `id`** no longer makes the whole `config.toml` unreadable (and

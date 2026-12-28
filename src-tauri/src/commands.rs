@@ -273,10 +273,10 @@ fn launch_game_now(app: tauri::AppHandle, appid: String, name: Option<String>, i
     };
     // Steam's URI handler returns immediately, so the running game has no child handle
     // here; watch_steam_game polls for the game's reaper process to detect start/exit.
-    std::process::Command::new("steam")
-        .arg(format!("steam://rungameid/{appid}"))
-        .spawn()
-        .map_err(|e| spawn_error("steam", &e))?;
+    // When Steam isn't open yet, this very process becomes Steam.
+    let mut steam = std::process::Command::new("steam");
+    steam.arg(format!("steam://rungameid/{appid}"));
+    crate::proc::spawn_lasting(steam).map_err(|e| spawn_error("steam", &e))?;
     let _ = app.emit("app-launched", label.clone());
     watchdog::watch_steam_game(app, appid, label, id, guard);
     Ok(())
@@ -819,7 +819,7 @@ fn spawn_new(
             command.env(k, v);
         }
     }
-    let child = command.spawn().map_err(|e| spawn_error(cmd, &e))?;
+    let child = crate::proc::spawn_lasting(command).map_err(|e| spawn_error(cmd, &e))?;
     let name = if name.is_empty() { cmd.clone() } else { name };
     let group = child.id();
     watchdog::watch_child(app, child, exec, name, id, handoff, game);
