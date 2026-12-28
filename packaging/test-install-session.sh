@@ -79,7 +79,7 @@ check_advice cachyos "sudo tee $DROPIN"
 # 3. The r2d2 workaround: an /etc drop-in restores both dirs; /etc wins over /usr/lib.
 newroot r2d2
 put usr/lib/sddm/sddm.conf.d/general.conf '[Wayland]\nSessionDir=/usr/share/wayland-sessions\n'
-put etc/sddm.conf.d/zz-autologin.conf '[Autologin]\nUser=atiner\nSession=omnideck\n\n[Wayland]\nSessionDir=/usr/local/share/wayland-sessions,/usr/share/wayland-sessions\n'
+put etc/sddm.conf.d/zz-autologin.conf '[Autologin]\nUser=me\nSession=omnideck\n\n[Wayland]\nSessionDir=/usr/local/share/wayland-sessions,/usr/share/wayland-sessions\n'
 check r2d2 sessiondir "$L $U"
 check r2d2 link ""
 check r2d2 source /etc/sddm.conf.d/zz-autologin.conf
