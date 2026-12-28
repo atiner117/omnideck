@@ -674,6 +674,10 @@
     const app = apps.find((x) => x.id === tileId) ?? apps.find((x) => x.name === a.name);
     return app?.icon ?? "🎮";
   }
+  // An app that was still loading when the overview was opened came up over it. A press is meant
+  // for that app then, not for the overview: the first tap only closed it unseen, and a hold did
+  // nothing at all.
+  function overviewCovered() { return deckOpen && !deckBusy && !document.hasFocus(); }
   async function openDeck() {
     if (deckOpen || deckBusy) return;
     // The overview takes over: a held direction stops here instead of moving the rail behind it,
@@ -1463,6 +1467,7 @@
     }).then((u) => off.push(u));
     // A tap dismisses an open overview, otherwise toggles Home / last owned app.
     api.onGuideTap(() => {
+      if (overviewCovered()) deckOpen = false;
       if (deckOpen) closeDeck();
       else if (!deckBusy) api.switchApp().then((target) => {
         if (target === "home") goHome();
@@ -1471,7 +1476,7 @@
         else if (target === "unchanged") reportError("Couldn't switch app", "No supported app could be brought to the foreground.");
       }).catch((e) => reportError("Couldn't switch app", e));
     }).then((u) => off.push(u));
-    api.onGuideHold(() => { if (!deckOpen) openDeck(); }).then((u) => off.push(u));
+    api.onGuideHold(() => { if (overviewCovered()) deckOpen = false; openDeck(); }).then((u) => off.push(u));
     // MPRIS Now Playing is event-driven (backend zbus watcher). One initial fetch covers the
     // window between mount and the listener attaching; after that, `media-changed` pushes
     // every track/status change in ms (works for native players + browser PWAs).

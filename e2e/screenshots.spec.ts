@@ -216,6 +216,24 @@ test("Guide on Home with no app open is not an error", async ({ page }) => {
   await expect(page.locator(".toast")).toHaveCount(0); // and it goes away by itself
 });
 
+test("Guide in an app that came up over the overview is meant for the app", async ({ page }) => {
+  await boot(page, { inSession: true, liveApps: LIVE_APPS, switchResult: "home" });
+  const calls = (name: string) => page.evaluate((n) => window.__omnideckMock.calls.filter((c) => c === n).length, name);
+  const front = (deck: boolean) => page.evaluate((d) => { document.hasFocus = () => d; }, deck);
+  await emit(page, "guide-hold", null);
+  await expect(page.locator("section.deck")).toBeVisible();
+  await front(false); // the app that was still loading
+  await emit(page, "guide-hold", null);
+  await expect.poll(() => calls("deck_open")).toBe(2);
+  await front(true);
+  await expect(page.locator("section.deck")).toBeVisible();
+  await front(false);
+  await emit(page, "guide-tap", null);
+  await expect.poll(() => calls("switch_app")).toBe(1);
+  await expect(page.locator("section.deck")).toHaveCount(0);
+  expect(await calls("deck_cancel")).toBe(0);
+});
+
 test("Guide reports an open app that would not come forward", async ({ page }) => {
   await boot(page, { inSession: true, switchResult: "unchanged" });
   await emit(page, "guide-tap", null);
