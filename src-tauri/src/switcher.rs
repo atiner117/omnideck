@@ -12,7 +12,8 @@
 // video — kept burning real watts (~300 W measured) behind the dashboard. So on hide, any
 // hidden process group WITHOUT an active (uncorked) audio stream is SIGSTOPped, and every
 // stopped group is SIGCONTed on re-show; return_home() CONTs before TERM so close works on
-// frozen groups too. Music apps are never frozen — the audio check is the policy.
+// frozen groups too. Music apps are never frozen — the audio check is the policy. A film from the
+// Media Library is paused in its player first (film.rs), so it does not go on unseen.
 //
 // Ownership: only windows whose process belongs to one of our launched process groups
 // (watchdog::live_groups; every launch is a group leader), or descends from one, are ever
@@ -41,6 +42,7 @@ static HIDDEN: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 /// Most recently foregrounded owned groups, newest first. Intersect with live apps at use.
 static RECENT: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 fn remember_group(group: u32) {
+    crate::film::go_on(group);
     if let Some(f) = crate::sync::lock_or_recover(&FOREIGN, "switcher.FOREIGN").as_mut() {
         (f.newest, f.under_overview) = (false, false);
     }
@@ -1267,6 +1269,7 @@ impl HideOps for XHide {
         // Phase 3a (no lock): the audio probe (pactl, up to 3 s) runs OUTSIDE X11, so the
         // gamepad's front-ness polls never wait behind it.
         let mut candidates = freeze_candidates(visible, &[]);
+        candidates.iter().for_each(|&g| crate::film::wait(g));
         // SIGSTOP reaches a process group. An app that runs outside the one we launched (umu
         // gives a game a session of its own) would keep going while its launcher stands still.
         let outside = with_x11(|conn, _| visible.iter()

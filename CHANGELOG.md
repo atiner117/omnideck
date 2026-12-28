@@ -408,6 +408,9 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **A film from the Media Library waits while Home or the overview is in front.** It has sound, so it
+  went on like music does, and that part was missed. It goes on when it is in front again, unless it
+  was paused by hand.
 - **Guide on Home with no app open** no longer shows the red "Couldn't switch app". It says
   "No app is open"; the error is left for an open app that would not come forward.
 - **One `[[apps]]` entry without an `id`** no longer makes the whole `config.toml` unreadable (and

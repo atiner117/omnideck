@@ -19,6 +19,7 @@ mod cli;
 mod commands;
 mod config;
 mod config_edit;
+mod film;
 mod gamepad;
 mod gpu;
 mod heroic;
