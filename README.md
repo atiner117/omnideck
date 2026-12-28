@@ -120,7 +120,9 @@ profiles when the hardware can handle it.
   are silent with no error anywhere. `omnideck probe` lists it under *diagnostics* if missing.
 - Optional: `gamescope` (for the 10-foot **session** — install it with
   `packaging/install-session.sh`, which runs a *plain* gamescope session; no
-  `gamescope-session-plus` required); `cage` (media-kiosk tier on GPU-less hosts);
+  `gamescope-session-plus` required; from the package it is
+  `/usr/share/omnideck/install-session.sh`); `cage` (media-kiosk tier on GPU-less hosts);
+  `vapoursynth-plugin-mvtools` (the `smooth` interpolation step of `F4` in mpv);
   `xorg-xprop` (needed inside a gamescope session). Now Playing titles come straight
   from MPRIS over D-Bus — `playerctl` is no longer needed.
 
