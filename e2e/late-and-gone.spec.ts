@@ -175,3 +175,27 @@ test("a page that goes away before its listeners answer leaves none behind (XF-2
   await page.waitForTimeout(2000); // the copy's listen() calls have answered
   expect(await emit(page, "app-exited", "nothing-that-runs")).toBe(once);
 });
+
+test("retrying a failed library keeps the settings on screen (XF-9)", async ({ page }) => {
+  await boot(page, { failing: { get_library: "steam: libraryfolders.vdf unreadable" } });
+  await expect(page.locator(".boot-errors")).toBeVisible();
+  const before = await page.evaluate(() => document.documentElement.dataset.theme);
+  await page.keyboard.press("p");
+  const focused = page.locator(".xitem.focused .xname");
+  for (let i = 0; i < 40 && !((await focused.textContent()) ?? "").trimStart().startsWith("Theme"); i++) await page.keyboard.press("ArrowDown");
+  await expect(focused).toContainText("Theme");
+  await page.keyboard.press("Enter"); // the mock drops the save: the file still has the old theme
+  const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
+  await expect.poll(theme).not.toBe(before);
+  const chosen = await theme();
+  const configReads = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c === "get_config").length);
+  const libraryReads = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c === "get_library").length);
+  const reads = await configReads(); // the page's and the screensaver's
+  await page.evaluate(() => { delete window.__omnideckMock.backend.failing; });
+  await page.keyboard.press("F5");
+  await expect(page.locator(".boot-errors")).toHaveCount(0);
+  expect(await libraryReads()).toBe(2);
+  expect(await configReads()).toBe(reads);
+  await page.waitForTimeout(300);
+  expect(await theme()).toBe(chosen);
+});

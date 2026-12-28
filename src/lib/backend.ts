@@ -60,6 +60,8 @@ function save<T>(command: string, args: Record<string, unknown>): Promise<T> {
   lastSave = saved.catch(() => {});
   return saved;
 }
+/** Resolves once every config write sent so far has finished, failed ones included. */
+export const writesSettled = (): Promise<void> => lastSave.then(() => {});
 export const saveSettings = (patch: Partial<Settings>) => save<void>("save_settings", { patch });
 export const saveAppearance = (appearance: Appearance) => save<void>("save_appearance", { appearance });
 /** Add or remove a tile; resolves to the tiles now in the file, hand-made ones included. */

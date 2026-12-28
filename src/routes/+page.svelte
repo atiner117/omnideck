@@ -1386,6 +1386,9 @@
       setBootError("config", `Couldn't load settings: ${e}`);
       return; // no cfg — don't load the library into a half-initialized state
     }
+    await loadLibrary();
+  }
+  async function loadLibrary() {
     // Art loads lazily per windowed row (see the winItems $effect), not per game here.
     try {
       const lib = await api.getLibrary();
@@ -1395,11 +1398,15 @@
       setBootError("library", `Library error: ${e}`);
     }
   }
-  /** Re-run the boot loaders that are currently in an error state (the panel's Retry). */
+  /** Re-run the boot loaders that are currently in an error state (the panel's Retry). A library
+   *  error retries the library only: reading the config again put the file's copy over the
+   *  settings on screen, a change still being saved included (XF-9). A config retry reads it
+   *  only after the writes already sent have landed. */
   function retryBoot() {
     if (bootErrors.capability) loadCapability();
     if (bootErrors.catalog) loadCatalog();
-    if (bootErrors.config || bootErrors.library) loadConfigAndLibrary();
+    if (bootErrors.config) api.writesSettled().then(loadConfigAndLibrary);
+    else if (bootErrors.library) loadLibrary();
   }
 
   $effect(() => {
