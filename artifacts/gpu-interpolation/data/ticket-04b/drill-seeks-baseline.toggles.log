@@ -1,5 +1,0 @@
-[   0.129][d][cplayer] Run command: vf, flags=64, args=[operation="append", value="@tvinterp:vapoursynth=file=~/.config/jellyfin-mpv-shim/tv-profiles/tv-interpolate.vpy:user-data=smooth-1080p288"]
-[   3.416][d][cplayer] Run command: vf, flags=64, args=[operation="remove", value="@tvinterp"]
-[   3.852][d][cplayer] Run command: vf, flags=64, args=[operation="append", value="@tvinterp:vapoursynth=file=~/.config/jellyfin-mpv-shim/tv-profiles/tv-interpolate.vpy:user-data=smooth-1080p288"]
-[  19.142][i][cplayer] Exiting... (Quit)
-[  19.142][d][prefix_tv_toggles] Destroying client handle...
