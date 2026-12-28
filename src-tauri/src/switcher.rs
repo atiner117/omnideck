@@ -381,7 +381,9 @@ fn visible_owned(
     let mut visible = Vec::new();
     for &win in &tree.children {
         let Ok(Ok(attrs)) = conn.get_window_attributes(win).map(|c| c.reply()) else { continue };
-        if attrs.map_state != MapState::VIEWABLE {
+        // An input-only window shows nothing. Wine keeps the mouse inside a game with one; hidden and
+        // shown along with the game, it was sometimes taken for the game's own window.
+        if attrs.map_state != MapState::VIEWABLE || attrs.class == WindowClass::INPUT_ONLY {
             continue;
         }
         if is_steam_window(conn, win, steam_game) {
