@@ -5,7 +5,7 @@
  * "per-game launch options"), hand-editable ("config is king"):
  *
  * ```toml
- * [launch_overrides."app:retroarch"]
+ * [launch_overrides."retroarch"]
  * env = { MANGOHUD = "1" }
  * args = ["--verbose"]
  * ```
