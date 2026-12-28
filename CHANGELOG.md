@@ -484,7 +484,8 @@ All notable changes to OmniDeck are documented here. Format follows
   most. If the system refuses to restart or shut down, nothing is closed.
 - **A game is paused while Home is in front of it**, a second after you left it: a Steam game, one from
   Lutris or Heroic, and a `games` tile. All of it stands still, sound too, and goes on when you come back
-  or close it. A game that is played online loses its connection if you stay away for long. Not paused:
+  or close it. One that is just quitting is left to finish.
+  A game that is played online loses its connection if you stay away for long. Not paused:
   Moonlight, Steam Link and web pages, which only show a game that runs somewhere else.
 - **Windows games that minimise themselves come back** (older ones, with Direct3D 9 in exclusive
   fullscreen): with gamescope 3.17.3, Guide showed Home and the way back failed, Home was in front again
