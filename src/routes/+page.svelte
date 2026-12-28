@@ -1756,7 +1756,7 @@
     --border: #2c3a5c;        /* default hairline border */
     --text-muted: #9fb0c8;    /* secondary text */
     --text-soft: #cdd7e6;     /* soft light text */
-    --text-label: #6b7790;    /* uppercase captions / labels */
+    --text-label: #848ea3;    /* uppercase captions / labels; 4.5:1 on a focused row (FE-25) */
     --text-dim: #7e8aa0;      /* dim state text */
     --danger: #c0392b;        /* error / destructive */
   }
