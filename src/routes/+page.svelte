@@ -621,6 +621,7 @@
     onplay: playMedia,
   });
   function playMedia(id: string, name: string, startSecs?: number) {
+    lastFilm = ++starts;
     status = startSecs ? `▶ ${name} (resuming)…` : `▶ ${name}…`;
     // The backend mints the per-LAUNCH key (media-<id>#<seq>) — keying the card on the
     // item id let a replay of the same item share a key, and the first instance's exit
@@ -633,6 +634,9 @@
 
   // The episode after the one that was just watched to its end: offered, never started by itself.
   let nextUp = $state<MediaItem | null>(null);
+  // Whoever started something else since has moved on, and would find the question behind it an
+  // evening later.
+  let starts = 0, lastFilm = 0;
   function playNext() {
     const n = nextUp;
     nextUp = null;
@@ -725,7 +729,7 @@
   async function launchTile(t: Tile) {
     if (t.kind === "app" && t.app.id === "media-library") { mediaNav.openLibrary(); return; }
     if (launchBusy) return;
-    launchBusy = true;
+    starts++; launchBusy = true;
     later(() => (launchBusy = false), 1500);
     const name = t.kind === "game" ? t.game.name : t.app.name;
     // A UNIQUE per-launch id (not the tile id) — see $lib/launchId for the format contract.
@@ -1340,8 +1344,8 @@
       // dismissal remains explicit and can restore a leaderless stopped survivor if needed.
       if (deckOpen) api.deckList().then((a) => { deckApps = a; deckFocus = clamp(deckFocus, 0, a.length); }).catch(() => {});
     }).then((u) => off.push(u));
-    // Not over something the user opened meanwhile.
-    api.onMediaNext((e) => { if (!topOverlay()) { holdStop(); nextUp = e.payload; } }).then((u) => off.push(u));
+    // Not over something the user opened meanwhile, nor behind something they started.
+    api.onMediaNext((e) => { if (!topOverlay() && starts === lastFilm) { holdStop(); nextUp = e.payload; } }).then((u) => off.push(u));
     // A tap dismisses an open overview, otherwise toggles Home / last owned app.
     api.onGuideTap(() => {
       if (deckOpen) closeDeck();

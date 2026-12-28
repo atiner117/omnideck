@@ -442,6 +442,15 @@ test("the next episode is offered after one has ended, and plays only when asked
   await page.keyboard.press("/");
   await emit(page, "media-next", next);
   await expect(dialog).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await emit(page, "media-next", next);
+  await expect(dialog).toHaveCount(1);
+  await press("East");
+  // Nor behind something that was started after the film.
+  await press("South");
+  await emit(page, "media-next", next);
+  await page.waitForTimeout(200);
+  await expect(dialog).toHaveCount(0);
 });
 
 test("the Media Library tile can be pinned to Home and opened from there (XF-15)", async ({ page }) => {
