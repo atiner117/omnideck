@@ -425,6 +425,12 @@ All notable changes to OmniDeck are documented here. Format follows
   401. It now sends `Authorization: MediaBrowser Token="…"`, which 10.x accepts too.
 - **A Jellyfin API key works**: a key belongs to no user, so `[media_server]` has a new `user_id`
   for it. Without one, the error now says so instead of a bare HTTP 400.
+- **Home comes back when its page crashes or hangs**: WebKit draws the page in a process of its
+  own. When that died, Home kept its last picture and nothing worked any more, Guide neither: who
+  was in an app stayed there until the session was restarted. The page is loaded again now, at
+  once after a crash, and after 8 seconds without an answer to a Guide press. The part that reads the
+  controller starts again too if it ever fails, and an error of the page is written to the log
+  (`omnideck logs`), where before nothing of it was left.
 - **A Jellyfin behind an http to https redirect works**: redirects on the same host are followed
   with the login, for marking as watched as well. A redirect to another host, or from https down
   to http, is refused, so the login never goes there.

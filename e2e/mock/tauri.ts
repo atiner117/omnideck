@@ -63,6 +63,7 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       get_catalog: () => be.catalog,
       in_gamescope_session: () => be.inSession,
       check_update: () => be.update,
+      page_error: accept,
 
       // --- art & icons (see the header note on omnideck:// and favicons) ---
       get_art: (a: { path: string }) => be.art[a.path] ?? null,
