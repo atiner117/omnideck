@@ -674,6 +674,7 @@
   let deckApps = $state<LiveApp[]>([]);
   let deckFocus = $state(0);
   let deckBusy = false;
+  let deckGen = 0; // which overview a deck_list reply belongs to (XF-18)
   // An app's launcher icon/emoji for its card, matched by launch id then name (games show 🎮).
   function deckIcon(a: LiveApp): string {
     // Launch ids are `tileId#seq` ($lib/launchId) — match the tile id, then fall back to name.
@@ -689,6 +690,7 @@
     holdStop();
     npOpen = false;
     deckBusy = true;
+    deckGen++; // a refresh still out for an earlier overview is not for this one
     try {
       deckApps = await api.deckOpen(); // backend owns MRU ordering; do not sort by card index
       deckFocus = deckApps.length ? 1 : 0;
@@ -1438,7 +1440,11 @@
       // Keep the overview honest if an app dies. Even with no cards left, keep Home visible;
       // dismissal remains explicit and can restore a leaderless stopped survivor if needed.
       // The selection stays on the same app (FE-5), not on whatever card took its slot.
+      // Only the newest refresh of this same overview may write: a reply that arrives after the
+      // overview was dismissed and opened again put exited apps back on the new one (XF-18).
+      const gen = ++deckGen;
       if (deckOpen) api.deckList().then((a) => {
+        if (!deckOpen || gen !== deckGen) return;
         const sel = deckFocus > 0 ? deckApps[deckFocus - 1]?.group : undefined;
         const i = sel === undefined ? -1 : a.findIndex((x) => x.group === sel);
         deckApps = a;
@@ -1467,9 +1473,17 @@
     api.onMediaChanged((e) => applyMedia(e.payload)).then((u) => off.push(u));
     api.onGamepad((e) => {
       const p = e.payload;
+      // A pad that goes away sends no release, so a held direction would repeat forever. This
+      // comes before the wake below: it is no press of a user, and with the screen dimmed the
+      // wake swallowed it and the cursor kept moving after the pad was gone (XF-21).
+      if (p.kind === "disconnected") { holdStop(); return; }
       // A press on a blanked screen only wakes it; it must not launch the tile underneath.
       if (padWake() && p.kind !== "button_released") {
-        if (p.kind === "axis_changed") stickWoke.set(p.code, { last: Math.abs(p.value), at: performance.now() });
+        if (p.kind === "axis_changed") {
+          stickWoke.set(p.code, { last: Math.abs(p.value), at: performance.now() });
+          // A stick let go while dimmed: whatever it was repeating stops, like on a lit screen.
+          if (Math.abs(p.value) < 0.25) holdStop();
+        }
         return;
       }
       // A stick push sends a run of axis events: only the first one woke the screen, and the next
@@ -1482,7 +1496,6 @@
         if (woke.last < 0.25 && now - woke.at >= 150) stickWoke.delete(p.code);
         else { woke.last = Math.abs(p.value); woke.at = now; return; }
       }
-      if (p.kind === "disconnected") { holdStop(); return; } // no release follows: a held direction would repeat forever
       if (p.kind === "button_pressed") {
         const ov = topOverlay();
         if (ov) { ov.pad(p.code); return; }
@@ -1561,7 +1574,12 @@
         .then((p) => p ? artUrl(p) : api.getArt(path))
         .then((d) => { if (seq === bgSeq) bgImageUrl = d ?? ""; })
         .catch((e) => { if (seq === bgSeq) bgImageUrl = ""; console.debug("[omnideck] bg image load failed", e); });
-    } else { bgImageUrl = ""; }
+    } else {
+      // A request still out for the previous path loses its say too: clearing the path while
+      // it was being prepared brought the old wallpaper back when it returned (XF-20).
+      ++bgSeq;
+      bgImageUrl = "";
+    }
   });
   // Ambient pad follows its settings; idempotent, so this is safe to run on every change. It is
   // music for the menu only: it played on under every game and film (FE-15), so it also needs

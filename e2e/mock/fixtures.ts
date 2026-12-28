@@ -56,6 +56,10 @@ export type Backend = {
   failing?: Record<string, string>;
   /** How long `deck_open` takes, in ms (the backend hides the apps first). */
   deckOpenMs?: number;
+  /** How long `deck_list` takes, in ms; it answers with the apps live when it was asked. */
+  deckListMs?: number;
+  /** How long `bg_image` takes, in ms; it then answers with a prepared file for the path. */
+  bgImageMs?: number;
 };
 
 const app = (

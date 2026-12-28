@@ -66,7 +66,7 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
 
       // --- art & icons (see the header note on omnideck:// and favicons) ---
       get_art: (a: { path: string }) => be.art[a.path] ?? null,
-      bg_image: () => null,
+      bg_image: (a: { path: string }) => (be.bgImageMs ? new Promise((r) => setTimeout(() => r(`${a.path}.prepared.jpg`), be.bgImageMs)) : null),
       grid_art: () => null,
       grid_art_for: () => null,
       app_icon: (a: { url: string }) => be.appIcons[a.url] ?? null,
@@ -106,7 +106,7 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
 
       // --- deck switcher ---
       deck_open: () => (be.deckOpenMs ? new Promise((r) => setTimeout(() => r(be.liveApps), be.deckOpenMs)) : be.liveApps),
-      deck_list: () => be.liveApps,
+      deck_list: () => { const now = be.liveApps; return be.deckListMs ? new Promise((r) => setTimeout(() => r(now), be.deckListMs)) : now; },
       deck_show: accept,
       deck_close: accept,
       deck_cancel: () => true,
