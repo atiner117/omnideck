@@ -249,9 +249,16 @@ url = "http://jellyfin.home:8096"       # a redirect to https on the same host i
 token = ""                              # a user's access token, or an API key (Dashboard → API Keys)
 user_id = ""                            # only with an API key: whose library to show, the userId=
                                         # in the address bar under Dashboard → Users → (user)
+prefer_mpv = true                       # play in mpv even if jellyfinmediaplayer is installed
 ```
 
 `omnideck mediasrv` tells you whether the login works.
+
+With `kind` set, `prefer_mpv` decides the player: without it, an installed `jellyfinmediaplayer`
+gets the film instead of mpv. When mpv plays, OmniDeck reports to the server like any Jellyfin
+client: start, the position every 10 seconds and on pause, and where you stopped. That is what
+moves Continue Watching and sets the watched mark (the server's own rule: past 90% counts as
+watched). With an API key instead of a user's token the server may not keep these reports.
 
 Debug helpers (headless, no window): `omnideck probe`, `scan`, `config`,
 `catalog`, `gridart <appid>`, `media`, `mediasrv`, `watched <id> [--un]`, `mpvprofiles`,
@@ -267,7 +274,7 @@ Every network connection OmniDeck can make, with the setting that controls it:
 
 | Connection | When | Who sees what | Control |
 |---|---|---|---|
-| **Your media server** (Jellyfin) | Only once you configure `[media_server]` (or have paired `jellyfin-mpv-shim`, whose pairing is reused) | Your own server sees browse/play/artwork requests | Off until configured |
+| **Your media server** (Jellyfin) | Only once you configure `[media_server]` (or have paired `jellyfin-mpv-shim`, whose pairing is reused) | Your own server sees browse/play/artwork requests, and what you watch in mpv and where you stopped | Off until configured |
 | **Sites and apps you launch** | When you open a tile (Netflix, YouTube, a SearXNG search, …) | That site, in the browser/app you launched | You choose what to open |
 | **Web-tile icons** | When a web tile without a cached icon is shown | `icons.duckduckgo.com` and the site itself learn the tile's domain | `fetch_remote_icons`, **off by default** (Settings → Privacy → *Fetch site icons*) |
 | **Update check** | Never, in this build: the check exists but nothing in the app runs it yet | `api.github.com` would see your IP and that you run OmniDeck | `check_updates`, **off by default** (Settings → Privacy → *Update checks*), is the opt-in an automatic check must honour |
