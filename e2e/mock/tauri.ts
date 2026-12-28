@@ -76,7 +76,11 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       // --- launching ---
       launch_game: accept,
       launch_library_game: accept,
-      launch_command: accept,
+      launch_command: (a: { id?: string }) => {
+        // The backend's exit watcher runs before the command returns: its event can come first.
+        if (be.exitsAtOnce && a.id) w.__omnideckMock.emit("app-exited", a.id);
+        return null;
+      },
       game_properties: accept,
       close_current_app: () => false,
       switch_app: () => be.switchResult,

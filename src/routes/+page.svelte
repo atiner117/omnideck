@@ -662,7 +662,7 @@
       // item id let a replay of the same item share a key, and the first instance's exit
       // then cleared the card of the one still playing.
       api.mediaPlay(id, name, startSecs)
-        .then((key) => { nowList = [{ id: key, kind: "app", name, category: "video" }, ...nowList.filter((e) => e.id !== key)].slice(0, 3); })
+        .then((key) => addNowCard({ id: key, kind: "app", name, category: "video" }))
         .catch((e) => reportError("Playback failed", e));
       later(() => (status = ""), 3500);
     },
@@ -757,6 +757,19 @@
   // One launch at a time: a held/bounced button (or two input paths reacting to the same
   // press) fired launchTile several times per press on the couch box, and every repeat was
   // a fresh steam:// / spawn. The backend dedupes Steam games too; this keeps commands honest.
+  // Launch ids whose exit came before their launch had answered: a command that ends at once, or
+  // a single-instance app's helper. Its card was added after its only exit event and stayed for
+  // good (XF-19). Ids are unique per launch, so a kept id never matches a later one.
+  const exitedEarly = new Set<string>();
+  function exitedBeforeCard(id: string) {
+    exitedEarly.add(id);
+    if (exitedEarly.size > 50) exitedEarly.delete(exitedEarly.values().next().value as string);
+  }
+  /** Put a launch's card up front, unless it has already exited. */
+  function addNowCard(card: NowEntry) {
+    if (exitedEarly.delete(card.id)) return;
+    nowList = [card, ...nowList.filter((e) => e.id !== card.id)].slice(0, 3);
+  }
   let launchBusy = false;
   async function launchTile(t: Tile) {
     if (t.kind === "app" && t.app.id === "media-library") { mediaNav.openLibrary(); return; }
@@ -776,7 +789,7 @@
         else await api.launchLibraryGame(t.game.id, name, id);
       }
       else { status = `▶ ${name}…`; await api.launchCommand(t.app.exec, name, id); recordRecentApp(t.app.id); }
-      nowList = [{ id, kind: t.kind, name, category }, ...nowList.filter((e) => e.id !== id)].slice(0, 3);
+      addNowCard({ id, kind: t.kind, name, category });
     } catch (e) {
       // A toast that goes away, in the error colour: the status line kept "launch error: ..." on
       // screen until something replaced it (FE-10). The backend's reason is part of it.
@@ -1436,6 +1449,7 @@
     // the process/game exits — correlate by the launch id (the tile id), not the display name.
     api.onAppExited((e) => {
       const id = String(e.payload ?? "");
+      if (!nowList.some((x) => x.id === id)) exitedBeforeCard(id);
       nowList = nowList.filter((x) => x.id !== id);
       // Keep the overview honest if an app dies. Even with no cards left, keep Home visible;
       // dismissal remains explicit and can restore a leaderless stopped survivor if needed.

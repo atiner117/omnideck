@@ -61,3 +61,14 @@ test("a pad that goes away while the screen is dimmed stops the held direction (
   await page.clock.runFor(2000);
   expect(await at()).toBe(after);
 });
+
+test("an app that ends before its launch has answered leaves no card behind (XF-19)", async ({ page }) => {
+  await boot(page, { exitsAtOnce: true });
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight"); // Games -> Movies & TV -> Music -> Apps
+  await page.keyboard.press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c === "launch_command").length)).toBe(1);
+  await page.waitForTimeout(500);
+  await expect(page.locator(".nowplaying")).toHaveCount(0);
+});

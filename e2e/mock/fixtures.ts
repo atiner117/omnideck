@@ -60,6 +60,8 @@ export type Backend = {
   deckListMs?: number;
   /** How long `bg_image` takes, in ms; it then answers with a prepared file for the path. */
   bgImageMs?: number;
+  /** `launch_command` starts something that ends before the launch has answered. */
+  exitsAtOnce?: boolean;
 };
 
 const app = (
