@@ -1277,8 +1277,11 @@
     // in "Restart?" restarted the computer, and Enter on the info sheet's ✕ launched the game.
     // Only keyboard focus (:focus-visible): a mouse click also focuses a button in Chromium, and
     // that row must not keep catching Enter after the pad cursor has moved on.
+    // Not for list rows and on-screen keys: they have a cursor of their own, and a row clicked
+    // with the mouse turns :focus-visible at the next arrow key while the cursor moves on.
     const btn = e.target instanceof HTMLButtonElement ? e.target : null;
-    if (e.key === "Enter" && btn?.matches(":focus-visible") && btn.closest('[role="dialog"]')) return;
+    const ownCursor = btn?.matches("[data-cat], [data-sr], [data-med], .oskkey");
+    if (e.key === "Enter" && btn?.matches(":focus-visible") && !ownCursor && btn.closest('[role="dialog"]')) return;
     // A real <input>/<select> is focused (settings number field, custom-launcher form):
     // let it handle typing/arrows natively; only Enter/Escape blur out of it.
     if (isTyping()) {
