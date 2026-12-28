@@ -111,7 +111,8 @@ All notable changes to OmniDeck are documented here. Format follows
   gating locked categories. Hashing runs on the blocking pool, so the deliberately-slow
   verify never janks the UI or the gamepad thread. The module header states the threat model
   plainly: **deterrence, not access control**.
-- **Update check** (`update.rs`, `settings.check_updates`, default on): a check-only probe of
+- **Update check** (`update.rs`, `settings.check_updates`, off by default; nothing runs the check
+  yet, the setting only records the choice): a check-only probe of
   the GitHub latest-release API compares the newest published tag against the running
   version, caches the answer for the process lifetime (the unauthenticated API allows
   60 req/hr; a manual "check now" bypasses the cache), and never proposes a draft or
@@ -126,8 +127,8 @@ All notable changes to OmniDeck are documented here. Format follows
   through `launch_command` (custom launchers and catalog apps). Steam titles hand off to the
   Steam client, so their options belong in Steam's own Launch Options. Hand-editable for now
   ("config is king"); an empty map serializes to nothing, so generated configs stay clean.
-- **`[input]` config**: `guide_hold_ms` — the Guide long-hold-to-close threshold, clamped
-  200–5000 ms (below 200 every tap reads as "close"; above 5000 the hold reads as broken) —
+- **`[input]` config**: `guide_hold_ms` — how long Guide is held to open the overview, clamped
+  200–5000 ms (below 200 every tap reads as a hold; above 5000 the hold reads as broken) —
   and `session_hotkeys`, a kill-switch for the `Ctrl+Alt+Home`/`End` global grabs for
   keyboards that need those chords. Both are read once at startup: the input threads park in
   blocking waits, so a change needs a relaunch.
@@ -158,7 +159,7 @@ All notable changes to OmniDeck are documented here. Format follows
   decomposing that file further.
 - **Playback controls are per-dimension toggles** (`omnideck-toggles.lua`, shipped in the
   generated profile set): one key per dimension instead of a preset profile per
-  combination — F4 cycles interpolation (off/smooth/ultra), F5 upscaling quality, F6
+  combination — F4 cycles interpolation (off/smooth/ai/ultra), F5 upscaling quality, F6
   tone smoothing (deband), F3 denoise (composes with interpolation), F2 stretch-to-fill,
   F1 reset, F9 status; every toggle answers on the OSD. The combo-profiles
   (`interpolate-basic-stretched` et al) are gone — four dimensions would have needed 24
@@ -167,11 +168,11 @@ All notable changes to OmniDeck are documented here. Format follows
   noticing): the script drops and re-applies the filter around every seek, verified over
   IPC (ultra stays 82.54 fps across seeks).
 - **Deck switcher — iOS-style app cards** (`switcher.rs`/`watchdog.rs` + `+page.svelte`):
-  a Guide tap (or Ctrl+Alt+Home) now opens a row of cards, one per running app — pick one
+  a Guide hold (or Ctrl+Alt+Insert) opens a row of cards, one per running app — pick one
   to bring it forward, **Select** (or the card's ✕) to close it, **B/Guide** to dismiss.
-  Replaces the old blind "toggle to the most-recent app". The backend hides every app when
-  the deck opens (so its overlay shows) and maps just the chosen one; Guide-**hold** still
-  closes everything. Verified end-to-end in the nested harness (`pad-deck`/`pad-pick`).
+  A Guide tap switches between Home and the last app, and `Ctrl+Alt+End` closes everything.
+  The backend hides every app when the deck opens (so its overlay shows) and maps just the
+  chosen one. Verified end-to-end in the nested harness (`pad-deck`/`pad-pick`).
 - **Custom wallpaper is downscaled once, not decoded huge every launch** (`background.rs`):
   a big photo (the couch-test host's was 4000x3000 / 3.9 MB) was loaded as a base64
   `data:` URL — a ~5 MB DOM string plus a 12 MP main-thread decode — which stalled the
@@ -182,7 +183,7 @@ All notable changes to OmniDeck are documented here. Format follows
 - **navpad — the controller drives launched apps** (`navpad.rs`): a virtual
   keyboard/mouse over `/dev/uinput`, active only while a launched app's window is in
   front (the switcher's visibility ground truth). Dpad/left stick → arrow-key pulses
-  with 400 ms/90 ms console repeat, A → Enter, B → Esc, X → Space, right stick → mouse
+  with 400 ms/90 ms console repeat, A → left click, B → Esc, X → Enter, Y → Space, right stick → mouse
   pointer (squared response), R2/L2 → left/right mouse button (hold = drag/long-press),
   L1/R1 → scroll wheel. Kernel-level delivery, so it works for any client — Chromium,
   Firefox, mpv, Qt — with zero per-app integration. Everything held is auto-released if
@@ -192,7 +193,7 @@ All notable changes to OmniDeck are documented here. Format follows
   they're audibly playing (background music stays a feature — checked via the PipeWire
   pulse shim, uncorked streams matched to the launch process group), but silent hidden
   groups get SIGSTOP and are SIGCONTed on re-show; `return_home` CONTs before TERM so
-  Guide-hold close works on frozen apps. Root cause of the 2026-07-09 couch finding:
+  closing works on frozen apps. Root cause of the 2026-07-09 couch finding:
   a hidden software-rendering PWA kept drawing ~300 W behind the dashboard.
 - **Browsers pinned to Xwayland in-session** (`--ozone-platform=x11` for
   Chromium-family): gamescope exports a Wayland socket, and a browser that picks it
@@ -201,8 +202,8 @@ All notable changes to OmniDeck are documented here. Format follows
 - **Auto-tuned mpv playback profiles** (`media_profiles.rs`): with a VapourSynth-enabled
   mpv, direct-play now auto-generates and `--include=`s a display-aware profile set under
   `~/.config/omnideck/mpv-profiles/` — GPU upscale/tone-map/deband (`high-quality` +
-  `vo=gpu-next`) with F-key–switchable motion interpolation (F4 basic targets the panel's
-  full refresh rate; F6 ultra targets display/2 above 100 Hz AND a per-CPU pixel-rate
+  `vo=gpu-next`) with F-key–switchable motion interpolation (F4: smooth targets the panel's
+  full refresh rate; ultra targets display/2 above 100 Hz AND a per-CPU pixel-rate
   budget of `threads × 12 Mpx/s` — both empirically anchored: full-rate optical flow
   desyncs on a 14700K at 1080p→165, and a 4K source→60 measured 13.5 of 16 cores on a
   7800X3D with easy synthetic motion, so ultra lowers or declines over-budget targets
@@ -264,7 +265,7 @@ All notable changes to OmniDeck are documented here. Format follows
 - **App switcher** (session): switching no longer kills the launched app — it hides it
   (gamescope refocuses OmniDeck) and brings it back on the next switch, process and audio
   intact. Console-style bindings: **Guide press / `Ctrl+Alt+Home`** = switch,
-  **Guide hold (≥ 0.8 s) / `Ctrl+Alt+End`** = close and return. The chords are global X
+  **Guide hold (≥ 0.8 s)** = the app overview, **`Ctrl+Alt+End`** = close and return. The chords are global X
   grabs (work while the app owns keyboard focus — the keyboard twin of the Guide button,
   which reads evdev directly). Born from the first real M2 hardware session runs, recorded
   in `packaging/M2-RESULTS.md`.
@@ -577,7 +578,7 @@ All notable changes to OmniDeck are documented here. Format follows
   processes left behind).
 - **MPRIS `control()` parses the verb into an enum once** instead of a `_ => previous()`
   catch-all that could silently map a future/unrecognized verb to Previous.
-- **Guide-hold / Ctrl+Alt+End now closes EVERY running launched app** (2026-07 audit):
+- **`Ctrl+Alt+End` now closes EVERY running launched app** (2026-07 audit):
   it only signalled the most-recently-launched one, so with app B stacked over a
   still-running app A, "close" left A holding the screen. Deliberate semantics: close is
   the escape hatch, the switcher is how you keep apps alive.
@@ -592,8 +593,8 @@ All notable changes to OmniDeck are documented here. Format follows
 - **The stick now navigates the search / add-apps / power dialogs** (rows), instead of
   being swallowed by every modal; the D-pad keeps its modal-specific role (the on-screen
   keyboard in search). Bumpers still page the search results.
-- **Guide hold closes at the 800 ms threshold — while the button is still down** —
-  instead of waiting for release (release-time close felt laggy and unconfirmed on
+- **Guide hold acts at the 800 ms threshold — while the button is still down** —
+  instead of waiting for release (release-time action felt laggy and unconfirmed on
   hardware). A release already in the event queue still wins, so a ~790 ms press can't
   misfire as a hold.
 - **The Jellyfin tile no longer launches `jellyfin-mpv-shim`** (a background cast target
@@ -656,8 +657,9 @@ All notable changes to OmniDeck are documented here. Format follows
   token is masked over IPC, stripped from backups the same way, compared in constant time
   (length differences fold into the accumulator — no early return), and never logged.
 - **`argon2` added as a runtime dependency** (`pin.rs`) — deliberately: a PIN gate is worth a
-  vetted password hash rather than a hand-rolled one. It is the only new runtime dep in this
-  release; the phone remote and its HTTP server added none.
+  vetted password hash rather than a hand-rolled one. (Not the only new runtime dependency of
+  this release: `rusqlite`, `zbus` and `clap` came too, see their entries.) The phone remote
+  and its HTTP server added none.
 - **Jellyfin media/parent ids are validated at the IPC boundary** (`browse()`, `poster()`,
   `media_play()`): alphanumeric + hyphen, bounded — rejecting `../`, `&`, `/` injection from
   an arbitrary frontend-supplied string before it's interpolated into a URL path or query.
@@ -672,9 +674,9 @@ All notable changes to OmniDeck are documented here. Format follows
   crafted/imported config can no longer feed a non-image through the background loader.
   Deliberately NOT path-rooted: backgrounds legitimately live on photo mounts, and the
   surface is display-only (no exfil channel under the CSP).
-- `quick-xml` RUSTSEC-2026-0194/0195 (DoS, via `plist`/`tauri-utils`): documented ignores
-  in the audit gates — the parser never sees untrusted XML in a Linux launcher, and no
-  fixed release exists on our tree yet (drop the ignores when `plist` adopts quick-xml 0.41).
+- `quick-xml` RUSTSEC-2026-0194/0195 (DoS, via `plist`/`tauri-utils`): ignored in the audit
+  gates for a while (the parser never sees untrusted XML in a Linux launcher); the ignores
+  are gone since `plist` 1.10 moved to quick-xml 0.42, and both ignore lists are empty.
 - Tauri capabilities scoped to exactly what the frontend uses (dropped `core:default` and
   the unused `opener` plugin + its dependency tree).
 - Config values are sanitized on load: accent/background colors must be `#rrggbb` (they
