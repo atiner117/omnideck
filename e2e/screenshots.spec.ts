@@ -394,6 +394,38 @@ for (const height of [1080, 2160]) {
   });
 }
 
+// Search at every Size, also inside an overscan safe area: the on-screen keyboard grows with the
+// text, and at Huge it once took the whole height, so nothing typed showed a result.
+for (const [w, h] of [[1920, 1080], [1280, 720]] as const) {
+  test(`search keeps at least three results in view at every Size, ${h}p`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    const seen: string[] = [];
+    for (const overscan of [0, 5, 8]) for (const size of ["small", "medium", "large", "huge"]) {
+      const be = defaultBackend();
+      Object.assign(be.config.settings, { ui_scale: size, overscan_pct: overscan });
+      await boot(page, { config: be.config });
+      await emit(page, "gamepad-event", { kind: "button_pressed", code: "Select" });
+      await emit(page, "gamepad-event", { kind: "button_released", code: "Select" });
+      await page.keyboard.type("e");
+      await expect(page.locator(".prefs .catlist .crow").first()).toBeVisible();
+      const rows = await page.evaluate(() => {
+        const l = document.querySelector(".prefs .catlist")!.getBoundingClientRect();
+        let n = 0;
+        for (const r of document.querySelectorAll(".prefs .catlist .crow")) {
+          const b = r.getBoundingClientRect();
+          n += Math.max(0, Math.min(b.bottom, l.bottom) - Math.max(b.top, l.top)) / b.height;
+        }
+        return n;
+      });
+      // The dialog itself stays inside the safe area, keys included.
+      const fits = await page.locator(".prefs").evaluate((d) => d.scrollHeight <= d.clientHeight + 1);
+      seen.push(`${size}/${overscan}%: ${rows.toFixed(1)} rows${fits ? "" : ", scrolls"}`);
+    }
+    console.log(`search rows ${w}x${h}: ${seen.join(", ")}`);
+    expect(seen.filter((s) => !/: ([3-9]|\d\d)\.\d rows$/.test(s))).toEqual([]);
+  });
+}
+
 test("dialogs stay inside the overscan safe area (FE-18)", async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   const be = defaultBackend();

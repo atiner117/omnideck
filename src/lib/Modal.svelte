@@ -52,6 +52,12 @@
   /* Help and the information sheet must fit one screen with nothing to scroll (a pad has no way
      to scroll them), so they follow the screen but not the Size setting. */
   .prefs.sheet { font-size: max(14px, min(2.22vh, 1.34vw)); }
+  /* Search carries seven rows of on-screen keys: at Large and Huge (and sooner with overscan) they
+     took the whole height and not one result was left in view. Its text stops growing where the
+     keys, the hint and at least three results still fit the safe area. */
+  .prefs:has(:global(.osk)) {
+    font-size: min(calc(max(14px, min(2.22vh, 1.34vw)) * var(--scale, 1.6) / 1.6), calc((100vh - 2vh * var(--overscan, 0)) * .024));
+  }
   .prefs :global(h2) { margin: 0 1.6em .4em 0; font-size: 1.45em; overflow-wrap: anywhere; }
   /* Shared modal-content vocabulary (same :global-under-.prefs idiom as h2 above): list
      rows, group headers, the search/status line, hints, and the OSK grid. Lives here so
