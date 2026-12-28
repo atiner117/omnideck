@@ -785,7 +785,13 @@
       const category = t.kind === "game" ? "games" : catOf(t.app);
       if (t.kind === "game") {
         status = `▶ Launching ${name}…`;
-        if (t.game.launch.kind === "steam") await api.launchGame(t.game.appid, name, id);
+        if (t.game.launch.kind === "steam") {
+          // A Steam game runs once: the backend ignores a second start while it loads or runs and
+          // watches only the first, so a second card would never get its exit and stayed (FE-4).
+          const running = nowList.some((e) => baseId(e.id) === t.id);
+          await api.launchGame(t.game.appid, name, id);
+          if (running) { later(() => (status = ""), 3500); return; }
+        }
         else await api.launchLibraryGame(t.game.id, name, id);
       }
       else { status = `▶ ${name}…`; await api.launchCommand(t.app.exec, name, id); recordRecentApp(t.app.id); }

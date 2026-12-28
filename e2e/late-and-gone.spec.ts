@@ -80,3 +80,25 @@ test("a slow first media answer does not hide music that started meanwhile (XF-1
   await page.waitForTimeout(1800); // the old answer has come back by now
   await expect(page.locator(".nowplaying")).toHaveCount(1);
 });
+
+test("A again on a Steam game that is still starting adds no second card (FE-4)", async ({ page }) => {
+  await installTauriMock(page, {});
+  await page.addInitScript(() => {
+    const w = window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a?: { id?: string }) => unknown }; __ids: string[] };
+    w.__ids = [];
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = (c, a) => { if (c === "launch_game" && a?.id) w.__ids.push(a.id); return invoke(c, a); };
+  });
+  await page.goto("/");
+  await expect(page.locator(".xitem").first()).toBeVisible();
+  const card = page.locator(".nowplaying");
+  await page.keyboard.press("Enter"); // the first game of the rail: a Steam game
+  await expect(card).toHaveCount(1);
+  await page.waitForTimeout(1700); // past the guard against a double press
+  await page.keyboard.press("Enter");
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __ids: string[] }).__ids.length)).toBe(2);
+  await page.waitForTimeout(300);
+  const first = await page.evaluate(() => (window as unknown as { __ids: string[] }).__ids[0]);
+  await emit(page, "app-exited", first); // the backend watches the first start only
+  await expect(card).toHaveCount(0);
+});
