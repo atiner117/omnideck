@@ -89,10 +89,12 @@ test("when the app exits, the press meant for it does not start the tile behind"
   expect(await sent(page)).toEqual([]);
 });
 
-test("a film the player could not open says so", async ({ page }) => {
+test("a film the player could not open, and an app that fails at once, say so", async ({ page }) => {
   await installTauriMock(page);
   await page.goto("/");
   await expect(page.locator(".xitem").first()).toBeVisible();
   await emit(page, "play-failed", "Dune: Part Two");
   await expect(page.getByText("Couldn't play Dune: Part Two")).toBeVisible();
+  await emit(page, "start-failed", "Heroic");
+  await expect(page.getByText("Heroic stopped right after its start")).toBeVisible();
 });

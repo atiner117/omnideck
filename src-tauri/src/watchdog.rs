@@ -281,8 +281,11 @@ pub fn watch_child(
         // Windows only tell us something where OmniDeck manages them.
         let watch_windows = crate::switcher::session_ok();
         let had_window = if watch_windows { wait_noting_window(&mut child, spawned) } else { let _ = child.wait(); false };
-        let quick = spawned.elapsed() < HANDOFF_WINDOW;
-        if exit_key.starts_with("media-") && child.try_wait().ok().flatten().is_some_and(could_not_play) {
+        let ran = spawned.elapsed();
+        let quick = ran < HANDOFF_WINDOW;
+        let status = child.try_wait().ok().flatten();
+        let media = exit_key.starts_with("media-");
+        if media && status.is_some_and(could_not_play) {
             tracing::warn!("watchdog: the player could not play '{exit_key}'");
             let _ = app.emit("play-failed", &shown_name);
         }
@@ -292,6 +295,13 @@ pub fn watch_child(
         crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS").retain(|a| a.group != pid);
         crate::switcher::forget_recent(pid);
         crate::switcher::end_frozen_leftovers(pid);
+        // Nothing of it was ever seen: without a word it looks as if the press did not count. On a
+        // desktop nobody knows about its windows, so only what ends at once is meant there.
+        let unseen = if watch_windows { quick && !had_window && !carried_on } else { ran < std::time::Duration::from_secs(2) };
+        if let Some(status) = status.filter(|&s| !media && unseen && failed(s)) {
+            tracing::warn!("watchdog: '{shown_name}' ended right after its start ({status})");
+            let _ = app.emit("start-failed", &shown_name);
+        }
         if let Some(marker) = handoff.filter(|_| quick && !carried_on) {
             follow_handoff(&marker, &exit_key);
         }
@@ -303,6 +313,18 @@ pub fn watch_child(
 /// by its user or by us it returns 0 or 4.
 fn could_not_play(status: std::process::ExitStatus) -> bool {
     matches!(status.code(), Some(1 | 2))
+}
+
+/// Ended with an error or a crash of its own, not because it was told to end. A shell reports a
+/// signal that ended its program as 128 + its number.
+fn failed(status: std::process::ExitStatus) -> bool {
+    use std::os::unix::process::ExitStatusExt;
+    let told = [libc::SIGTERM, libc::SIGKILL, libc::SIGINT, libc::SIGHUP];
+    match (status.code(), status.signal()) {
+        (Some(code), _) => code != 0 && !told.contains(&(code - 128)),
+        (None, Some(signal)) => !told.contains(&signal),
+        _ => false,
+    }
 }
 
 /// How long the program behind a starter may take to show its window once the starter is gone.
@@ -853,6 +875,17 @@ mod tests {
   "12570" { "running"  "0" }
   "440"   { "Running"  "0"  "name"  "Team Fortress" }
 }}}}}}"#;
+
+    #[test]
+    fn only_an_error_of_its_own_is_a_failed_start() {
+        let end = |script: &str| std::process::Command::new("sh").args(["-c", script]).status().unwrap();
+        for failed in ["exit 1", "exit 127", "kill -SEGV $$", "exit 139"] {
+            assert!(super::failed(end(failed)), "{failed}");
+        }
+        for fine in ["exit 0", "kill -TERM $$", "kill -KILL $$", "exit 143"] {
+            assert!(!super::failed(end(fine)), "{fine}");
+        }
+    }
 
     #[test]
     fn detects_running_and_stopped() {

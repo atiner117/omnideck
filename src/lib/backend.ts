@@ -140,6 +140,8 @@ export const getSleepTimer = () => invoke<SleepTimerStatus | null>("get_sleep_ti
 // ---- events ----
 /** A launched app/game exited — payload is the launch id (the tile id) we passed at launch. */
 export const onAppExited = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("app-exited", cb);
+/** A started program ended with an error before anything of it was seen. */
+export const onStartFailed = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("start-failed", cb);
 /** A film the player could not open; the payload is its name. */
 export const onPlayFailed = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("play-failed", cb);
 export const onGamepad = (cb: EventCallback<GamepadEvent>): Promise<UnlistenFn> =>
