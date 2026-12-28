@@ -97,7 +97,7 @@ static X11: Mutex<Option<(RustConnection, usize)>> = Mutex::new(None);
 
 /// Run `f` against the shared connection's root window, (re)connecting as needed.
 /// Returns None only when X is unreachable.
-fn with_x11<T>(f: impl FnOnce(&RustConnection, Window) -> T) -> Option<T> {
+pub(crate) fn with_x11<T>(f: impl FnOnce(&RustConnection, Window) -> T) -> Option<T> {
     let mut guard = crate::sync::lock_or_recover(&X11, "switcher.X11");
     if let Some((conn, _)) = guard.as_ref() {
         // One round-trip to prove the cached connection is still live — still far cheaper
@@ -459,7 +459,7 @@ pub fn any_app_visible() -> bool {
 
 /// gamescope's `GAMESCOPE_FOCUSED_WINDOW` root property (the X window it is presenting and
 /// routing input to). `None` when the property is absent (not gamescope, or too old).
-fn gamescope_focused_window(conn: &RustConnection, root: Window) -> Option<Window> {
+pub(crate) fn gamescope_focused_window(conn: &RustConnection, root: Window) -> Option<Window> {
     let atom = conn.intern_atom(false, b"GAMESCOPE_FOCUSED_WINDOW").ok()?.reply().ok()?.atom;
     let prop = conn.get_property(false, root, atom, AtomEnum::CARDINAL, 0, 1).ok()?.reply().ok()?;
     prop.value32().and_then(|mut v| v.next()).filter(|&w| w != 0)
@@ -847,12 +847,14 @@ fn steam_client_focused(conn: &RustConnection, root: Window) -> bool {
 /// focus rule as `raise_deck`), then wait for gamescope to focus it, for generation `gen`.
 /// `Refused` covers "the group is no longer ours" too. Caller holds TRANSITION.
 fn raise_group(group: u32, gen: u64, over: Over) -> Reclaim {
+    let mut aside = crate::aside::Aside::default();
     let mutate = || with_x11(|conn, root| {
         if !reclaim_allowed(conn, root, over) || !crate::watchdog::live_groups().contains(&group) {
             return None;
         }
         let wins: Vec<Window> = visible_owned(conn, root, &[group]).into_iter().map(|(w, _)| w).collect();
         if wins.is_empty() { return None; }
+        if let Some(&last) = wins.last() { aside.make_room(conn, root, last, &wins); }
         let _ = set_mapped(conn, &wins, false);
         let failed = set_mapped(conn, &wins, true);
         if !failed.is_empty() {
@@ -870,13 +872,16 @@ fn raise_group(group: u32, gen: u64, over: Over) -> Reclaim {
             foreground_group(conn, root, &visible) == Some(group)
         }) == Some(true)
     });
-    reclaim_with(gen, mutate, confirm)
+    let outcome = reclaim_with(gen, mutate, confirm);
+    if outcome == Reclaim::Done(true) { aside.until_settled(); }
+    outcome
 }
 
 /// Re-map a window that is nobody's (`FOREIGN`, a Steam game's) so that it is the newest again,
 /// then wait for gamescope to focus it. `guard`: None for the user's own press, which starts on
 /// Home; a guard may only take the screen back from Steam. Caller holds TRANSITION.
 fn raise_foreign(win: Window, gen: u64, guard: Option<Over>) -> Reclaim {
+    let mut aside = crate::aside::Aside::default();
     let mutate = || with_x11(|conn, root| {
         let allowed = match guard {
             None => deck_is_focused(conn, root),
@@ -885,6 +890,7 @@ fn raise_foreign(win: Window, gen: u64, guard: Option<Over>) -> Reclaim {
         let there = conn.get_window_attributes(win).ok()
             .and_then(|c| c.reply().ok()).is_some_and(|a| a.map_state == MapState::VIEWABLE);
         if !allowed || !there { return None; }
+        aside.make_room(conn, root, win, &[]);
         let _ = set_mapped(conn, &[win], false);
         Some(set_mapped(conn, &[win], true).is_empty())
     }).flatten();
@@ -892,7 +898,9 @@ fn raise_foreign(win: Window, gen: u64, guard: Option<Over>) -> Reclaim {
         if i > 0 { std::thread::sleep(std::time::Duration::from_millis(50)); }
         with_x11(|conn, root| gamescope_focused_window(conn, root) == Some(win)) == Some(true)
     });
-    reclaim_with(gen, mutate, confirm)
+    let outcome = reclaim_with(gen, mutate, confirm);
+    if outcome == Reclaim::Done(true) { aside.until_settled(); }
+    outcome
 }
 
 /// The window of a running Steam game, the one in front if it has several. Its process is a
@@ -1231,7 +1239,8 @@ enum HideStart {
     NotOurs,
     /// An owned app is in front of a live Steam game. OmniDeck has to come to the front BEFORE
     /// the app is unmapped: unmapping first exposes whatever gamescope picks next, and the game
-    /// would flash up and get the focus and the pad for a moment.
+    /// would flash up and get the focus and the pad for a moment. Or a Windows game is in front,
+    /// which minimises itself when it loses the screen (see `aside`).
     GameBehind,
     /// Unmap the owned windows and settle on the deck.
     Unmap,
@@ -1399,7 +1408,10 @@ impl HideOps for XHide {
             let visible = visible_owned(conn, root, &crate::watchdog::live_groups());
             let front = foreground_group(conn, root, &visible);
             let on_deck = front.is_none() && deck_is_focused(conn, root);
-            let start = hide_start(front, on_deck, || steam_game_present(conn, root));
+            let start = hide_start(front, on_deck, || {
+                gamescope_focused_window(conn, root).is_some_and(|w| crate::aside::is_windows_program(conn, w))
+                    || steam_game_present(conn, root)
+            });
             match start {
                 HideStart::NotOurs => return HideUnmap::NotOurs,
                 HideStart::AlreadyHome => {
@@ -1426,6 +1438,7 @@ impl HideOps for XHide {
     }
 
     fn unmap_covered(&mut self, visible: Vec<(Window, u32)>, front: Option<u32>) -> HideUnmap {
+        if let Some(&(win, _)) = visible.last() { crate::aside::wait_until_minimised(win); } // was in front
         with_x11(|conn, _| unmap_all(conn, visible, front)).unwrap_or(HideUnmap::Done(false))
     }
 
@@ -1524,13 +1537,15 @@ fn deck_cancel_locked(gen: u64) -> bool {
     if_current(gen, || {
         let front = crate::sync::lock_or_recover(&LAST_HIDE, "switcher.LAST_HIDE").2;
         if let Some(group) = front { crate::pause::resume(group); }
-        let back = deck_cancel_body();
+        let mut aside = crate::aside::Aside::default();
+        let back = deck_cancel_body(&mut aside);
+        if back { aside.until_settled(); }
         if let Some(group) = front.filter(|_| !back) { crate::watchdog::pause_launched_game(group); }
         back
     }).unwrap_or(false)
 }
 
-fn deck_cancel_body() -> bool {
+fn deck_cancel_body(aside: &mut crate::aside::Aside) -> bool {
     #[cfg(test)]
     CANCEL_BODY_RUNS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     if !session_ok() {
@@ -1551,6 +1566,7 @@ fn deck_cancel_body() -> bool {
             deck_home();
             return true; // verified exit while overview was open
         }
+        if let Some(&last) = restore.last() { aside.make_room(conn, root, last, &restore); }
         let failed = set_mapped(conn, &restore, true);
         if !failed.is_empty() {
             let succeeded: Vec<Window> = restore.iter().copied().filter(|w| !failed.contains(w)).collect();
@@ -1640,7 +1656,7 @@ fn web_app_instance(url: &str) -> Option<String> {
     Some(name.trim_matches('_').to_string()).filter(|n| !n.is_empty())
 }
 
-fn wm_instance(conn: &RustConnection, win: Window) -> Option<String> {
+pub(crate) fn wm_instance(conn: &RustConnection, win: Window) -> Option<String> {
     let prop = conn.get_property(false, win, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256).ok()?.reply().ok()?;
     Some(String::from_utf8_lossy(prop.value.split(|&b| b == 0).next()?).into_owned())
 }
@@ -1834,14 +1850,16 @@ fn show_group_locked(group: u32, gen: u64) -> bool {
             crate::sync::lock_or_recover(&HIDDEN, "switcher.HIDDEN").iter().rev().copied().find(|w| wins.contains(w))
         }).flatten();
         crate::pause::resume(group);
-        let shown = show_group_body(group);
+        let mut aside = crate::aside::Aside::default();
+        let shown = show_group_body(group, front, &mut aside);
         if !shown { crate::watchdog::pause_launched_game(group); }
         if let Some(win) = front.filter(|_| shown) { raise_window(win); }
+        if shown { aside.until_settled(); }
         shown
     }).unwrap_or(false)
 }
 
-fn show_group_body(group: u32) -> bool {
+fn show_group_body(group: u32, front: Option<Window>, aside: &mut crate::aside::Aside) -> bool {
     #[cfg(test)]
     SHOW_BODY_RUNS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     if !session_ok() || !crate::watchdog::live_groups().contains(&group) { return false; }
@@ -1861,6 +1879,7 @@ fn show_group_body(group: u32) -> bool {
                 return false;
             }
         }
+        if let Some(win) = front.or(wins.last().copied()) { aside.make_room(conn, root, win, &wins); }
         let failed = set_mapped(conn, &wins, true);
         if failed.len() == wins.len() {
             rollback_show(conn, &wins, &was_visible);
