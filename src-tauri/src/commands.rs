@@ -550,9 +550,10 @@ fn media_play_blocking(
     let key = format!("media-{id}#{seq}");
     // Through the normal launch path: own process group + watch_child, so the Guide
     // button, the switcher, and the Now Playing card treat playback like any launched app.
+    let player = app.clone();
     launch_command_blocking(app, exec, Some(name), Some(key.clone()))?;
     if let Some(sock) = report_sock {
-        srv.report_playback(id, sock, crate::media_server::PROGRESS_EVERY);
+        srv.report_playback(id, sock, crate::media_server::PROGRESS_EVERY, move |next| drop(tauri::Emitter::emit(&player, "media-next", next)));
     }
     Ok(key)
 }

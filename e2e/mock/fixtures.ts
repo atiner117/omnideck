@@ -177,6 +177,8 @@ const item = (i: Partial<Wire<MediaItem>> & Pick<Wire<MediaItem>, "id" | "name" 
   series: null,
   position_secs: null,
   played: false,
+  season: null,
+  episode: null,
   ...i,
 });
 
@@ -186,6 +188,9 @@ const MEDIA_SECTIONS: Wire<MediaSections> = {
   resume: [
     item({ id: "ep-andor-107", name: "Announcement", kind: "Episode", series: "Andor", played_pct: 41, runtime_mins: 47, position_secs: 1_162 }),
     item({ id: "mv-dune2", name: "Dune: Part Two", kind: "Movie", runtime_mins: 166, played_pct: 12, position_secs: 1_195 }),
+  ],
+  next_up: [
+    item({ id: "ep-severance-203", name: "Who Is Alive?", kind: "Episode", series: "Severance", season: 2, episode: 3, runtime_mins: 50 }),
   ],
   latest: [
     item({ id: "mv-arrival", name: "Arrival", kind: "Movie", runtime_mins: 116 }),

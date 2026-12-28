@@ -139,6 +139,8 @@ export const getSleepTimer = () => invoke<SleepTimerStatus | null>("get_sleep_ti
 
 // ---- events ----
 /** A launched app/game exited — payload is the launch id (the tile id) we passed at launch. */
+/** An episode was watched to its end: the one after it. */
+export const onMediaNext = (cb: EventCallback<MediaItem>): Promise<UnlistenFn> => listen<MediaItem>("media-next", cb);
 export const onAppExited = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("app-exited", cb);
 export const onGamepad = (cb: EventCallback<GamepadEvent>): Promise<UnlistenFn> =>
   listen<GamepadEvent>("gamepad-event", cb);

@@ -55,6 +55,9 @@ pub struct MediaItem {
     /// the exact thing `toggleWatched` documents it must never do. None = the server didn't
     /// say, and the frontend falls back to the name list.
     pub is_folder: Option<bool>,
+    /// Season and episode number of an episode, as far as the server knows them.
+    pub season: Option<u32>,
+    pub episode: Option<u32>,
 }
 
 /// One `browse` request's page size, and the most items one folder shows. The cap is far
@@ -73,6 +76,8 @@ fn ticks_to_secs(ticks: u64) -> u64 {
 pub struct MediaSections {
     pub server_name: String,
     pub resume: Vec<MediaItem>,
+    /// The next episode of every show someone is in the middle of.
+    pub next_up: Vec<MediaItem>,
     pub latest: Vec<MediaItem>,
     pub libraries: Vec<MediaLibrary>,
 }
@@ -326,8 +331,8 @@ impl JellyfinServer {
 
     pub async fn sections(&self) -> Result<MediaSections, String> {
         let user = self.user().await?;
-        // The four fetches are independent — run them concurrently instead of stacking
-        // four serial LAN round-trips on every media-screen open. join! (not try_join!):
+        // The five fetches are independent — run them concurrently instead of stacking
+        // five serial LAN round-trips on every media-screen open. join! (not try_join!):
         // resume/latest/server-name degrade per-section below; only Views failing fails
         // the whole screen.
         let views_url = format!("/Users/{user}/Views");
@@ -335,9 +340,12 @@ impl JellyfinServer {
             format!("/Users/{user}/Items/Resume?Limit=12&MediaTypes=Video&Fields=Overview");
         let latest_url =
             format!("/Users/{user}/Items/Latest?Limit=16&IncludeItemTypes=Movie,Series");
-        let (views, resume_res, latest_res, info_res) = tokio::join!(
+        // An episode that was started is in Continue Watching already.
+        let next_url = format!("/Shows/NextUp?UserId={user}&Limit=12&Fields=Overview&EnableResumable=false");
+        let (views, resume_res, next_res, latest_res, info_res) = tokio::join!(
             self.get(&views_url),
             self.get(&resume_url),
+            self.get(&next_url),
             self.get(&latest_url),
             self.get("/System/Info/Public"),
         );
@@ -371,6 +379,13 @@ impl JellyfinServer {
                 Vec::new()
             }
         };
+        let next_up = match next_res {
+            Ok(v) => items_of(&v["Items"]),
+            Err(e) => {
+                tracing::warn!("media: Next Up unavailable ({e}) — showing none");
+                Vec::new()
+            }
+        };
         let latest = match latest_res {
             Ok(v) => items_of(&v), // /Latest returns a bare array
             Err(e) => {
@@ -382,7 +397,7 @@ impl JellyfinServer {
             .ok()
             .and_then(|v| v["ServerName"].as_str().map(str::to_string))
             .unwrap_or_else(|| "Jellyfin".into());
-        Ok(MediaSections { server_name: name, resume, latest, libraries })
+        Ok(MediaSections { server_name: name, resume, next_up, latest, libraries })
     }
 
     /// Children of a library or series/season — one call covers every drill-down level.
@@ -590,6 +605,11 @@ pub fn mpv_ipc_path(seq: u64) -> Option<PathBuf> {
     Some(dir.join(format!("omnideck-mpv-{}-{seq}.sock", std::process::id())))
 }
 
+/// The credits count as the end: from 90 % on, where Jellyfin marks an item watched too.
+fn watched_to_the_end(pos: Option<f64>, length: Option<f64>) -> bool {
+    matches!((pos, length), (Some(p), Some(l)) if p >= l * 0.9)
+}
+
 /// One report body. Jellyfin reads positions in ticks (100 ns).
 fn report_body(id: &str, session: &str, pos_secs: f64, paused: bool) -> serde_json::Value {
     serde_json::json!({
@@ -607,6 +627,7 @@ fn report_body(id: &str, session: &str, pos_secs: f64, paused: bool) -> serde_js
 enum MpvEvent {
     Pos(f64),
     Paused(bool),
+    Length(f64),
     Other,
 }
 
@@ -620,6 +641,7 @@ fn mpv_event(line: &str) -> MpvEvent {
         (Some("time-pos"), d) if d.as_f64().is_some_and(|p| p.is_finite() && p >= 0.0) => {
             MpvEvent::Pos(d.as_f64().unwrap_or(0.0))
         }
+        (Some("duration"), d) if d.as_f64().is_some_and(|l| l.is_finite() && l > 0.0) => MpvEvent::Length(d.as_f64().unwrap_or(0.0)),
         (Some("pause"), serde_json::Value::Bool(b)) => MpvEvent::Paused(*b),
         _ => MpvEvent::Other,
     }
@@ -642,11 +664,20 @@ impl JellyfinServer {
 
     /// Report one mpv playback of item `id` to the server until mpv goes away. Returns at once;
     /// the work is a thread of its own. `every` is the progress interval ([`PROGRESS_EVERY`]).
-    pub fn report_playback(self: &Arc<Self>, id: String, sock: PathBuf, every: std::time::Duration) {
+    /// An episode that was watched to its end calls `next` with the one after it, if there is one.
+    pub fn report_playback(
+        self: &Arc<Self>, id: String, sock: PathBuf, every: std::time::Duration, next: impl FnOnce(MediaItem) + Send + 'static,
+    ) {
         let srv = self.clone();
         let spawned = std::thread::Builder::new().name("media-report".into()).spawn(move || {
-            if let Err(e) = srv.report_blocking(&id, &sock, every) {
-                tracing::warn!("media: playback of {id} not reported to the server ({e})");
+            match srv.report_blocking(&id, &sock, every) {
+                Err(e) => tracing::warn!("media: playback of {id} not reported to the server ({e})"),
+                Ok(false) => {}
+                Ok(true) => match tauri::async_runtime::block_on(srv.next_episode(&id)) {
+                    Ok(Some(item)) => next(item),
+                    Ok(None) => {}
+                    Err(e) => tracing::warn!("media: no next episode after {id} ({e})"),
+                },
             }
         });
         if let Err(e) = spawned {
@@ -654,7 +685,8 @@ impl JellyfinServer {
         }
     }
 
-    fn report_blocking(&self, id: &str, sock: &Path, every: std::time::Duration) -> Result<(), String> {
+    /// True if it was watched to its end.
+    fn report_blocking(&self, id: &str, sock: &Path, every: std::time::Duration) -> Result<bool, String> {
         use std::io::{BufRead, BufReader, Write};
         use std::time::{Duration, Instant};
         // mpv makes the socket while it starts; a slow first start (cold cache, a big profile
@@ -668,7 +700,7 @@ impl JellyfinServer {
             }
         };
         stream
-            .write_all(b"{\"command\":[\"observe_property\",1,\"time-pos\"]}\n{\"command\":[\"observe_property\",2,\"pause\"]}\n")
+            .write_all(b"{\"command\":[\"observe_property\",1,\"time-pos\"]}\n{\"command\":[\"observe_property\",2,\"pause\"]}\n{\"command\":[\"observe_property\",3,\"duration\"]}\n")
             .map_err(|e| e.to_string())?;
         // Wake at least once a second, so a paused film still reports on time.
         stream.set_read_timeout(Some(Duration::from_secs(1))).map_err(|e| e.to_string())?;
@@ -681,6 +713,7 @@ impl JellyfinServer {
         };
         let mut reader = BufReader::new(stream);
         let (mut pos, mut paused, mut started) = (None::<f64>, false, false);
+        let mut length = None::<f64>;
         let mut last = Instant::now();
         let mut line = String::new();
         loop {
@@ -701,6 +734,7 @@ impl JellyfinServer {
             }
             match event {
                 MpvEvent::Pos(p) => pos = Some(p),
+                MpvEvent::Length(l) => length = Some(l),
                 MpvEvent::Paused(p) if p != paused => {
                     paused = p;
                     // A pause is reported at once, as Jellyfin's clients do, so the place is
@@ -728,7 +762,19 @@ impl JellyfinServer {
             post("/Sessions/Playing/Stopped", p, paused);
         }
         let _ = std::fs::remove_file(sock); // mpv removes it on a clean exit, not on a crash
-        Ok(())
+        Ok(watched_to_the_end(pos, length))
+    }
+
+    /// The episode after `id` in its show, over the end of a season too. None for a film, and
+    /// after the last one.
+    async fn next_episode(&self, id: &str) -> Result<Option<MediaItem>, String> {
+        let user = self.user().await?;
+        let item = self.get(&format!("/Users/{user}/Items/{id}")).await?;
+        let Some(show) = item["SeriesId"].as_str().filter(|s| item["Type"] == "Episode" && valid_id(s)) else { return Ok(None) };
+        let two = self.get(&format!("/Shows/{show}/Episodes?UserId={user}&StartItemId={id}&Limit=2&IsMissing=false&Fields=Overview")).await?;
+        let mut after = items_of(&two["Items"]).into_iter().skip_while(|i| i.id != id);
+        after.next(); // `id` itself
+        Ok(after.next())
     }
 }
 
@@ -797,6 +843,8 @@ fn items_of(v: &serde_json::Value) -> Vec<MediaItem> {
                             .filter(|s| *s > 0),
                         played: ud["Played"].as_bool(),
                         is_folder: i["IsFolder"].as_bool(),
+                        season: i["ParentIndexNumber"].as_u64().and_then(|n| n.try_into().ok()),
+                        episode: i["IndexNumber"].as_u64().and_then(|n| n.try_into().ok()),
                     })
                 })
                 .collect()
@@ -953,6 +1001,35 @@ mod tests {
         assert_eq!(ev(r#"{"data":null,"request_id":0,"error":"success"}"#), MpvEvent::Other);
         assert_eq!(ev(r#"{"event":"end-file","reason":"eof"}"#), MpvEvent::Other);
         assert_eq!(ev("not json"), MpvEvent::Other);
+        assert_eq!(ev(r#"{"event":"property-change","id":3,"name":"duration","data":1320.0}"#), MpvEvent::Length(1320.0));
+        assert_eq!(ev(r#"{"event":"property-change","id":3,"name":"duration"}"#), MpvEvent::Other);
+        let end = super::watched_to_the_end;
+        assert!(end(Some(1200.0), Some(1320.0)) && !end(Some(600.0), Some(1320.0)));
+        assert!(!end(Some(1200.0), None) && !end(None, Some(1320.0)));
+    }
+
+    #[test]
+    fn the_next_episode_is_the_one_after_it_in_its_show() {
+        let (base, seen) = mock("127.0.0.1", |head| {
+            let path = head.split(' ').nth(1).unwrap_or("");
+            let ep = |id: &str, n: u32| format!(r#"{{"Id":"{id}","Name":"Part {n}","Type":"Episode","SeriesId":"show","SeriesName":"Show","ParentIndexNumber":2,"IndexNumber":{n}}}"#);
+            let body = match path {
+                p if p.contains("/Shows/show/Episodes") && p.contains("StartItemId=e1&") => format!(r#"{{"Items":[{},{}]}}"#, ep("e1", 1), ep("e2", 2)),
+                p if p.contains("/Shows/show/Episodes") => format!(r#"{{"Items":[{}]}}"#, ep("e2", 2)),
+                p if p.ends_with("/Items/film") => r#"{"Id":"film","Name":"Film","Type":"Movie"}"#.into(),
+                p if p.ends_with("/Items/e1") => ep("e1", 1),
+                _ => ep("e2", 2),
+            };
+            ("200 OK", String::new(), body)
+        });
+        let srv = JellyfinServer::new(&base, "tok", Some("u1".into())).unwrap();
+        let next = |id| tauri::async_runtime::block_on(srv.next_episode(id)).unwrap();
+        let e2 = next("e1").expect("there is one");
+        assert_eq!((e2.id.as_str(), e2.season, e2.episode), ("e2", Some(2), Some(2)));
+        assert!(next("e2").is_none(), "it was the last one");
+        seen.lock().unwrap().clear();
+        assert!(next("film").is_none());
+        assert_eq!(seen.lock().unwrap().len(), 1, "a film asks nothing about a show");
     }
 
     #[test]
@@ -996,7 +1073,7 @@ mod tests {
         let _ = std::fs::remove_file(&sock);
         let mpv = std::os::unix::net::UnixListener::bind(&sock).unwrap();
         let srv = Arc::new(JellyfinServer::new(&base, "tok", Some("u1".into())).unwrap());
-        srv.report_playback("f1".into(), sock.clone(), std::time::Duration::from_millis(300));
+        srv.report_playback("f1".into(), sock.clone(), std::time::Duration::from_millis(300), |_| {});
         let (mut c, _) = mpv.accept().unwrap();
         let mut asked = String::new();
         BufReader::new(c.try_clone().unwrap()).read_line(&mut asked).unwrap();

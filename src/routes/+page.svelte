@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import * as api from "$lib/backend";
   import { padWake } from "$lib/saver";
-  import type { App, Game, Config, Capability, MediaInfo, Settings, LiveApp } from "$lib/backend";
+  import type { App, Game, Config, Capability, MediaInfo, MediaItem, Settings, LiveApp } from "$lib/backend";
   import { clamp, railWindow } from "$lib/nav";
   import { mintLaunchId, baseId } from "$lib/launchId";
   import { HeldKeys } from "$lib/heldKeys";
@@ -17,6 +17,7 @@
   import Waves from "$lib/Waves.svelte";
   import MediaModal from "$lib/MediaModal.svelte";
   import { MediaNav } from "$lib/medianav.svelte";
+  import { rowStartSecs, showLabel } from "$lib/mediarow";
   import SearchModal from "$lib/SearchModal.svelte";
   import DeckSwitcher from "$lib/DeckSwitcher.svelte";
   import CatalogModal from "$lib/CatalogModal.svelte";
@@ -617,17 +618,26 @@
   const mediaNav = new MediaNav({
     onerror: reportError,
     holdstop: holdStop,
-    onplay: (id, name, startSecs) => {
-      status = startSecs ? `▶ ${name} (resuming)…` : `▶ ${name}…`;
-      // The backend mints the per-LAUNCH key (media-<id>#<seq>) — keying the card on the
-      // item id let a replay of the same item share a key, and the first instance's exit
-      // then cleared the card of the one still playing.
-      api.mediaPlay(id, name, startSecs)
-        .then((key) => { nowList = [{ id: key, kind: "app", name, category: "video" }, ...nowList.filter((e) => e.id !== key)].slice(0, 3); })
-        .catch((e) => reportError("Playback failed", e));
-      later(() => (status = ""), 3500);
-    },
+    onplay: playMedia,
   });
+  function playMedia(id: string, name: string, startSecs?: number) {
+    status = startSecs ? `▶ ${name} (resuming)…` : `▶ ${name}…`;
+    // The backend mints the per-LAUNCH key (media-<id>#<seq>) — keying the card on the
+    // item id let a replay of the same item share a key, and the first instance's exit
+    // then cleared the card of the one still playing.
+    api.mediaPlay(id, name, startSecs)
+      .then((key) => { nowList = [{ id: key, kind: "app", name, category: "video" }, ...nowList.filter((e) => e.id !== key)].slice(0, 3); })
+      .catch((e) => reportError("Playback failed", e));
+    later(() => (status = ""), 3500);
+  }
+
+  // The episode after the one that was just watched to its end: offered, never started by itself.
+  let nextUp = $state<MediaItem | null>(null);
+  function playNext() {
+    const n = nextUp;
+    nextUp = null;
+    if (n) playMedia(n.id, n.name, rowStartSecs(n, false));
+  }
 
   // Guide hold opens the overview; tap toggles Home / last owned foreground app.
   // Home is position 0, followed by live cards in the backend's most-recent-first order.
@@ -1073,6 +1083,13 @@
       allowHelp: true,
     },
     {
+      // Next episode
+      open: () => !!nextUp,
+      key: (e) => { if (e.key === "Enter") playNext(); else if (e.key === "Escape") nextUp = null; },
+      pad: (c) => { if (c === "South") playNext(); else if (c === "East") nextUp = null; },
+      allowHelp: true,
+    },
+    {
       // Power confirm dialog
       open: () => !!confirmAct,
       key: (e) => { if (e.key === "Enter") doConfirm(); else if (e.key === "Escape") confirmAct = null; },
@@ -1323,6 +1340,8 @@
       // dismissal remains explicit and can restore a leaderless stopped survivor if needed.
       if (deckOpen) api.deckList().then((a) => { deckApps = a; deckFocus = clamp(deckFocus, 0, a.length); }).catch(() => {});
     }).then((u) => off.push(u));
+    // Not over something the user opened meanwhile.
+    api.onMediaNext((e) => { if (!topOverlay()) { holdStop(); nextUp = e.payload; } }).then((u) => off.push(u));
     // A tap dismisses an open overview, otherwise toggles Home / last owned app.
     api.onGuideTap(() => {
       if (deckOpen) closeDeck();
@@ -1674,6 +1693,18 @@
         {/each}
       </div>
       <p class="phint">↑↓ select · Enter/✕ choose · Esc/◯ close</p>
+    </Modal>
+  {/if}
+
+  {#if nextUp}
+    <Modal labelledby="dlg-next" backdropLabel="Not now" showClose={false} onclose={() => (nextUp = null)}>
+      <h2 id="dlg-next">Next episode</h2>
+      <p class="wlead"><b>{nextUp.name}</b>{#if showLabel(nextUp)}<br />{showLabel(nextUp)}{/if}</p>
+      <div class="confirm-btns">
+        <button class="cbtn" onclick={() => (nextUp = null)}>Not now</button>
+        <button class="cbtn danger" onclick={playNext}>Play</button>
+      </div>
+      <p class="phint">Enter/✕ play · Esc/◯ not now</p>
     </Modal>
   {/if}
 

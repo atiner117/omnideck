@@ -7,6 +7,9 @@ All notable changes to OmniDeck are documented here. Format follows
 ## [Unreleased] — 0.2.0
 
 ### Added
+- **Next episode**: when an episode played from the Media Library ends, OmniDeck offers the one after it.
+  Nothing starts by itself. The library also lists the next episode of every show you are in the
+  middle of, and episodes show their season and number.
 - **Waves on a plain background only** (`live_wallpaper = "waves-plain"`, Settings → Live
   wallpaper): the wave fades out and stops wherever a custom background image, game art or an
   app's color background is shown. "Waves" still hides it behind game art only.
