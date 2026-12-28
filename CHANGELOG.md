@@ -408,6 +408,14 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **A Steam game in two library folders** (a copied folder, a drive shared with another PC) no longer
+  leaves the dashboard empty and frozen.
+- **Covers of Steam games**: the cover Steam has on disk is used under its older file name too
+  (`library_600x900.jpg`), which is what most games have. They showed the wide header or were
+  downloaded from SteamGridDB.
+- **A failed cover download** is no longer saved as the cover. One that was saved by an earlier
+  version is downloaded again.
+- **Games with "Proton" in their title** are no longer hidden as Steam tools.
 - **Guide on Home with no app open** no longer shows the red "Couldn't switch app". It says
   "No app is open"; the error is left for an open app that would not come forward.
 - **One `[[apps]]` entry without an `id`** no longer makes the whole `config.toml` unreadable (and
