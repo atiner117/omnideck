@@ -285,9 +285,12 @@
     if (a.id === "jellyfin") return "video";
     return "apps";
   }
-  let gameTiles = $derived<Tile[]>(games.map((g) => ({ kind: "game", id: g.id, cat: "games", game: g })));
-  let appTiles = $derived<Tile[]>(apps.map((a) => ({ kind: "app", id: a.id, cat: catOf(a), app: a })));
-  let allTiles = $derived<Tile[]>([...gameTiles, ...appTiles]);
+  // One tile per id: a list that holds an id twice draws nothing at all (Svelte's keyed each
+  // throws), so a hand-edited config or a library with a game twice left a whole rail empty (FE-19).
+  const oncePerId = <T extends { id: string }>(xs: T[]): T[] => { const seen = new Set<string>(); return xs.filter((x) => !seen.has(x.id) && !!seen.add(x.id)); };
+  let gameTiles = $derived<Tile[]>(oncePerId(games).map((g) => ({ kind: "game", id: g.id, cat: "games", game: g })));
+  let appTiles = $derived<Tile[]>(oncePerId(apps).map((a) => ({ kind: "app", id: a.id, cat: catOf(a), app: a })));
+  let allTiles = $derived<Tile[]>(oncePerId([...gameTiles, ...appTiles]));
   let catId = $derived(CATEGORIES[catSel].id);
   // Home = pinned favorites first, then recents (games by last-played, apps by launch order),
   // filtered by the recents_show setting (games | apps | both), not already pinned.
@@ -761,6 +764,8 @@
   // a single-instance app's helper. Its card was added after its only exit event and stayed for
   // good (XF-19). Ids are unique per launch, so a kept id never matches a later one.
   const exitedEarly = new Set<string>();
+  // Steam games started from here that have not exited yet: tile id -> its launch id (FE-4).
+  const steamRunning = new Map<string, string>();
   function exitedBeforeCard(id: string) {
     exitedEarly.add(id);
     if (exitedEarly.size > 50) exitedEarly.delete(exitedEarly.values().next().value as string);
@@ -788,9 +793,12 @@
         if (t.game.launch.kind === "steam") {
           // A Steam game runs once: the backend ignores a second start while it loads or runs and
           // watches only the first, so a second card would never get its exit and stayed (FE-4).
-          const running = nowList.some((e) => baseId(e.id) === t.id);
+          // Known from the launches themselves, not the cards: only three cards are kept, and one
+          // can be dismissed by hand while its game runs on.
+          const running = steamRunning.has(t.id);
           await api.launchGame(t.game.appid, name, id);
           if (running) { later(() => (status = ""), 3500); return; }
+          if (!exitedEarly.has(id)) steamRunning.set(t.id, id);
         }
         else await api.launchLibraryGame(t.game.id, name, id);
       }
@@ -1456,6 +1464,7 @@
     api.onAppExited((e) => {
       const id = String(e.payload ?? "");
       if (!nowList.some((x) => x.id === id)) exitedBeforeCard(id);
+      if (steamRunning.get(baseId(id)) === id) steamRunning.delete(baseId(id));
       nowList = nowList.filter((x) => x.id !== id);
       // Keep the overview honest if an app dies. Even with no cards left, keep Home visible;
       // dismissal remains explicit and can restore a leaderless stopped survivor if needed.
