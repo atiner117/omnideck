@@ -24,6 +24,8 @@ export type MockHandle = {
   unmocked: string[];
   /** Every command name invoked, in order. */
   calls: string[];
+  /** The live fake machine: a test may change it (an app exits) between two backend calls. */
+  backend: Backend;
 };
 
 declare global {
@@ -61,6 +63,7 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       get_catalog: () => be.catalog,
       in_gamescope_session: () => be.inSession,
       check_update: () => be.update,
+      page_error: accept,
 
       // --- art & icons (see the header note on omnideck:// and favicons) ---
       get_art: (a: { path: string }) => be.art[a.path] ?? null,
@@ -106,7 +109,7 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       media_set_played: accept,
 
       // --- deck switcher ---
-      deck_open: () => be.liveApps,
+      deck_open: () => (be.deckOpenMs ? new Promise((r) => setTimeout(() => r(be.liveApps), be.deckOpenMs)) : be.liveApps),
       deck_list: () => be.liveApps,
       deck_show: accept,
       deck_close: accept,
@@ -161,6 +164,8 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       },
       invoke(cmd: string, args?: Record<string, unknown>) {
         calls.push(cmd);
+        const failing = be.failing?.[cmd];
+        if (failing) return Promise.reject(failing);
         const handler = table[cmd];
         if (!handler) {
           // Loud, not silent: a new Tauri command that nobody taught the mock about shows up
@@ -181,6 +186,7 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
     w.__omnideckMock = {
       unmocked,
       calls,
+      backend: be,
       emit(event: string, payload: unknown) {
         const byId = listeners.get(event);
         if (!byId) return 0;

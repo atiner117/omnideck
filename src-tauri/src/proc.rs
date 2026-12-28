@@ -78,6 +78,15 @@ pub(crate) fn cmdline_args(cmdline: &[u8]) -> impl Iterator<Item = &[u8]> {
     cmdline.split(move |b| *b == separator)
 }
 
+/// Run `work` until it ends by itself: after a panic it starts again, a second later. For what
+/// nothing else can replace while it is gone (the controller).
+pub fn keep_running(what: &str, mut work: impl FnMut()) {
+    while std::panic::catch_unwind(std::panic::AssertUnwindSafe(&mut work)).is_err() {
+        tracing::error!("{what}: stopped by the panic above; starting again");
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{output_with_timeout, spawn_lasting};
@@ -149,5 +158,15 @@ mod tests {
         big.args(["-c", "head -c 200000 /dev/zero"]);
         let out = output_with_timeout(big, Duration::from_secs(5)).expect("big output completes");
         assert_eq!(out.stdout.len(), 200_000);
+    }
+
+    #[test]
+    fn work_that_panics_is_started_again_until_it_ends() {
+        let mut runs = 0;
+        super::keep_running("test", || {
+            runs += 1;
+            if runs == 1 { panic!("on purpose"); }
+        });
+        assert_eq!(runs, 2);
     }
 }

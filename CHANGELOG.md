@@ -442,6 +442,12 @@ All notable changes to OmniDeck are documented here. Format follows
   401. It now sends `Authorization: MediaBrowser Token="…"`, which 10.x accepts too.
 - **A Jellyfin API key works**: a key belongs to no user, so `[media_server]` has a new `user_id`
   for it. Without one, the error now says so instead of a bare HTTP 400.
+- **Home comes back when its page crashes or hangs**: WebKit draws the page in a process of its
+  own. When that died, Home kept its last picture and nothing worked any more, Guide neither: who
+  was in an app stayed there until the session was restarted. The page is loaded again now, at
+  once after a crash, and after 8 seconds without an answer to a Guide press. The part that reads the
+  controller starts again too if it ever fails, and an error of the page is written to the log
+  (`omnideck logs`), where before nothing of it was left.
 - **A Jellyfin behind an http to https redirect works**: redirects on the same host are followed
   with the login, for marking as watched as well. A redirect to another host, or from https down
   to http, is refused, so the login never goes there.
@@ -458,6 +464,19 @@ All notable changes to OmniDeck are documented here. Format follows
   stayed off for the whole game. It now waits one second at most.
 - **A failed `gamescopectl` call no longer leaves VRR off for a whole game**: the result is
   tracked as unknown and sent again, with up to three immediate retries when turning VRR back on.
+- **A Steam game in two library folders** (a copied folder, a drive shared with another PC) no longer
+  leaves the dashboard empty and frozen.
+- **Covers of Steam games**: the cover Steam has on disk is used under its older file name too
+  (`library_600x900.jpg`), which is what most games have. They showed the wide header or were
+  downloaded from SteamGridDB.
+- **A failed cover download** is no longer saved as the cover. One that was saved by an earlier
+  version is downloaded again.
+- **Games with "Proton" in their title** are no longer hidden as Steam tools.
+- **A game installed while OmniDeck runs** (in Big Picture, Lutris, Heroic) shows up when you come
+  back to OmniDeck, and one you removed goes away. It took a restart before. `omnideck doctor`
+  now says why games are missing, such as a library drive that is not mounted.
+- A drive with Steam games that does not answer (a network drive that is gone) no longer empties the
+  whole Games list. The games of the other drives show, and its own come back by themselves.
 - **Native and Flatpak Lutris side by side**: games were matched by `games.id`, a row number
   private to each database, so different games hid each other. Flatpak games are now
   `lutris:flatpak-<id>` (favorites pinned on a Flatpak Lutris game need re-pinning), and only a
@@ -642,6 +661,8 @@ All notable changes to OmniDeck are documented here. Format follows
   check, so it needs `vapoursynth-plugin-mvtools`, and says so at the start if that is missing.
 
 ### Security
+- `zbus` 5.16 → 6.9 for RUSTSEC-2026-0724: one message with an unknown header field could cut
+  Now Playing off from D-Bus. zbus 6 needs Rust 1.89 or newer to build.
 - **The Jellyfin token is no longer on mpv's command line**, where every process list and pasted
   diagnostics showed it. mpv reads it from an owner-only file in the runtime directory.
 - **The SteamGridDB key no longer reaches the webview**: `get_config` masks it like the
