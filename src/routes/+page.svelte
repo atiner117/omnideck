@@ -1252,6 +1252,7 @@
       allGames = lib.games ?? [];
       scanned = { games: JSON.stringify(allGames), errors: lib.errors.length };
       setBootError("library", null);
+      if (lib.errors.length) void awaitLateDrives();
     } catch (e) {
       setBootError("library", `Library error: ${e}`);
     }
@@ -1273,6 +1274,13 @@
     allGames = lib.games.map((g) => (had.has(g.id) ? { ...g, installed: true } : g));
     const at = items.findIndex((t) => t.id === on); // the cursor stays on its tile
     if (at >= 0) focusRaw = at;
+  }
+  // Switched on together with the TV, the network or a slow drive can be later than OmniDeck.
+  async function awaitLateDrives() {
+    for (let i = 0; i < 6 && scanned?.errors; i++) {
+      await new Promise((r) => setTimeout(r, 20_000));
+      await rescanLibrary();
+    }
   }
   /** Re-run the boot loaders that are currently in an error state (the panel's Retry). */
   function retryBoot() {
