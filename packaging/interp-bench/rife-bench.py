@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """OmniDeck interp-bench: headless RIFE (ncnn/Vulkan) throughput benchmark for VapourSynth R81.
 
-Measures what tickets 03/04/07 of artifacts/gpu-interpolation need: synthesized frames per
+Measures what the interpolation work needs: synthesized frames per
 second, init time (cold and warm re-init, which every mpv seek pays), peak VRAM and CPU cores,
 for one (model, size, uhd, factor, gpu_thread) configuration, or for a built-in matrix.
 
