@@ -17,6 +17,7 @@
   import Waves from "$lib/Waves.svelte";
   import MediaModal from "$lib/MediaModal.svelte";
   import { MediaNav } from "$lib/medianav.svelte";
+  import { takeScan } from "$lib/rescan";
   import SearchModal from "$lib/SearchModal.svelte";
   import DeckSwitcher from "$lib/DeckSwitcher.svelte";
   import CatalogModal from "$lib/CatalogModal.svelte";
@@ -1350,9 +1351,34 @@
     try {
       const lib = await api.getLibrary();
       allGames = lib.games ?? [];
+      scanned = { raw: JSON.stringify(lib), errors: lib.errors };
       setBootError("library", null);
+      if (lib.errors.length) void awaitLateDrives();
     } catch (e) {
       setBootError("library", `Library error: ${e}`);
+    }
+  }
+  // OmniDeck is in front again: a game may have been installed or removed meanwhile (Big
+  // Picture, another launcher), or a drive with games came up late.
+  let scanned: { raw: string; errors: string[] } | undefined; // the last scan, and the errors of the last good one
+  async function rescanLibrary() {
+    if (!scanned) return;
+    const lib = await api.getLibrary().catch(() => undefined);
+    if (!lib || topOverlay()) return;
+    const raw = JSON.stringify(lib);
+    if (raw === scanned.raw) return;
+    const { games, errors } = takeScan(allGames, scanned.errors, lib);
+    scanned = { raw, errors };
+    const on = items[focus]?.id;
+    allGames = games;
+    const at = items.findIndex((t) => t.id === on); // the cursor stays on its tile
+    if (at >= 0) focusRaw = at;
+  }
+  // Switched on together with the TV, the network or a slow drive can be later than OmniDeck.
+  async function awaitLateDrives() {
+    for (let i = 0; i < 6 && scanned?.errors.length; i++) {
+      await new Promise((r) => setTimeout(r, 20_000));
+      await rescanLibrary();
     }
   }
   /** Re-run the boot loaders that are currently in an error state (the panel's Retry). */
@@ -1400,6 +1426,7 @@
   onMount(() => {
     window.addEventListener("keydown", noteKeyDown, true);
     window.addEventListener("keyup", noteKeyUp, true);
+    window.addEventListener("focus", rescanLibrary);
     window.addEventListener("keydown", onKey);
     window.addEventListener("blur", keysElsewhere);
     window.addEventListener("blur", holdStop);
@@ -1515,6 +1542,7 @@
     return () => {
       window.removeEventListener("keydown", noteKeyDown, true);
       window.removeEventListener("keyup", noteKeyUp, true);
+      window.removeEventListener("focus", rescanLibrary);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("blur", keysElsewhere);
       window.removeEventListener("blur", holdStop);

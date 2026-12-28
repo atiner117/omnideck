@@ -441,6 +441,19 @@ All notable changes to OmniDeck are documented here. Format follows
   stayed off for the whole game. It now waits one second at most.
 - **A failed `gamescopectl` call no longer leaves VRR off for a whole game**: the result is
   tracked as unknown and sent again, with up to three immediate retries when turning VRR back on.
+- **A Steam game in two library folders** (a copied folder, a drive shared with another PC) no longer
+  leaves the dashboard empty and frozen.
+- **Covers of Steam games**: the cover Steam has on disk is used under its older file name too
+  (`library_600x900.jpg`), which is what most games have. They showed the wide header or were
+  downloaded from SteamGridDB.
+- **A failed cover download** is no longer saved as the cover. One that was saved by an earlier
+  version is downloaded again.
+- **Games with "Proton" in their title** are no longer hidden as Steam tools.
+- **A game installed while OmniDeck runs** (in Big Picture, Lutris, Heroic) shows up when you come
+  back to OmniDeck, and one you removed goes away. It took a restart before. `omnideck doctor`
+  now says why games are missing, such as a library drive that is not mounted.
+- A drive with Steam games that does not answer (a network drive that is gone) no longer empties the
+  whole Games list. The games of the other drives show, and its own come back by themselves.
 - **Native and Flatpak Lutris side by side**: games were matched by `games.id`, a row number
   private to each database, so different games hid each other. Flatpak games are now
   `lutris:flatpak-<id>` (favorites pinned on a Flatpak Lutris game need re-pinning), and only a
