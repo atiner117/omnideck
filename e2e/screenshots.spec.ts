@@ -138,6 +138,46 @@ test("pad release and loss of focus stop repeat", async ({ page }) => {
   await expect(page.locator(".xitem.focused")).toContainText("Deep Rock Galactic");
 });
 
+test("the first Enter after an app had the focus counts, and holding Enter launches once", async ({ page }) => {
+  await page.clock.install();
+  await boot(page);
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  const launches = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c.startsWith("launch_")).length);
+  const enter = (type: string, repeat = false) => page.evaluate(([type, repeat]) => {
+    document.body.dispatchEvent(new KeyboardEvent(type as string, { key: "Enter", code: "Enter", repeat: repeat as boolean, bubbles: true, cancelable: true }));
+  }, [type, repeat] as const);
+  await enter("keydown");
+  await expect.poll(launches).toBe(1);
+  await page.clock.runFor(2000); // past the one-launch-at-a-time pause
+  await enter("keydown", true); // still held
+  expect(await launches()).toBe(1);
+  // The app takes the focus and gets the release. WebKit then calls the next press a repeat.
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await enter("keydown", true);
+  await expect.poll(launches).toBe(2);
+  await page.clock.runFor(2000);
+  await enter("keydown", true);
+  expect(await launches()).toBe(2);
+});
+
+test("holding the key that wakes the screensaver launches nothing", async ({ page }) => {
+  await page.clock.install();
+  const { config } = defaultBackend();
+  Object.assign(config.screensaver, { enabled: true, idle_dim_secs: 1, ken_burns_secs: 2, blank_secs: 3 });
+  await boot(page, { config });
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 5000));
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await page.clock.runFor(5000);
+  await expect(page.getByTestId("screensaver")).toHaveClass(/s-blank/);
+  for (const repeat of [false, true, true]) {
+    await page.evaluate((repeat) => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", repeat, bubbles: true, cancelable: true }));
+    }, repeat);
+  }
+  await expect(page.getByTestId("screensaver")).toHaveCount(0);
+  expect(await page.evaluate(() => window.__omnideckMock.calls.filter((c) => c.startsWith("launch_")).length)).toBe(0);
+});
+
 test("coming back from a game wakes a blanked deck, and a waking press only wakes", async ({ page }) => {
   await page.clock.install();
   const { config } = defaultBackend();
@@ -377,6 +417,19 @@ test.describe("media library", () => {
     await expect(page.locator("#dlg-media")).toHaveText("TV Shows");
     await shot(page, "13-media-tv-shows");
   });
+});
+
+test("the Media Library tile can be pinned to Home and opened from there (XF-15)", async ({ page }) => {
+  await boot(page);
+  await page.keyboard.press("h");
+  await nav(page, "ArrowRight", 2); // Home -> Games -> Movies & TV: the Media Library tile is first
+  await expect(page.locator(".xitem.focused .xname")).toHaveText("Media Library");
+  await page.keyboard.press("f");
+  await page.keyboard.press("h");
+  const tile = page.locator(".xitem .xname", { hasText: "Media Library" });
+  await expect(tile).toHaveCount(1);
+  await tile.click();
+  await expect(page.locator("#dlg-media")).toBeVisible();
 });
 
 test.describe("overlays", () => {
