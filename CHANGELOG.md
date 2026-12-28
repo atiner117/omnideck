@@ -408,7 +408,7 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
-- **A link that an app opens reaches the browser behind Home**: the browser was stopped there and could
+- **A link or file that an app opens reaches the browser behind Home**: the browser was stopped there and could
   not take it. After 20 seconds it was killed, with all its tabs, and a new one came up. It is now woken
   and comes in front at once, and the app that opened the link stays awake for the answer.
 - **Guide on Home with no app open** no longer shows the red "Couldn't switch app". It says
