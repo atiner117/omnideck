@@ -1,8 +1,8 @@
 // The way back into a Windows game (Wine, Proton) on gamescope 3.17.3 and later.
 //
-// A game in exclusive fullscreen minimises itself when it loses the screen, and once more on the
-// way back: Wine tells it that it is active before its window is restored, and Direct3D then asks
-// for "minimised" again. gamescope 3.17.3 obeys if any other window can take over, so Home was in
+// With Direct3D 9 a game in exclusive fullscreen minimises itself when it loses the screen, and once
+// more on the way back: Wine tells it that it is active before its window is restored, and Direct3D
+// then asks for "minimised" again. (With Direct3D 11 it only leaves fullscreen.) gamescope 3.17.3 obeys if any other window can take over, so Home was in
 // front again after 50 ms, and nobody got back into the game. If no other window can, gamescope
 // refuses and makes Wine restore the window.
 //

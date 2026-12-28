@@ -486,9 +486,10 @@ All notable changes to OmniDeck are documented here. Format follows
   Lutris or Heroic, and a `games` tile. All of it stands still, sound too, and goes on when you come back
   or close it. A game that is played online loses its connection if you stay away for long. Not paused:
   Moonlight, Steam Link and web pages, which only show a game that runs somewhere else.
-- **Windows games in exclusive fullscreen come back**: with gamescope 3.17.3, Guide showed Home and the way
-  back failed, Home was in front again at once. With 3.17.0, Guide did nothing in such a game from Lutris,
-  Heroic or a `games` tile. Both work now, for Wine and Proton.
+- **Windows games that minimise themselves come back** (older ones, with Direct3D 9 in exclusive
+  fullscreen): with gamescope 3.17.3, Guide showed Home and the way back failed, Home was in front again
+  at once. With 3.17.0, Guide did nothing in such a game from Lutris, Heroic or a `games` tile. Both work
+  now, for Wine and Proton.
 - **Guide in an app that came up over the overview**: opening the overview while an app was still
   loading left it open under that app. The next tap only closed it, unseen, and a hold did nothing.
 - **Closing a game lets it save**: a Windows game, from Steam, Lutris, Heroic or a `games` tile,
