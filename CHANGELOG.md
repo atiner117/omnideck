@@ -421,6 +421,10 @@ All notable changes to OmniDeck are documented here. Format follows
   see which page a browser shows: a second streaming tile hung for 20 s and closed the first,
   pressing an open tile opened it twice, and the pad did not drive cloud-gaming pages.
 - Toasts keep their size on a 4K screen.
+- **Tiles, imported games and films are no longer at risk of being killed about nine seconds after they
+  start.** They were started from a worker thread that ends when idle, and Linux then ends every
+  program that asked to go down with its parent (gamescope's launch helper does). Everything the
+  user launches now starts from one thread that lasts as long as OmniDeck.
 - **Guide on Home with no app open** no longer shows the red "Couldn't switch app". It says
   "No app is open"; the error is left for an open app that would not come forward.
 - **One `[[apps]]` entry without an `id`** no longer makes the whole `config.toml` unreadable (and

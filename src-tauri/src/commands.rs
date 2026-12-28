@@ -273,10 +273,10 @@ fn launch_game_now(app: tauri::AppHandle, appid: String, name: Option<String>, i
     };
     // Steam's URI handler returns immediately, so the running game has no child handle
     // here; watch_steam_game polls for the game's reaper process to detect start/exit.
-    std::process::Command::new("steam")
-        .arg(format!("steam://rungameid/{appid}"))
-        .spawn()
-        .map_err(|e| spawn_error("steam", &e))?;
+    // When Steam isn't open yet, this very process becomes Steam.
+    let mut steam = std::process::Command::new("steam");
+    steam.arg(format!("steam://rungameid/{appid}"));
+    crate::proc::spawn_lasting(steam).map_err(|e| spawn_error("steam", &e))?;
     let _ = app.emit("app-launched", label.clone());
     watchdog::watch_steam_game(app, appid, label, id, guard);
     Ok(())
@@ -873,7 +873,7 @@ fn launch_enhanced(
     let argv = plan.argv(browser, &profile, urls);
     let mut command = build_command(&argv, normal.overrides.as_ref())?;
     plan.apply_env(&mut command); // last: window tracking depends on it
-    let child = match command.spawn() {
+    let child = match crate::proc::spawn_lasting(command) {
         Ok(c) => c,
         Err(e) => {
             tracing::warn!("enhance: {}", spawn_error("gamescope", &e));
@@ -924,9 +924,9 @@ fn spawn_new(
     handoff: Option<watchdog::GameMarker>,
     game: bool,
 ) -> Result<u32, String> {
-    let mut command = build_command(&exec, overrides)?;
+    let command = build_command(&exec, overrides)?;
     let cmd = &exec[0]; // build_command refuses an empty argv
-    let child = command.spawn().map_err(|e| spawn_error(cmd, &e))?;
+    let child = crate::proc::spawn_lasting(command).map_err(|e| spawn_error(cmd, &e))?;
     let name = if name.is_empty() { cmd.clone() } else { name };
     let group = child.id();
     watchdog::watch_child(app, child, exec, name, id, handoff, game, None);
