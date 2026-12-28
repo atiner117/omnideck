@@ -101,7 +101,7 @@ someone is using.
 The switcher / hotkey / watchdog / gamepad logic has a real test harness — this is the "couch test"
 made automatable:
 ```bash
-# Virtual Xbox pad over /dev/uinput (gilrs sees it as real hardware; needs `input` group):
+# Virtual Xbox pad over /dev/uinput (gilrs sees it as real hardware; needs /dev/uinput write access):
 cargo run --example virtual-pad -- guide-short          # Guide press < hold threshold
 cargo run --example virtual-pad -- guide-hold 1000      # Guide hold (opens the app overview)
 cargo run --example virtual-pad -- stick-up 300         # left stick nav

@@ -63,6 +63,9 @@ package() {
 
   install -Dm644 "LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 
+  # /dev/uinput for the user at the seat: the controller drives launched apps through it.
+  install -Dm644 "packaging/60-omnideck-uinput.rules" "$pkgdir/usr/lib/udev/rules.d/60-omnideck-uinput.rules"
+
   # Regular desktop-menu launcher. The 10-foot gamescope *session* is opt-in (install-session.sh).
   # X-Gamescope-Session/DesktopNames deliberately NOT set here — those belong only on the session
   # entry that install-session.sh writes, not on the desktop app launcher.

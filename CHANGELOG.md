@@ -192,8 +192,10 @@ All notable changes to OmniDeck are documented here. Format follows
   pointer (squared response), R2/L2 → left/right mouse button (hold = drag/long-press),
   L1/R1 → scroll wheel. Kernel-level delivery, so it works for any client — Chromium,
   Firefox, mpv, Qt — with zero per-app integration. Everything held is auto-released if
-  the app vanishes mid-press. Requires membership in the `input` group; without it the
-  bridge logs once and stays off.
+  the app vanishes mid-press. Needs write access to `/dev/uinput`, which the package now
+  grants the user at the seat with a udev rule (`60-omnideck-uinput.rules`; the `input`
+  group alone does not open it on a stock system); without it the bridge logs once and
+  stays off.
 - **Silent hidden apps are frozen**: the switcher still keeps hidden apps *running* when
   they're audibly playing (background music stays a feature — checked via the PipeWire
   pulse shim, uncorked streams matched to the launch process group), but silent hidden
