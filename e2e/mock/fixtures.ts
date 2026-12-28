@@ -64,6 +64,8 @@ export type Backend = {
   exitsAtOnce?: boolean;
   /** How long `media_now_playing` takes, in ms; it answers with the state when it was asked. */
   mediaMs?: number;
+  /** How long `listen()` takes to answer, in ms; the listener is registered at once, as in Tauri. */
+  listenMs?: number;
 };
 
 const app = (

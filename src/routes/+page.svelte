@@ -1458,10 +1458,12 @@
     loadCatalog();
     loadConfigAndLibrary();
 
-    const off: Array<() => void> = [];
+    // The registrations themselves are kept, not only the ones that have answered: a page that
+    // goes away first still removes a listener whose answer comes later (XF-22).
+    const off: Array<Promise<() => void>> = [];
     // We add to nowList when we launch (we know game vs app there); the backend tells us when
     // the process/game exits — correlate by the launch id (the tile id), not the display name.
-    api.onAppExited((e) => {
+    off.push(api.onAppExited((e) => {
       const id = String(e.payload ?? "");
       if (!nowList.some((x) => x.id === id)) exitedBeforeCard(id);
       if (steamRunning.get(baseId(id)) === id) steamRunning.delete(baseId(id));
@@ -1479,9 +1481,9 @@
         deckApps = a;
         deckFocus = i >= 0 ? i + 1 : clamp(deckFocus, 0, a.length);
       }).catch(() => {});
-    }).then((u) => off.push(u));
+    }));
     // A tap dismisses an open overview, otherwise toggles Home / last owned app.
-    api.onGuideTap(() => {
+    off.push(api.onGuideTap(() => {
       if (deckOpen) closeDeck();
       else if (!deckBusy) api.switchApp().then((target) => {
         if (target === "home") goHome();
@@ -1489,8 +1491,8 @@
         else if (target === "nothing") { if (!status) { status = "No app is open"; later(() => (status = ""), 2500); } }
         else if (target === "unchanged") reportError("Couldn't switch app", "No supported app could be brought to the foreground.");
       }).catch((e) => reportError("Couldn't switch app", e));
-    }).then((u) => off.push(u));
-    api.onGuideHold(() => { if (!deckOpen) openDeck(); }).then((u) => off.push(u));
+    }));
+    off.push(api.onGuideHold(() => { if (!deckOpen) openDeck(); }));
     // MPRIS Now Playing is event-driven (backend zbus watcher). One initial fetch covers the
     // window between mount and the listener attaching; after that, `media-changed` pushes
     // every track/status change in ms (works for native players + browser PWAs).
@@ -1501,13 +1503,14 @@
     // Listen first, then ask for the state once: the answer is taken only if no event came in
     // meanwhile, or a slow first answer replaced a newer "Playing" with an old "nothing" (XF-17).
     let mediaEvents = 0;
-    api.onMediaChanged((e) => { mediaEvents++; applyMedia(e.payload); }).then((u) => {
-      off.push(u);
+    const onMedia = api.onMediaChanged((e) => { mediaEvents++; applyMedia(e.payload); });
+    off.push(onMedia);
+    onMedia.then(() => {
       const seen = mediaEvents;
       api.mediaNowPlaying().then((m) => { if (mediaEvents === seen) applyMedia(m); })
         .catch((e) => console.debug("[omnideck] media fetch failed", e));
     });
-    api.onGamepad((e) => {
+    off.push(api.onGamepad((e) => {
       const p = e.payload;
       // A pad that goes away sends no release, so a held direction would repeat forever. This
       // comes before the wake below: it is no press of a user, and with the screen dimmed the
@@ -1570,7 +1573,7 @@
         if (!fn) { holdStop(); return; }
         if (heldCode !== code) holdStart(code, () => fn(dir));
       }
-    }).then((u) => off.push(u));
+    }));
 
     return () => {
       window.removeEventListener("keydown", noteKeyDown, true);
@@ -1587,7 +1590,7 @@
       pendingTimers.forEach(clearTimeout);
       holdStop();
       ambientStop();
-      off.forEach((u) => u());
+      for (const u of off) u.then((f) => f()).catch(() => {});
     };
   });
 

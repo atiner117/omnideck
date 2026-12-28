@@ -151,3 +151,27 @@ test("an id twice in the config or the library does not empty a rail (FE-19)", a
   await expect(page.locator(".xcat.sel .xclabel")).toHaveText("Games");
   await expect(page.locator(".xitem").first()).toBeVisible();
 });
+
+test("a page that goes away before its listeners answer leaves none behind (XF-22)", async ({ page }) => {
+  await boot(page, { listenMs: 1500 });
+  await page.waitForTimeout(2000); // every listen() of the page on screen has answered
+  const once = await emit(page, "app-exited", "nothing-that-runs");
+  // A second page, from the same modules the dev server gave the app, goes away again while its
+  // listen() calls are still out (a remount, a fast reload in development).
+  const extra = await page.evaluate(async () => {
+    const urls = performance.getEntriesByType("resource").map((e) => e.name);
+    const svelteUrl = urls.find((u) => /\/deps\/svelte\.js/.test(u));
+    const pageUrl = urls.find((u) => u.includes("/src/routes/+page.svelte"));
+    if (!svelteUrl || !pageUrl) return `missing module: ${svelteUrl} ${pageUrl}`;
+    const { mount, unmount } = await import(/* @vite-ignore */ svelteUrl);
+    const Page = (await import(/* @vite-ignore */ pageUrl)).default;
+    const at = document.createElement("div");
+    const copy = mount(Page, { target: at, props: {} });
+    await new Promise((r) => setTimeout(r, 300));
+    await unmount(copy);
+    return "ok";
+  });
+  expect(extra).toBe("ok");
+  await page.waitForTimeout(2000); // the copy's listen() calls have answered
+  expect(await emit(page, "app-exited", "nothing-that-runs")).toBe(once);
+});

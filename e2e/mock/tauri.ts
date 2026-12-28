@@ -129,7 +129,7 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
         let byId = listeners.get(a.event);
         if (!byId) listeners.set(a.event, (byId = new Map()));
         byId.set(id, a.handler);
-        return id;
+        return be.listenMs ? new Promise((r) => setTimeout(() => r(id), be.listenMs)) : id;
       },
       "plugin:event|unlisten": (a: { event: string; eventId: number }) => {
         listeners.get(a.event)?.delete(a.eventId);
