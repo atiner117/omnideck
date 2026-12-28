@@ -17,6 +17,7 @@
   import Waves from "$lib/Waves.svelte";
   import MediaModal from "$lib/MediaModal.svelte";
   import { MediaNav } from "$lib/medianav.svelte";
+  import { takeScan } from "$lib/rescan";
   import SearchModal from "$lib/SearchModal.svelte";
   import DeckSwitcher from "$lib/DeckSwitcher.svelte";
   import CatalogModal from "$lib/CatalogModal.svelte";
@@ -1250,7 +1251,7 @@
     try {
       const lib = await api.getLibrary();
       allGames = lib.games ?? [];
-      scanned = { games: JSON.stringify(allGames), errors: lib.errors.length };
+      scanned = { raw: JSON.stringify(lib), errors: lib.errors };
       setBootError("library", null);
       if (lib.errors.length) void awaitLateDrives();
     } catch (e) {
@@ -1259,25 +1260,23 @@
   }
   // OmniDeck is in front again: a game may have been installed or removed meanwhile (Big
   // Picture, another launcher), or a drive with games came up late.
-  let scanned: { games: string; errors: number } | undefined; // the scan `allGames` is from
+  let scanned: { raw: string; errors: string[] } | undefined; // the last scan, and the errors of the last good one
   async function rescanLibrary() {
     if (!scanned) return;
     const lib = await api.getLibrary().catch(() => undefined);
-    // More errors than before: a launcher is writing its files, or a drive is gone for a moment.
-    if (!lib || lib.errors.length > scanned.errors || topOverlay()) return;
-    const games = JSON.stringify(lib.games);
-    if (games === scanned.games) return;
-    scanned = { games, errors: lib.errors.length };
-    // Steam drops the "installed" flag of a game while it updates it.
-    const had = new Set(allGames.filter((g) => g.installed).map((g) => g.id));
+    if (!lib || topOverlay()) return;
+    const raw = JSON.stringify(lib);
+    if (raw === scanned.raw) return;
+    const { games, errors } = takeScan(allGames, scanned.errors, lib);
+    scanned = { raw, errors };
     const on = items[focus]?.id;
-    allGames = lib.games.map((g) => (had.has(g.id) ? { ...g, installed: true } : g));
+    allGames = games;
     const at = items.findIndex((t) => t.id === on); // the cursor stays on its tile
     if (at >= 0) focusRaw = at;
   }
   // Switched on together with the TV, the network or a slow drive can be later than OmniDeck.
   async function awaitLateDrives() {
-    for (let i = 0; i < 6 && scanned?.errors; i++) {
+    for (let i = 0; i < 6 && scanned?.errors.length; i++) {
       await new Promise((r) => setTimeout(r, 20_000));
       await rescanLibrary();
     }
