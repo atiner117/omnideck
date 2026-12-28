@@ -239,6 +239,36 @@ test("a double press on Power does not exit", async ({ page }) => {
   await expect.poll(quits).toBe(1);
 });
 
+test("a game installed meanwhile shows up when OmniDeck is in front again", async ({ page }) => {
+  await boot(page);
+  const focused = page.locator(".xitem.focused");
+  const scan = (change: "install" | "update" | "torn" | "remove") => page.evaluate((change) => {
+    const { library } = window.__omnideckMock.backend;
+    const all = ((window as { allGames?: typeof library.games }).allGames ??= library.games); // as it was at the start
+    const [first] = all;
+    if (change === "install") library.games = [...library.games, { ...first, id: "steam:1", appid: "1", source_id: "1", name: "AAA New" }];
+    if (change === "update") library.games = library.games.map((g) => ({ ...g, installed: false }));
+    if (change === "torn") Object.assign(library, { games: [], errors: ["parse libraryfolders.vdf"] });
+    if (change === "remove") Object.assign(library, { games: all, errors: [] });
+    window.dispatchEvent(new Event("focus"));
+  }, change);
+  await emit(page, "gamepad-event", { kind: "button_pressed", code: "DPadDown" });
+  await emit(page, "gamepad-event", { kind: "button_released", code: "DPadDown" });
+  const at = await focused.innerText();
+  await expect(page.locator(".xitem", { hasText: "AAA New" })).toHaveCount(0);
+  await scan("install");
+  await expect(page.locator(".xitem", { hasText: "AAA New" })).toHaveCount(1);
+  expect(await focused.innerText()).toBe(at); // sorted in above the cursor
+  for (const change of ["update", "torn"] as const) {
+    await scan(change); // neither takes the games away
+    await page.waitForTimeout(200);
+    await expect(page.locator(".xitem", { hasText: "AAA New" })).toHaveCount(1);
+  }
+  await scan("remove");
+  await expect(page.locator(".xitem", { hasText: "AAA New" })).toHaveCount(0);
+  expect(await focused.innerText()).toBe(at);
+});
+
 test("a pad that disconnects while held, or opens Now Playing, stops the repeat", async ({ page }) => {
   await page.clock.install();
   await boot(page, { nowPlaying: PLAYING });
