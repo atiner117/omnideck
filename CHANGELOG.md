@@ -408,6 +408,10 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **The overview starts on the app you came from**, also right after that app was started from its
+  tile. The card before it was selected, so Close (Select) ended another app than the one in use.
+- **Back in the overview after closing the app you came from** goes Home at once. With other apps open
+  it said "Couldn't restore the previous app" until the last process of the closed one was gone.
 - **Guide on Home with no app open** no longer shows the red "Couldn't switch app". It says
   "No app is open"; the error is left for an open app that would not come forward.
 - **One `[[apps]]` entry without an `id`** no longer makes the whole `config.toml` unreadable (and
