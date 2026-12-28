@@ -24,7 +24,7 @@ export type MockHandle = {
   unmocked: string[];
   /** Every command name invoked, in order. */
   calls: string[];
-  /** What the handlers answer from; a test can change it while the page runs. */
+  /** The live fake machine: a test may change it (an app exits) between two backend calls. */
   backend: Backend;
 };
 

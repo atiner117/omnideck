@@ -1327,10 +1327,10 @@
   onMount(() => {
     window.addEventListener("keydown", noteKeyDown, true);
     window.addEventListener("keyup", noteKeyUp, true);
+    window.addEventListener("focus", rescanLibrary);
     window.addEventListener("keydown", onKey);
     window.addEventListener("blur", keysElsewhere);
     window.addEventListener("blur", holdStop);
-    window.addEventListener("focus", rescanLibrary);
     const formatter = new Intl.DateTimeFormat([], { hour: "2-digit", minute: "2-digit" });
     const tick = () => { clock = formatter.format(new Date()); };
     tick();
@@ -1419,10 +1419,10 @@
     return () => {
       window.removeEventListener("keydown", noteKeyDown, true);
       window.removeEventListener("keyup", noteKeyUp, true);
+      window.removeEventListener("focus", rescanLibrary);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("blur", keysElsewhere);
       window.removeEventListener("blur", holdStop);
-      window.removeEventListener("focus", rescanLibrary);
       clearInterval(clockTimer);
       clearTimeout(toastErrTimer);
       clearTimeout(bgTimer);
