@@ -19,8 +19,8 @@
 // when the vsmlrt plugin AND a pre-built engine exist, else RIFE ncnn/Vulkan, else the BASIC
 // CPU path, else passthrough. Capability is detected at runtime inside the .vpy (and the Lua
 // preflight), never here on the play path: no config knob and no ts-rs type changes. Only
-// `report()` probes the plugins (`interp_plugins`). Numbers and decisions:
-// artifacts/gpu-interpolation/ (index.md addenda, measurements.md).
+// `report()` probes the plugins (`interp_plugins`). The numbers were measured
+// with packaging/interp-bench.
 // The display rate itself reaches the .vpy scripts at runtime via mpv's injected
 // `display_fps`, made deterministic by the `--display-fps-override` media_play passes
 // from the session's RandR mode — the profiles never bake a refresh rate in.
@@ -495,8 +495,8 @@ mod tests {
     }
 
     /// interpolate-rife.vpy's target policy (clean_ks/pick_k) with its real CAP/HEADROOM constants,
-    /// executed in plain python3 (no VapourSynth needed). Expected k values match the TV runs in
-    /// artifacts/gpu-interpolation/measurements.md (1080p288: TRT fhd x4, sd x6, ncnn fhd x2).
+    /// executed in plain python3 (no VapourSynth needed). Expected k values match runs on a real TV
+    /// (1080p288: TRT fhd x4, sd x6, ncnn fhd x2).
     #[test]
     fn rife_target_policy() {
         let Some(py) = interpreter(&["python3"]) else {
