@@ -100,7 +100,11 @@
     display: grid;
     grid-template-columns: repeat(var(--gcols), 1fr);
     gap: calc(0.9rem * var(--scale, 1));
-    padding: 6px;
+    /* The focused tile grows by 3% on each side (4.5% of its width up and down, being 2:3),
+       plus the ring. Tiles are a column wide, and a percentage here is of the width, so the
+       room grows with them: at 3840 px the fixed 16 px left the ring cut off at the top of
+       the first row and the left of the first column. */
+    padding: calc(4.5% / var(--gcols) + 6px) calc(3% / var(--gcols) + 6px);
   }
   .compact .ggrid { gap: calc(0.55rem * var(--scale, 1)); }
   .gtile {
