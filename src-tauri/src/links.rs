@@ -12,6 +12,9 @@ use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::time::Duration;
 
 const LOOK_EVERY: Duration = Duration::from_millis(300);
+/// A start script needs a moment until it has become the program. After so many looks a process is
+/// what it is, and not looked at again.
+const LOOKS: u32 = 10;
 
 /// What makes two processes the same program: the file, for an interpreter also what it runs, and
 /// the browser profile (two profiles run side by side).
@@ -22,10 +25,12 @@ struct Program {
     profile: Option<String>,
 }
 
-/// A frozen group: its programs, and the processes there were when it was frozen.
+/// A frozen group: its programs, the processes that are known not to start one of them (all there
+/// were when it was frozen, at first), and how often newer ones have been looked at.
 struct Frozen {
     programs: Vec<Program>,
-    before: HashSet<u32>,
+    known: HashSet<u32>,
+    looks: HashMap<u32, u32>,
 }
 
 /// Call it after something was frozen. One thread, which ends when nothing is frozen any more.
@@ -33,7 +38,7 @@ pub(crate) fn watch() {
     static RUNS: AtomicBool = AtomicBool::new(false);
     if RUNS.swap(true, SeqCst) { return; }
     std::thread::spawn(|| {
-        let mut known: HashMap<u32, Frozen> = HashMap::new();
+        let mut groups: HashMap<u32, Frozen> = HashMap::new();
         loop {
             let frozen = crate::switcher::frozen_groups();
             if frozen.is_empty() {
@@ -41,16 +46,15 @@ pub(crate) fn watch() {
                 // Frozen between the look and the line above: `watch` has not started a thread.
                 if crate::switcher::frozen_groups().is_empty() || RUNS.swap(true, SeqCst) { return; }
             }
-            known.retain(|group, _| frozen.iter().any(|(g, _)| g == group));
+            groups.retain(|group, _| frozen.iter().any(|(g, _)| g == group));
             for (group, members) in frozen {
-                let f = known.entry(group).or_insert_with(|| Frozen {
-                    programs: members.iter().filter_map(|&pid| program(pid)).collect(),
-                    before: pids().collect(),
+                let f = groups.entry(group).or_insert_with(|| {
+                    Frozen::new(members.iter().filter_map(|&pid| program(pid)).collect())
                 });
-                if let Some(pid) = second_start(f) {
+                if let Some(pid) = f.second_start() {
                     tracing::info!("links: process {pid} starts the program of frozen group {group} again");
                     crate::switcher::wake_for_link(group);
-                    known.remove(&group);
+                    groups.remove(&group);
                 }
             }
             std::thread::sleep(LOOK_EVERY);
@@ -58,11 +62,25 @@ pub(crate) fn watch() {
     });
 }
 
-fn second_start(frozen: &mut Frozen) -> Option<u32> {
-    if frozen.programs.is_empty() { return None; }
-    let now: HashSet<u32> = pids().collect();
-    frozen.before.retain(|pid| now.contains(pid)); // a number can be used again
-    now.difference(&frozen.before).copied().find(|&pid| program(pid).is_some_and(|p| frozen.programs.contains(&p)))
+impl Frozen {
+    fn new(programs: Vec<Program>) -> Self {
+        Self { programs, known: pids().collect(), looks: HashMap::new() }
+    }
+
+    fn second_start(&mut self) -> Option<u32> {
+        if self.programs.is_empty() { return None; }
+        let now: HashSet<u32> = pids().collect();
+        self.known.retain(|pid| now.contains(pid)); // a number can be used again
+        self.looks.retain(|pid, _| now.contains(pid));
+        for pid in now {
+            if self.known.contains(&pid) { continue; }
+            if program(pid).is_some_and(|p| self.programs.contains(&p)) { return Some(pid); }
+            let looks = self.looks.entry(pid).or_insert(0);
+            *looks += 1;
+            if *looks >= LOOKS { self.known.insert(pid); self.looks.remove(&pid); }
+        }
+        None
+    }
 }
 
 fn pids() -> impl Iterator<Item = u32> {
@@ -129,13 +147,18 @@ mod tests {
             program(pid).is_some_and(|p| p.exe.ends_with("sleep") || p.exe.ends_with("coreutils"))
         });
         assert!(ready(first.id()));
-        // Only this test's own processes: another test may run a `sleep` too.
         let mine = program(first.id()).expect("it runs");
-        let mut frozen = Frozen { programs: vec![mine], before: pids().collect() };
+        let mut frozen = Frozen::new(vec![mine]);
+        assert!(frozen.known.contains(&first.id()));
         let mut second = sleep("32");
         assert!(ready(second.id()));
-        assert!(second_start(&mut frozen).is_some());
-        assert!(!frozen.before.contains(&second.id()) && frozen.before.contains(&first.id()));
+        assert!(frozen.second_start().is_some());
+        // Another program is looked at a few times, then never again.
+        let mut other = std::process::Command::new("cat").stdin(std::process::Stdio::piped()).spawn().expect("cat runs");
+        frozen.programs = vec![Program { exe: "/nothing".into(), script: None, profile: None }];
+        for _ in 0..LOOKS { assert!(!frozen.known.contains(&other.id())); assert_eq!(frozen.second_start(), None); }
+        assert!(frozen.known.contains(&other.id()) && !frozen.looks.contains_key(&other.id()));
+        let _ = other.kill(); let _ = other.wait();
         for child in [&mut first, &mut second] { let _ = child.kill(); let _ = child.wait(); }
     }
 }
