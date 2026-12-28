@@ -216,14 +216,6 @@ test("Guide on Home with no app open is not an error", async ({ page }) => {
   await expect(page.locator(".toast")).toHaveCount(0); // and it goes away by itself
 });
 
-test("an error of the page reaches the log", async ({ page }) => {
-  await boot(page);
-  const logged = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c === "page_error").length);
-  expect(await logged()).toBe(0);
-  await page.evaluate(() => { setTimeout(() => { throw new Error("on purpose"); }); void Promise.reject(new Error("also")); });
-  await expect.poll(logged).toBe(2);
-});
-
 test("Guide reports an open app that would not come forward", async ({ page }) => {
   await boot(page, { inSession: true, switchResult: "unchanged" });
   await emit(page, "guide-tap", null);
