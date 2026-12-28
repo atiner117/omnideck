@@ -130,10 +130,18 @@
       })
       .catch(() => {}); // no config → defaults; the overlay must never break boot
 
-    api
-      .mediaNowPlaying()
-      .then((m) => (playing = m?.status === "Playing"))
-      .catch(() => {});
+    // The first state is asked for once the media listener below is in place, and taken only if
+    // no event came in meanwhile: a slow first answer must not undo a newer one (XF-17).
+    let mediaEvents = 0;
+    const onMedia = api.onMediaChanged((e) => {
+      mediaEvents++;
+      playing = e.payload?.status === "Playing";
+      if (playing) wake();
+    });
+    onMedia.then(() => {
+      const seen = mediaEvents;
+      api.mediaNowPlaying().then((m) => { if (mediaEvents === seen) playing = m?.status === "Playing"; }).catch(() => {});
+    }).catch(() => {});
 
     const unsubs: Array<Promise<() => void>> = [
       // Backend idle detection (gamepad thread) — trust it when present.
@@ -148,11 +156,8 @@
       api.onAppExited(() => void wake()),
       api.onGuideTap(() => void wake()),
       api.onGuideHold(() => void wake()),
-      // Never dim over a movie: MPRIS pushes state changes, no polling.
-      api.onMediaChanged((e) => {
-        playing = e.payload?.status === "Playing";
-        if (playing) wake();
-      }),
+      // Never dim over a movie: MPRIS pushes state changes, no polling (registered above).
+      onMedia,
     ];
 
     // Pad input also resets the timer (keyboards/mice are covered by the window listeners).

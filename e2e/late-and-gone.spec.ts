@@ -2,7 +2,7 @@
 // meanwhile. Each test failed on the code before its fix.
 import { expect, test, type Page } from "@playwright/test";
 import { emit, installTauriMock, unmockedCommands } from "./mock/tauri";
-import { LIVE_APPS, defaultBackend, type Backend } from "./mock/fixtures";
+import { LIVE_APPS, PLAYING, defaultBackend, type Backend } from "./mock/fixtures";
 
 async function boot(page: Page, overrides: Partial<Backend> = {}): Promise<void> {
   await installTauriMock(page, overrides);
@@ -71,4 +71,12 @@ test("an app that ends before its launch has answered leaves no card behind (XF-
   await expect.poll(() => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c === "launch_command").length)).toBe(1);
   await page.waitForTimeout(500);
   await expect(page.locator(".nowplaying")).toHaveCount(0);
+});
+
+test("a slow first media answer does not hide music that started meanwhile (XF-17)", async ({ page }) => {
+  await boot(page, { nowPlaying: null, mediaMs: 1500 }); // the first answer: nothing plays
+  await emit(page, "media-changed", PLAYING); // and then music starts, before that answer is in
+  await expect(page.locator(".nowplaying")).toHaveCount(1);
+  await page.waitForTimeout(1800); // the old answer has come back by now
+  await expect(page.locator(".nowplaying")).toHaveCount(1);
 });

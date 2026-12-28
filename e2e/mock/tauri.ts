@@ -98,7 +98,7 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       restore_config: () => be.config,
 
       // --- MPRIS / now playing ---
-      media_now_playing: () => be.nowPlaying,
+      media_now_playing: () => { const now = be.nowPlaying; return be.mediaMs ? new Promise((r) => setTimeout(() => r(now), be.mediaMs)) : now; },
       media_control: accept,
 
       // --- media server ---

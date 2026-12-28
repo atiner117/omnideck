@@ -1483,8 +1483,15 @@
       media = m && m.status !== "Stopped" ? m : null;
       if (media && npOpened?.media) npOpened = { ...npOpened, media }; // its last known song
     };
-    api.mediaNowPlaying().then(applyMedia).catch((e) => console.debug("[omnideck] media fetch failed", e));
-    api.onMediaChanged((e) => applyMedia(e.payload)).then((u) => off.push(u));
+    // Listen first, then ask for the state once: the answer is taken only if no event came in
+    // meanwhile, or a slow first answer replaced a newer "Playing" with an old "nothing" (XF-17).
+    let mediaEvents = 0;
+    api.onMediaChanged((e) => { mediaEvents++; applyMedia(e.payload); }).then((u) => {
+      off.push(u);
+      const seen = mediaEvents;
+      api.mediaNowPlaying().then((m) => { if (mediaEvents === seen) applyMedia(m); })
+        .catch((e) => console.debug("[omnideck] media fetch failed", e));
+    });
     api.onGamepad((e) => {
       const p = e.payload;
       // A pad that goes away sends no release, so a held direction would repeat forever. This

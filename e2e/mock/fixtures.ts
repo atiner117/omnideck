@@ -62,6 +62,8 @@ export type Backend = {
   bgImageMs?: number;
   /** `launch_command` starts something that ends before the launch has answered. */
   exitsAtOnce?: boolean;
+  /** How long `media_now_playing` takes, in ms; it answers with the state when it was asked. */
+  mediaMs?: number;
 };
 
 const app = (
