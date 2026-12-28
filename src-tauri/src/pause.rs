@@ -38,9 +38,9 @@ const PAUSE_AFTER: Duration = Duration::from_secs(1);
 const LOOK_EVERY: Duration = Duration::from_millis(500);
 
 /// Home is in front of the game `key` now: stop everything `procs` finds, in a moment. Nothing
-/// happens if it is paused already, or comes back before that.
+/// happens if it is paused already, or comes back before that. One that is quitting gets to finish.
 pub(crate) fn pause_soon(key: u32, procs: impl Fn() -> Vec<Proc> + Send + 'static) {
-    let _ = start(key, PAUSE_AFTER, LOOK_EVERY, procs, crate::switcher::pid_in_front);
+    let _ = start(key, PAUSE_AFTER, LOOK_EVERY, procs, crate::switcher::pid_in_front, crate::switcher::windows_left);
 }
 
 fn start(
@@ -49,6 +49,7 @@ fn start(
     every: Duration,
     procs: impl Fn() -> Vec<Proc> + Send + 'static,
     pid_in_front: impl Fn() -> Option<u32> + Send + 'static,
+    windows_left: impl Fn(&[Proc], &[u32]) -> Vec<u32> + Send + 'static,
 ) -> Option<std::thread::JoinHandle<()>> {
     static TICKET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let ticket = TICKET.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -58,11 +59,22 @@ fn start(
     }
     list.push(Game { key, ticket, stopped: Vec::new() });
     Some(std::thread::spawn(move || {
+        let had = windows_left(&procs(), &[]);
         std::thread::sleep(after);
-        {
+        loop {
+            // Its windows are gone and it still runs: it is quitting, and saves perhaps. Stopped now,
+            // it would stay like that, with nothing left to come back to. A minimised window is
+            // still there. Look again until it has ended, or has a window after all.
+            let found = procs();
+            let quitting = !had.is_empty() && !found.is_empty() && windows_left(&found, &had).is_empty();
             // Held while stopping, so a `resume` comes before all of it or after all of it.
             let mut list = games();
             let Some(at) = list.iter().position(|g| g.ticket == ticket) else { return };
+            if quitting {
+                drop(list);
+                std::thread::sleep(every);
+                continue;
+            }
             let stopped = stop_all(&procs);
             if stopped.is_empty() {
                 list.remove(at);
@@ -70,6 +82,7 @@ fn start(
             }
             tracing::info!("pause: stopped game {key} ({} processes)", stopped.len());
             list[at].stopped = stopped;
+            break;
         }
         watch(ticket, every, pid_in_front);
     }))
@@ -177,6 +190,10 @@ mod tests {
 
     const SOON: Duration = Duration::from_millis(20);
 
+    fn no_windows(_: &[Proc], _: &[u32]) -> Vec<u32> {
+        Vec::new()
+    }
+
     /// A stand-in for a game. The caller kills it.
     fn game(script: &str) -> Child {
         Command::new("sh").args(["-c", script]).spawn().expect("spawn sh")
@@ -203,9 +220,9 @@ mod tests {
         let _alone = alone();
         let child = game("sleep 30; :");
         let proc = this(&child);
-        start(proc.0, SOON, SOON, move || vec![proc], || None);
+        start(proc.0, SOON, SOON, move || vec![proc], || None, no_windows);
         assert!(wait_for(|| state(proc.0) == Some('T')));
-        assert!(start(proc.0, SOON, SOON, move || vec![proc], || None).is_none(), "paused already");
+        assert!(start(proc.0, SOON, SOON, move || vec![proc], || None, no_windows).is_none(), "paused already");
         resume(proc.0);
         assert!(wait_for(|| state(proc.0) != Some('T')));
         end(child);
@@ -216,7 +233,7 @@ mod tests {
         let _alone = alone();
         let child = game("sleep 30; :");
         let proc = this(&child);
-        let pause = start(proc.0, Duration::from_millis(150), SOON, move || vec![proc], || None).unwrap();
+        let pause = start(proc.0, Duration::from_millis(150), SOON, move || vec![proc], || None, no_windows).unwrap();
         resume(proc.0);
         pause.join().unwrap(); // ends by itself, without having stopped anything
         assert_ne!(state(proc.0), Some('T'));
@@ -229,9 +246,9 @@ mod tests {
         let children = [game("sleep 30; :"), game("sleep 30; :"), game("sleep 30; :")];
         let procs: Vec<Proc> = children.iter().map(this).collect();
         let (found, looks) = (procs.clone(), std::sync::atomic::AtomicUsize::new(0));
-        // One more on every look.
-        let find = move || found[..(looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1).min(3)].to_vec();
-        start(procs[0].0, SOON, SOON, find, || None);
+        // Two looks for its windows, then one more on every look while stopping.
+        let find = move || found[..looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst).saturating_sub(1).clamp(1, 3)].to_vec();
+        start(procs[0].0, SOON, SOON, find, || None, no_windows);
         assert!(wait_for(|| procs.iter().all(|p| state(p.0) == Some('T'))));
         resume_any_of(&procs[2..]); // any of its processes stands for it
         assert!(wait_for(|| procs.iter().all(|p| state(p.0) != Some('T'))));
@@ -245,7 +262,7 @@ mod tests {
         let proc = this(&child);
         let front = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
         let pid = front.clone();
-        let pause = start(proc.0, SOON, SOON, move || vec![proc], move || Some(pid.load(std::sync::atomic::Ordering::SeqCst))).unwrap();
+        let pause = start(proc.0, SOON, SOON, move || vec![proc], move || Some(pid.load(std::sync::atomic::Ordering::SeqCst)), no_windows).unwrap();
         assert!(wait_for(|| state(proc.0) == Some('T')));
         std::thread::sleep(SOON * 4);
         assert_eq!(state(proc.0), Some('T'), "Home is in front");
@@ -260,11 +277,47 @@ mod tests {
         let _alone = alone();
         let child = game("sleep 30; :");
         let proc = this(&child);
-        let pause = start(proc.0, SOON, SOON, move || vec![proc], || None).unwrap();
+        let pause = start(proc.0, SOON, SOON, move || vec![proc], || None, no_windows).unwrap();
         assert!(wait_for(|| state(proc.0) == Some('T')));
         end(child);
         pause.join().unwrap();
         assert!(!games().iter().any(|g| g.key == proc.0));
+    }
+
+    #[test]
+    fn a_game_that_is_quitting_is_left_to_finish() {
+        let _alone = alone();
+        let child = game("sleep 30; :");
+        let proc = this(&child);
+        let runs = move || if proc_start_time(proc.0) == Some(proc.1) { vec![proc] } else { Vec::new() };
+        // A window at first, and none that is left later.
+        let windows = |_: &[Proc], known: &[u32]| if known.is_empty() { vec![7] } else { Vec::new() };
+        let pause = start(proc.0, SOON, SOON, runs, || None, windows).unwrap();
+        std::thread::sleep(SOON * 8);
+        assert_ne!(state(proc.0), Some('T'));
+        end(child);
+        pause.join().unwrap(); // forgotten once it has ended
+        assert!(!games().iter().any(|g| g.key == proc.0));
+    }
+
+    #[test]
+    fn a_game_between_two_windows_is_paused_when_it_has_the_next() {
+        let _alone = alone();
+        let child = game("sleep 30; :");
+        let proc = this(&child);
+        let open = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let next = open.clone();
+        start(proc.0, SOON, SOON, move || vec![proc], || None, move |_, known| match known {
+            [] => vec![7],
+            _ if next.load(std::sync::atomic::Ordering::SeqCst) => vec![8],
+            _ => Vec::new(),
+        });
+        std::thread::sleep(SOON * 8);
+        assert_ne!(state(proc.0), Some('T'));
+        open.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(wait_for(|| state(proc.0) == Some('T')));
+        resume(proc.0);
+        end(child);
     }
 
     #[test]
@@ -273,7 +326,7 @@ mod tests {
         let (known, orphan) = (game("exec sleep 30"), game("exec sleep 30"));
         let (k, o) = (this(&known), this(&orphan));
         for p in [k, o] {
-            start(p.0, SOON, SOON, move || vec![p], || None);
+            start(p.0, SOON, SOON, move || vec![p], || None, no_windows);
         }
         assert!(wait_for(|| [k, o].iter().all(|p| state(p.0) == Some('T'))));
         // Other tests' games are not ours to end.

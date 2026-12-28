@@ -405,6 +405,25 @@ pub(crate) fn has_window(group: u32) -> bool {
     .unwrap_or(false)
 }
 
+/// The windows of `procs` on screen or hidden by us, and those of `known` that still exist: a game
+/// that minimises itself keeps its window, one that is quitting has none left. When X does not
+/// answer, `known` as it is.
+pub(crate) fn windows_left(procs: &[(u32, u64)], known: &[u32]) -> Vec<u32> {
+    let hidden = crate::sync::lock_or_recover(&HIDDEN, "switcher.HIDDEN").clone();
+    with_x11(|conn, root| {
+        let tree = conn.query_tree(root).ok()?.reply().ok()?;
+        let left = tree.children.into_iter().filter(|win| {
+            let Ok(Ok(attrs)) = conn.get_window_attributes(*win).map(|c| c.reply()) else { return false };
+            attrs.class != WindowClass::INPUT_ONLY
+                && (attrs.map_state == MapState::VIEWABLE || hidden.contains(win) || known.contains(win))
+                && window_pid(conn, *win).is_some_and(|pid| procs.iter().any(|&(p, _)| p == pid))
+        });
+        Some(left.collect())
+    })
+    .flatten()
+    .unwrap_or_else(|| known.to_vec())
+}
+
 /// `group`'s windows that a hide unmapped and nothing brought back yet.
 fn hidden_of_group(conn: &RustConnection, root: Window, group: u32) -> Vec<Window> {
     let hidden = crate::sync::lock_or_recover(&HIDDEN, "switcher.HIDDEN").clone();
