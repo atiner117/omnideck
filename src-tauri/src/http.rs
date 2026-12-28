@@ -168,6 +168,19 @@ pub async fn server_send(
     auth: &HeaderValue,
     headers: HeaderMap,
 ) -> Result<reqwest::Response, ServerError> {
+    server_send_body(method, url, auth, headers, None).await
+}
+
+/// [`server_send`] with a request body. A redirect sends the same body again, so the same rule
+/// holds: only requests that are safe to repeat (the playback reports carry an absolute
+/// position, so a second copy changes nothing).
+pub async fn server_send_body(
+    method: reqwest::Method,
+    url: &str,
+    auth: &HeaderValue,
+    headers: HeaderMap,
+    body: Option<Vec<u8>>,
+) -> Result<reqwest::Response, ServerError> {
     let client = SERVER_CLIENT.get_or_init(|| {
         builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -176,13 +189,11 @@ pub async fn server_send(
     });
     let mut url = url.to_string();
     for _ in 0..5 {
-        let resp = client
-            .request(method.clone(), &url)
-            .headers(headers.clone())
-            .header(AUTHORIZATION, auth)
-            .send()
-            .await
-            .map_err(ServerError::Net)?;
+        let mut req = client.request(method.clone(), &url).headers(headers.clone()).header(AUTHORIZATION, auth);
+        if let Some(b) = &body {
+            req = req.body(b.clone());
+        }
+        let resp = req.send().await.map_err(ServerError::Net)?;
         if !matches!(resp.status().as_u16(), 301 | 302 | 307 | 308) {
             return Ok(resp);
         }
