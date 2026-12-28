@@ -223,6 +223,23 @@ search_provider = "https://duckduckgo.com/?q="   # web-search prefix (e.g. a Sea
 steamgriddb_key = ""                    # optional: free key from steamgriddb.com fills in box art
 fetch_remote_icons = false              # optional: fetch web-tile icons (DuckDuckGo + the site); see Privacy
 check_updates = false                   # optional: opt in to update checks (none run automatically yet); see Privacy
+theme = "omnidark"                      # omnidark | oled | light | high-contrast | crt | deck
+search_mode = "duckduckgo"              # duckduckgo | google | brave | bing | searxng | custom
+                                        # (searxng and custom use search_provider)
+sound_volume = 0.5                      # navigation sound volume, 0.0–1.0
+recents_show = "both"                   # what the Home recents row holds: both | games | apps
+background_default = "color"            # color | image
+background_color = "#05070b"            # used with background_default = "color"
+background_image = ""                   # an image file, used with background_default = "image"
+game_backgrounds = true                 # the focused game's art behind the deck
+app_backgrounds = true                  # a color wash from the focused app's icon
+live_wallpaper = "waves"                # waves | waves-plain (only where nothing else is shown) | off
+ambient = false                         # quiet generated background music
+ambient_volume = 0.35                   # 0.0–1.0
+overscan_pct = 0.0                      # TV safe area per edge, percent (0–10)
+
+[appearance]
+layout = "rail"                         # rail | grid | grid-compact | list
 
 [[apps]]                                # reorder / remove / add your own tiles
 id = "big-picture"                      # unique; made from the name when left out
@@ -264,6 +281,37 @@ gets the film instead of mpv. When mpv plays, OmniDeck reports to the server lik
 client: start, the position every 10 seconds and on pause, and where you stopped. That is what
 moves Continue Watching and sets the watched mark (the server's own rule: past 90% counts as
 watched). With an API key instead of a user's token the server may not keep these reports.
+
+The other sections have no settings row; edit them in the file and restart OmniDeck. The
+values shown are the defaults.
+
+```toml
+[screensaver]                           # OLED burn-in protection; any input wakes it
+enabled = true
+idle_dim_secs = 60                      # dim the screen
+ken_burns_secs = 180                    # near-black with a slow drift
+blank_secs = 600                        # black with a small clock that moves
+power_save = true                       # from blank_secs on, pause animations (and VRR) until input
+
+[display]
+vrr_games_only = true                   # adaptive sync only while a game is in front
+
+[input]
+guide_hold_ms = 800                     # hold Guide this long for the task overview (200–5000)
+session_hotkeys = true                  # Ctrl+Alt+Home / Insert / End in the session
+
+[media_server]
+art_cache_mb = 0                        # poster cache size on disk; 0 = 200 MB
+mpv_args = []                           # your own mpv flags; set, they replace the generated profiles
+
+[remote]                                # phone remote, off by default; see the 0.2.0 notes
+enabled = false                         # on the next start a token is written here, then open
+port = 8765                             # http://<this machine>:8765/#<token> on the phone
+
+[launch_overrides."<tile id>"]          # custom launchers and catalog apps (not Steam games)
+env = { MANGOHUD = "1" }
+args = ["--verbose"]
+```
 
 Debug helpers (headless, no window): `omnideck probe`, `scan`, `config`,
 `catalog`, `gridart <appid>`, `media`, `mediasrv`, `watched <id> [--un]`, `mpvprofiles`,
