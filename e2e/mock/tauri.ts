@@ -54,6 +54,10 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
     // so persisting them would only let one test leak into the next.
     const accept = () => null;
 
+    // Takes a while, as with apps that are being closed first, or fails.
+    const endSession = () => new Promise((done, fail) =>
+      setTimeout(() => (be.sessionEnd.error ? fail(be.sessionEnd.error) : done(null)), be.sessionEnd.after));
+
     const handlers = {
       // --- boot ---
       get_capability: () => be.capability,
@@ -81,8 +85,8 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       game_properties: accept,
       close_current_app: () => false,
       switch_app: () => be.switchResult,
-      power_action: accept,
-      quit: accept,
+      power_action: endSession,
+      quit: endSession,
 
       // --- persistence ---
       save_settings: accept,

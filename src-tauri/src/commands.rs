@@ -5,7 +5,7 @@ use crate::{apps, capability, config, icons, library, mpris, steamgriddb, watchd
 
 /// System power actions (logind handles auth for the active local session, no sudo needed).
 #[tauri::command]
-pub fn power_action(action: String) -> Result<(), String> {
+pub async fn power_action(action: String) -> Result<(), String> {
     let verb = match action.as_str() {
         "suspend" => "suspend",
         "reboot" => "reboot",
@@ -14,12 +14,16 @@ pub fn power_action(action: String) -> Result<(), String> {
     };
     // `.status()` (not `.spawn()`): wait for systemctl's exit so a polkit denial — it execs,
     // prints to stderr, then exits non-zero *after* logind decides — surfaces as Err (the UI
-    // toasts it) instead of resolving Ok the instant fork+exec succeeds. systemctl returns
-    // promptly once logind accepts the request, so blocking here is fine.
-    let status = std::process::Command::new("systemctl")
-        .arg(verb)
-        .status()
-        .map_err(|e| e.to_string())?;
+    // toasts it) instead of resolving Ok the instant fork+exec succeeds. Started from a text
+    // console it would ask for a password there, behind the picture, and wait for good.
+    if verb != "suspend" && logind_allows(verb).await {
+        blocking(watchdog::close_everything).await?;
+    }
+    let status = blocking(move || {
+        std::process::Command::new("systemctl").args(["--no-ask-password", verb]).status()
+    })
+    .await?
+    .map_err(|e| e.to_string())?;
     if status.success() {
         return Ok(());
     }
@@ -28,6 +32,21 @@ pub fn power_action(action: String) -> Result<(), String> {
         "`systemctl {verb}` was denied (exit {code}). In a display-manager session this is \
          usually polkit: the session may not be an active local seat."
     ))
+}
+
+/// Would `systemctl reboot` / `systemctl poweroff` go through? If not, or if logind does not
+/// answer, nothing may be closed for it.
+async fn logind_allows(verb: &str) -> bool {
+    let method = if verb == "reboot" { "CanReboot" } else { "CanPowerOff" };
+    let ask = async {
+        let reply = zbus::Connection::system().await?.call_method(
+            Some("org.freedesktop.login1"), "/org/freedesktop/login1", Some("org.freedesktop.login1.Manager"), method, &(),
+        ).await?;
+        reply.body().deserialize::<String>()
+    };
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(3), ask).await;
+    tracing::info!("logind: {method}: {answer:?}");
+    matches!(answer, Ok(Ok(a)) if a == "yes")
 }
 
 /// Run `f` on the blocking pool and await it. Every command whose body does real work
@@ -901,9 +920,10 @@ pub async fn media_control(action: String) -> Result<(), String> {
 }
 
 /// Quit the launcher. In a gamescope session this exits CLIENTCMD, which ends the
-/// session and returns to the display manager.
+/// session and returns to the display manager. What is open is closed first.
 #[tauri::command]
-pub fn quit(app: tauri::AppHandle) {
+pub async fn quit(app: tauri::AppHandle) {
+    let _ = blocking(watchdog::close_everything).await;
     app.exit(0);
 }
 

@@ -348,6 +348,13 @@ pub(crate) fn close_stopped_groups() -> bool {
     any
 }
 
+/// The processes of the groups that `close_stopped_groups` would close.
+pub(crate) fn leaderless_members() -> Vec<(u32, u64)> {
+    [(&STOPPED, "switcher.STOPPED"), (&LEADERLESS, "switcher.LEADERLESS")].iter()
+        .flat_map(|(list, name)| crate::sync::lock_or_recover(list, name).iter().flat_map(|f| f.members.clone()).collect::<Vec<_>>())
+        .collect()
+}
+
 /// Which of `groups` owns `pid`, matching its process group OR any ANCESTOR's — Electron
 /// apps (Feishin) run their audio in a child that `setsid`s into its own group, so an exact
 /// pgid match misses it and the app looks silent. Lutris' umu does the same to a game, which

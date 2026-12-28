@@ -104,7 +104,8 @@ profiles when the hardware can handle it.
   stays clean.
 - ▶️ **Now Playing + exit watchdog** — launches a Steam game, watches Steam's running
   state, shows a "now playing" card, and detects when you quit back to the launcher.
-- ⏻ **Power menu** — Exit / Suspend / Restart / Shut down (with confirm) via `systemctl`.
+- ⏻ **Power menu** — Exit / Suspend / Restart / Shut down (with confirm) via `systemctl`. In a
+  session, what is open is closed first, so that a game can save.
 - ⭐ **Dashboard** — pinned favorites plus a configurable recently-played row.
 - 🎨 **Theming** — config-driven accent color, UI scale, background blur/brightness,
   optional navigation sounds, clock.

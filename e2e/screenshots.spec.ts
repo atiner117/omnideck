@@ -247,6 +247,7 @@ test("a double press on Power does not exit", async ({ page }) => {
   await page.getByRole("button", { name: "Power menu" }).click();
   await press("South");
   await expect(page.getByRole("dialog")).toContainText("Log out?");
+  await expect(page.getByRole("dialog")).not.toContainText("Still open");
   expect(await quits()).toBe(0);
   await press("East");
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -255,6 +256,30 @@ test("a double press on Power does not exit", async ({ page }) => {
   await press("South");
   await press("South");
   await expect.poll(quits).toBe(1);
+});
+
+test("the question before logging out names what is still open", async ({ page }) => {
+  await boot(page, { liveApps: LIVE_APPS });
+  await page.getByRole("button", { name: "Power menu" }).click();
+  await emit(page, "gamepad-event", { kind: "button_pressed", code: "South" });
+  await expect(page.getByRole("dialog")).toContainText("Still open: ELDEN RING, Spotify. What is not saved");
+});
+
+test("logging out closes what is open first, and says so until it is done", async ({ page }) => {
+  await boot(page, { inSession: true, liveApps: LIVE_APPS, sessionEnd: { after: 1000, error: "denied" } });
+  const press = (code: string) => emit(page, "gamepad-event", { kind: "button_pressed", code });
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "Power menu" }).click();
+  await press("South");
+  await expect(dialog).toContainText("Still open: ELDEN RING, Spotify. OmniDeck closes this first");
+  await press("South");
+  await expect(dialog).toContainText("Closing ELDEN RING, Spotify first");
+  await press("South");
+  await press("East");
+  await expect(dialog).toBeVisible();
+  expect(await page.evaluate(() => window.__omnideckMock.calls.filter((c) => c === "quit").length)).toBe(1);
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator(".toast.err")).toContainText("Couldn't exit");
 });
 
 test("a pad that disconnects while held, or opens Now Playing, stops the repeat", async ({ page }) => {
