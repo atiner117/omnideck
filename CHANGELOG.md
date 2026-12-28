@@ -90,23 +90,27 @@ All notable changes to OmniDeck are documented here. Format follows
   a clock that moves each minute. Any input restores instantly, MPRIS playback suppresses
   engagement, and it is reduced-motion aware. It runs its own DOM + gamepad idle timer as
   well as reading the backend config, so it works on a plain desktop too.
-- **Audio output switcher** (`audio.rs` + `AudioOutputModal`): enumerate and switch
+- **Audio output switcher** (`audio.rs` + `AudioOutputModal`; backend only, the screen is not
+  shown anywhere in the app yet): enumerate and switch
   PipeWire/PulseAudio sinks from the couch — "TV over HDMI" versus "the receiver" without
   dropping to a desktop. `pactl -f json list sinks` with a `list short sinks` fallback for
   older pactl; every invocation is bounded by a 3 s deadline and runs on the blocking pool,
   so even a wedged sound server never reaches the IPC thread.
-- **Sleep timer** (`sleep_timer.rs` + `SleepTimer.svelte`): "pause playback in N minutes",
+- **Sleep timer** (`sleep_timer.rs` + `SleepTimer.svelte`; backend only, the screen is not
+  shown anywhere in the app yet): "pause playback in N minutes",
   with presets that show the "until HH:MM" they land on, a countdown, and a final-minute
   warning. Expiry **pauses every playing MPRIS player, never kills** — falling asleep to
   music while a paused video sits behind it must silence the music, and keeping the position
   makes resuming in the morning one button. Re-arming replaces the running timer race-free.
   Deliberately not persisted across restarts: a sleep timer is about tonight's session.
-- **Phone as a remote** (`[remote]`, **off by default**, port 8765): a self-contained phone
+- **Phone as a remote** (`[remote]`, **off by default**, port 8765; switched on only by editing
+  config.toml, and the app does not show the pairing address yet): a self-contained phone
   page served by a hand-rolled `std::net` HTTP server — **no new dependency** — exposing
   MPRIS transport, volume, and navigation. Nav arrives as the same synthetic gamepad events
   a real pad produces, so it drives OmniDeck's own UI (a fullscreened app ignores it).
   Pairing is a 32-byte `/dev/urandom` token generated on first enable.
-- **Parental-controls PIN** (`pin.rs` + `PinModal.svelte`): a phone-order PIN pad over an
+- **Parental-controls PIN** (`pin.rs` + `PinModal.svelte`; backend only, the PIN pad is not
+  shown anywhere in the app yet): a phone-order PIN pad over an
   argon2id-hashed PIN (PHC format, fresh random salt, never stored or logged in plaintext)
   gating locked categories. Hashing runs on the blocking pool, so the deliberately-slow
   verify never janks the UI or the gamepad thread. The module header states the threat model
@@ -118,7 +122,8 @@ All notable changes to OmniDeck are documented here. Format follows
   60 req/hr; a manual "check now" bypasses the cache), and never proposes a draft or
   prerelease. Acting on an update is out of scope — OmniDeck tells you, your package manager
   does the rest.
-- **Config backup & restore**: `backup_config` / `restore_config` write and read sanitized
+- **Config backup & restore** (backend commands only, no screen calls them yet):
+  `backup_config` / `restore_config` write and read sanitized
   TOML snapshots. A restore passes the same `normalize()` gates as a hand-edited file and
   deliberately works *while the live config is broken* — restoring is how you fix that — but
   creating a backup **from** a broken state is refused, so defaults can't be laundered into a
