@@ -716,18 +716,28 @@ pub(crate) fn launch_command_blocking(app: tauri::AppHandle, exec: Vec<String>, 
     launch_command_now(app, exec, name, id)
 }
 
+/// The tile id of a launch key: the part before the first `#`, or the whole id.
+fn tile_of(id: &str) -> &str {
+    id.split('#').next().unwrap_or(id)
+}
+
+/// The `[launch_overrides]` entry for a launch key, found by its tile id.
+fn overrides_for(cfg: &config::Config, id: &str) -> Option<config::LaunchOverride> {
+    cfg.launch_overrides.get(tile_of(id)).cloned()
+}
+
 fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<String>, id: Option<String>) -> Result<(), String> {
     let mut exec = exec;
     // Per-tile `[launch_overrides]` (config.rs): extra argv is appended BEFORE the BROWSER
     // token is processed, so override args on a browser tile go through the same URL-only
     // guard as everything else; env is applied at spawn below.
     let cfg = id.as_ref().map(|_| config::load_or_create());
-    let overrides = id
-        .as_deref()
-        .and_then(|i| cfg.as_ref()?.launch_overrides.get(i).cloned());
-    // A tile in the `games` category keeps VRR while in front (power_save.rs). The id may be
-    // a per-launch key (`<tile id>#<seq>`, src/lib/launchId.ts); the tile id is before the `#`.
-    let game = id.as_deref().and_then(|i| i.split('#').next()).is_some_and(|tile| {
+    // The id is a per-launch key (`<tile id>#<seq>`, src/lib/launchId.ts) that the exit watch
+    // needs whole; the overrides and the tile are found by the tile id before the `#` (XF-7).
+    let tile = id.as_deref().map(tile_of);
+    let overrides = id.as_deref().and_then(|i| overrides_for(cfg.as_ref()?, i));
+    // A tile in the `games` category keeps VRR while in front (power_save.rs).
+    let game = tile.is_some_and(|tile| {
         cfg.as_ref().is_some_and(|c| c.apps.iter().any(|a| a.id == tile && apps::is_game_tile(a, apps::catalog)))
     });
     if let Some(ov) = &overrides {
@@ -735,7 +745,7 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
         if !ov.args.is_empty() || !ov.env.is_empty() {
             tracing::info!(
                 "launch_overrides[{}]: +{} arg(s), {} env var(s)",
-                id.as_deref().unwrap_or(""),
+                tile.unwrap_or(""),
                 ov.args.len(),
                 ov.env.len()
             );
@@ -982,7 +992,21 @@ pub fn get_sleep_timer() -> Option<crate::sleep_timer::SleepTimerStatus> {
 
 #[cfg(test)]
 mod tests {
-    use super::{for_ipc, is_safe_browser_arg, mpv_start_flag, spawn_error, valid_backup_path};
+    use super::{for_ipc, is_safe_browser_arg, mpv_start_flag, overrides_for, spawn_error, valid_backup_path};
+
+    /// The page launches a tile as `<tile id>#<seq>` (launchId.ts), so every launch of a tile must
+    /// find that tile's overrides; before, they were looked up under the whole key and never applied.
+    #[test]
+    fn launch_overrides_are_found_by_the_tile_id() {
+        let mut cfg = crate::config::Config::default();
+        let ov = crate::config::LaunchOverride { args: vec!["--verbose".into()], ..Default::default() };
+        cfg.launch_overrides.insert("spotify-web".into(), ov);
+        for id in ["spotify-web#1", "spotify-web#2", "spotify-web"] {
+            assert_eq!(overrides_for(&cfg, id).map(|o| o.args), Some(vec!["--verbose".to_string()]), "{id}");
+        }
+        assert!(overrides_for(&cfg, "spotify#1").is_none());
+        assert!(overrides_for(&cfg, "").is_none());
+    }
 
     /// Nothing secret crosses IPC: tokens, the PIN hash and the SteamGridDB key are masked,
     /// and the UI gets presence flags instead.

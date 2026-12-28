@@ -623,6 +623,9 @@ All notable changes to OmniDeck are documented here. Format follows
 - **`prerender.sh` no longer blends two shots together at a cut**: its scene-change check compared
   brightness only and missed 30 of 43 cuts in three 4K films. It now uses the player's MVTools
   check, so it needs `vapoursynth-plugin-mvtools`, and says so at the start if that is missing.
+- **`[launch_overrides]` apply when a tile is launched from the deck**: the page names each
+  launch `<tile id>#<n>`, and the overrides were looked up under that whole name, so no `env`
+  or `args` ever reached a custom launcher or catalog app. They are found by the tile id now.
 
 ### Security
 - **The Jellyfin token is no longer on mpv's command line**, where every process list and pasted

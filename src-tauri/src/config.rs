@@ -251,7 +251,7 @@ impl Settings {
 /// "per-game launch options"), hand-editable ("config is king"):
 ///
 /// ```toml
-/// [launch_overrides."app:retroarch"]
+/// [launch_overrides."retroarch"]
 /// env = { MANGOHUD = "1" }
 /// args = ["--verbose"]
 /// ```
@@ -1252,12 +1252,12 @@ accent = "#e50914"
     #[test]
     fn launch_overrides_parse_from_toml() {
         let text = r#"
-[launch_overrides."app:retroarch"]
+[launch_overrides."retroarch"]
 env = { MANGOHUD = "1" }
 args = ["--verbose"]
 "#;
         let cfg: super::Config = toml::from_str(text).unwrap();
-        let ov = cfg.launch_overrides.get("app:retroarch").expect("override parsed");
+        let ov = cfg.launch_overrides.get("retroarch").expect("override parsed");
         assert_eq!(ov.env.get("MANGOHUD").map(String::as_str), Some("1"));
         assert_eq!(ov.args, vec!["--verbose".to_string()]);
         // Empty map stays out of the serialized default config (opt-in table).
