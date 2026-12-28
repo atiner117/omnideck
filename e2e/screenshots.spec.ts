@@ -400,6 +400,35 @@ test("Enter on a button reached with Tab presses that button: Cancel does not re
   await expect.poll(sent).toEqual(["power_action"]);
 });
 
+test("after a mouse click on a list row, Enter still acts on the cursor's row (FE-1 review)", async ({ page }) => {
+  await boot(page);
+  const toggles = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c === "add_app" || c === "remove_app").length);
+  await page.keyboard.press("a");
+  const rows = page.locator("[data-cat]");
+  await expect(rows.first()).toBeVisible();
+  const free = await rows.evaluateAll((els) => els.map((e, i) => (/\+ Add/.test(e.textContent ?? "") ? i : -1)).filter((i) => i >= 0));
+  await rows.nth(free[0]).click(); // the mouse adds this one, and the row keeps the focus
+  await expect.poll(toggles).toBe(1);
+  await nav(page, "ArrowDown", 2); // the arrow key makes the clicked row :focus-visible
+  const name = await page.locator(".crow.focused .cname").innerText();
+  const state = page.locator(".crow.focused .cstate");
+  const before = await state.innerText();
+  await page.keyboard.press("Enter");
+  // The cursor's row is acted on: added at once, or a confirm that names it.
+  const confirm = page.locator("#dlg-confirm");
+  await expect.poll(async () => ((await confirm.count()) ? (await page.locator(".prefs").last().innerText()).includes(name) : (await state.innerText()) !== before)).toBe(true);
+});
+
+test("after a mouse click on an on-screen key, Enter opens the result (FE-1 review)", async ({ page }) => {
+  await boot(page);
+  await page.keyboard.press("/");
+  await page.locator(".oskkey", { hasText: /^e$/ }).click();
+  await page.keyboard.type("lden");
+  await expect(page.locator(".crow.focused")).toContainText("ELDEN RING");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c.startsWith("launch")).length)).toBe(1);
+});
+
 test("the pad can raise the sound volume past a preset without leaving the row (FE-3)", async ({ page }) => {
   const be = defaultBackend();
   Object.assign(be.config.settings, { sound: true, sound_volume: 0.5 });
