@@ -793,6 +793,11 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
     let overrides = id
         .as_deref()
         .and_then(|i| cfg.as_ref()?.launch_overrides.get(i).cloned());
+    // A tile in the `games` category keeps VRR while in front (power_save.rs). The id may be
+    // a per-launch key (`<tile id>#<seq>`, src/lib/launchId.ts); the tile id is before the `#`.
+    let game = id.as_deref().and_then(|i| i.split('#').next()).is_some_and(|tile| {
+        cfg.as_ref().is_some_and(|c| c.apps.iter().any(|a| a.id == tile && apps::is_game_tile(a, apps::catalog)))
+    });
     // A hand-made tile for a Steam game: that game, as if it came from the library.
     if let Some(appid) = steam_game_in(&exec).filter(|_| overrides.is_none()).map(str::to_string) {
         if crate::switcher::show_steam_game(&appid) {
@@ -801,11 +806,6 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
         }
         return launch_game_now(app, appid, name, id);
     }
-    // A tile in the `games` category keeps VRR while in front (power_save.rs). The id may be
-    // a per-launch key (`<tile id>#<seq>`, src/lib/launchId.ts); the tile id is before the `#`.
-    let game = id.as_deref().and_then(|i| i.split('#').next()).is_some_and(|tile| {
-        cfg.as_ref().is_some_and(|c| c.apps.iter().any(|a| a.id == tile && apps::is_game_tile(a, apps::catalog)))
-    });
     if let Some(ov) = &overrides {
         exec.extend(ov.args.iter().cloned());
         if !ov.args.is_empty() || !ov.env.is_empty() {

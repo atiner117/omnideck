@@ -1753,6 +1753,49 @@ pub(crate) fn show_if_open(id: Option<&str>, exec: &[String]) -> Open {
     Open::Start(thaw_hidden(&same.iter().map(|a| a.group).collect::<Vec<_>>()))
 }
 
+/// Let frozen groups and paused games run again, without showing them. Returns those.
+pub(crate) fn thaw_hidden(groups: &[u32]) -> Vec<u32> {
+    let mut thawed = Vec::new();
+    for &group in groups {
+        let paused = crate::pause::resume(group);
+        let frozen = crate::sync::lock_or_recover(&STOPPED, "switcher.STOPPED").iter().any(|f| f.group == group);
+        if frozen && cont_group(group) {
+            tracing::info!("switcher: thawed hidden group {group}");
+            crate::sync::lock_or_recover(&STOPPED, "switcher.STOPPED").retain(|f| f.group != group);
+            thawed.push(group);
+        } else if paused {
+            thawed.push(group);
+        }
+    }
+    thawed
+}
+
+/// `launched` was started and `thawed` woken for it. If it handed its work to one of them, it
+/// exits and they stay awake. If it opens a window of its own, it is a separate copy (a second
+/// game in the same emulator), and the hidden ones go back to sleep.
+pub(crate) fn freeze_again(thawed: Vec<u32>, launched: u32) {
+    if thawed.is_empty() { return; }
+    std::thread::spawn(move || {
+        for _ in 0..60 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            if !crate::watchdog::live_groups().contains(&launched) { return; }
+            if !has_window(launched) { continue; }
+            let audible = audible_groups(&thawed);
+            // No Guide press or launch may show one of them between the look and the freeze.
+            let _transition = crate::sync::lock_or_recover(&TRANSITION, "switcher.TRANSITION");
+            with_x11(|conn, root| {
+                let visible = visible_owned(conn, root, &thawed);
+                let (games, hidden): (Vec<u32>, Vec<u32>) = thawed.iter().copied()
+                    .filter(|g| !visible.iter().any(|(_, v)| v == g))
+                    .partition(|&g| crate::watchdog::runs_a_game(g));
+                freeze_groups(&hidden, &audible);
+                games.into_iter().for_each(crate::watchdog::pause_group);
+            });
+            return;
+        }
+    });
+}
+
 /// Show app `group` with `win` in front of its other windows. Caller holds TRANSITION.
 fn show_window_locked(group: u32, win: Window, gen: u64) -> bool {
     {
@@ -1806,49 +1849,6 @@ pub(crate) fn tile_is_starting(id: Option<&str>) -> bool {
             && crate::watchdog::just_started(a.starttime)
             && !has_window(a.group)
     })
-}
-
-/// Let frozen groups and paused games run again, without showing them. Returns those.
-pub(crate) fn thaw_hidden(groups: &[u32]) -> Vec<u32> {
-    let mut thawed = Vec::new();
-    for &group in groups {
-        let paused = crate::pause::resume(group);
-        let frozen = crate::sync::lock_or_recover(&STOPPED, "switcher.STOPPED").iter().any(|f| f.group == group);
-        if frozen && cont_group(group) {
-            tracing::info!("switcher: thawed hidden group {group}");
-            crate::sync::lock_or_recover(&STOPPED, "switcher.STOPPED").retain(|f| f.group != group);
-            thawed.push(group);
-        } else if paused {
-            thawed.push(group);
-        }
-    }
-    thawed
-}
-
-/// `launched` was started and `thawed` woken for it. If it handed its work to one of them, it
-/// exits and they stay awake. If it opens a window of its own, it is a separate copy (a second
-/// game in the same emulator), and the hidden ones go back to sleep.
-pub(crate) fn freeze_again(thawed: Vec<u32>, launched: u32) {
-    if thawed.is_empty() { return; }
-    std::thread::spawn(move || {
-        for _ in 0..60 {
-            std::thread::sleep(std::time::Duration::from_millis(500));
-            if !crate::watchdog::live_groups().contains(&launched) { return; }
-            if !has_window(launched) { continue; }
-            let audible = audible_groups(&thawed);
-            // No Guide press or launch may show one of them between the look and the freeze.
-            let _transition = crate::sync::lock_or_recover(&TRANSITION, "switcher.TRANSITION");
-            with_x11(|conn, root| {
-                let visible = visible_owned(conn, root, &thawed);
-                let (games, hidden): (Vec<u32>, Vec<u32>) = thawed.iter().copied()
-                    .filter(|g| !visible.iter().any(|(_, v)| v == g))
-                    .partition(|&g| crate::watchdog::runs_a_game(g));
-                freeze_groups(&hidden, &audible);
-                games.into_iter().for_each(crate::watchdog::pause_group);
-            });
-            return;
-        }
-    });
 }
 
 /// Put `win` in front of its app's other windows: gamescope focuses the one mapped last.
