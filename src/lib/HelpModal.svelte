@@ -48,7 +48,7 @@
 
 <style>
   .helpgrid { display: grid; grid-template-columns: 1fr auto auto; gap: .29em 1.25em; align-items: baseline; }
-  .hhead, .hsect { color: var(--text-muted); font-size: .84em; text-transform: uppercase; letter-spacing: .08em; font-weight: 700; }
+  .hhead, .hsect { color: var(--text-muted); font-size: .9em; text-transform: uppercase; letter-spacing: .08em; font-weight: 700; }
   .hsect { grid-column: 1 / -1; padding: .6em 0 .15em; margin-top: .25em; border-top: 1px solid var(--border); }
   .haction { font-weight: 550; }
   .hkey { color: color-mix(in srgb, var(--accent) 57%, currentColor); font-weight: 700; }

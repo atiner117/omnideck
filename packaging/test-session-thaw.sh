@@ -72,6 +72,22 @@ grep -q "group $frozen" "$T/thaw.log" && ok "logged the thawed group" || bad "no
 kill -KILL -- "-$running" "-$outside" 2>/dev/null; kill -CONT -- "-$outside" 2>/dev/null
 kill -KILL "$root" 2>/dev/null; wait "$root" 2>/dev/null; root=""
 
+# A game in a session of its own (umu, Steam), below root.
+bash -c "setsid -w sleep 300 & wait" 2>/dev/null &
+root=$!
+own=""
+for _ in $(seq 50); do own="$(pgrep -P "$(pgrep -P "$root" -x setsid | head -n 1)" -x sleep 2>/dev/null | head -n 1)"; [ -n "$own" ] && break; sleep 0.1; done
+[ -n "$own" ] || own="$(pgrep -P "$root" -x sleep | head -n 1)"
+echo "$own" > "$T/ownsession.pid"
+kill -STOP "$own"
+sleep 0.2
+if [ "$(ps -o sid= -p "$own" | tr -d ' ')" != "$(ps -o sid= -p $$ | tr -d ' ')" ]; then ok "setup: pid $own is stopped in another session"
+else bad "setup: pid $own is in our session"; fi
+omnideck_thaw_stopped_groups "$root" 2>"$T/ownsession.log"
+if gone_within 3 "$own"; then ok "a stopped game in a session of its own was thawed and terminated"
+else bad "stopped game $own in another session survived (state $(state "$own"))"; fi
+kill -KILL "$root" 2>/dev/null; wait "$root" 2>/dev/null; root=""
+
 # Own-group fallback: two pids stopped individually inside the caller's own process group
 # (no job control, so ROOT and its children share our pgid). Both must be thawed and
 # terminated; deduplicating by group would signal only one and leave the other frozen.

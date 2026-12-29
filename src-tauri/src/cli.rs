@@ -236,6 +236,9 @@ fn doctor(clear_art_cache: bool) {
         count(crate::library::GameSource::Gog),
         count(crate::library::GameSource::Amazon)
     );
+    for problem in &lib.errors {
+        println!("  problem:      {problem}");
+    }
     println!();
 
     // Artwork disk cache (artwork_cache.rs): posters served from disk across boots.
