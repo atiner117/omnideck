@@ -386,6 +386,11 @@ fn handed_off_game(pid: u32) -> Option<GameMarker> {
     markers.into_iter().find(|m| marker_processes(m).iter().any(|&(p, _)| p == pid))
 }
 
+/// The processes of the handed-off game that process `pid` belongs to.
+pub(crate) fn handed_off_processes(pid: u32) -> Option<Vec<(u32, u64)>> {
+    handed_off_game(pid).map(|m| marker_processes(&m))
+}
+
 /// Home is in front of a window of process `pid`: pause the game if it is one that a running
 /// Lutris or Heroic took over. Returns what `pause` knows it by.
 pub(crate) fn pause_handed_off_game(pid: u32) -> Option<u32> {

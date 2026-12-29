@@ -1889,6 +1889,14 @@ fn show_group_body(group: u32, front: Option<Window>, aside: &mut crate::aside::
         let mut wins = app_windows(conn, root, group);
         if wins.is_empty() { return false; }
         wins.reverse(); // gamescope focuses the one mapped last
+        // A game that an open Lutris or Heroic runs comes back alone. The launcher's own window was
+        // behind Home before the game; brought back with it, it would be in front after the game.
+        let game = front.or(wins.last().copied()).and_then(|w| window_pid(conn, w))
+            .and_then(crate::watchdog::handed_off_processes);
+        if let Some(game) = game {
+            wins.retain(|&w| visible.iter().any(|&(v, _)| v == w)
+                || window_pid(conn, w).is_some_and(|pid| game.iter().any(|&(p, _)| p == pid)));
+        }
         let already_focused = foreground_group(conn, root, &visible) == Some(group);
         let on_deck = deck_is_focused(conn, root);
         if !on_deck && !already_focused { return false; } // never raise over Steam/foreign focus
