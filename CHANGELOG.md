@@ -411,6 +411,10 @@ All notable changes to OmniDeck are documented here. Format follows
 - **A film from the Media Library waits while Home or the overview is in front.** It has sound, so it
   went on like music does, and that part was missed. It goes on when it is in front again, unless it
   was paused by hand.
+- **Imported games and films are no longer at risk of being killed about nine seconds after they
+  start.** They were started from a worker thread that ends when idle, and Linux then ends every
+  program that asked to go down with its parent (gamescope's launch helper does). Everything the
+  user launches now starts from one thread that lasts as long as OmniDeck.
 - **Guide on Home with no app open** no longer shows the red "Couldn't switch app". It says
   "No app is open"; the error is left for an open app that would not come forward.
 - **One `[[apps]]` entry without an `id`** no longer makes the whole `config.toml` unreadable (and
@@ -428,6 +432,12 @@ All notable changes to OmniDeck are documented here. Format follows
   401. It now sends `Authorization: MediaBrowser Token="…"`, which 10.x accepts too.
 - **A Jellyfin API key works**: a key belongs to no user, so `[media_server]` has a new `user_id`
   for it. Without one, the error now says so instead of a bare HTTP 400.
+- **Home comes back when its page crashes or hangs**: WebKit draws the page in a process of its
+  own. When that died, Home kept its last picture and nothing worked any more, Guide neither: who
+  was in an app stayed there until the session was restarted. The page is loaded again now, at
+  once after a crash, and after 8 seconds without an answer to a Guide press. The part that reads the
+  controller starts again too if it ever fails, and an error of the page is written to the log
+  (`omnideck logs`), where before nothing of it was left.
 - **A Jellyfin behind an http to https redirect works**: redirects on the same host are followed
   with the login, for marking as watched as well. A redirect to another host, or from https down
   to http, is refused, so the login never goes there.
@@ -444,6 +454,19 @@ All notable changes to OmniDeck are documented here. Format follows
   stayed off for the whole game. It now waits one second at most.
 - **A failed `gamescopectl` call no longer leaves VRR off for a whole game**: the result is
   tracked as unknown and sent again, with up to three immediate retries when turning VRR back on.
+- **A Steam game in two library folders** (a copied folder, a drive shared with another PC) no longer
+  leaves the dashboard empty and frozen.
+- **Covers of Steam games**: the cover Steam has on disk is used under its older file name too
+  (`library_600x900.jpg`), which is what most games have. They showed the wide header or were
+  downloaded from SteamGridDB.
+- **A failed cover download** is no longer saved as the cover. One that was saved by an earlier
+  version is downloaded again.
+- **Games with "Proton" in their title** are no longer hidden as Steam tools.
+- **A game installed while OmniDeck runs** (in Big Picture, Lutris, Heroic) shows up when you come
+  back to OmniDeck, and one you removed goes away. It took a restart before. `omnideck doctor`
+  now says why games are missing, such as a library drive that is not mounted.
+- A drive with Steam games that does not answer (a network drive that is gone) no longer empties the
+  whole Games list. The games of the other drives show, and its own come back by themselves.
 - **Native and Flatpak Lutris side by side**: games were matched by `games.id`, a row number
   private to each database, so different games hid each other. Flatpak games are now
   `lutris:flatpak-<id>` (favorites pinned on a Flatpak Lutris game need re-pinning), and only a
@@ -469,8 +492,40 @@ All notable changes to OmniDeck are documented here. Format follows
   windows that state no process id, and in apps opened by a script that then ends, Guide did
   nothing and there was no way Home without a keyboard. A window's app is now looked up at the X
   server instead of taken from the window. Over a window OmniDeck did not open, Guide goes Home
-  and the next tap goes back; a running Steam game is still left in front. An app counts as
-  running for as long as it has a window, so its card and "Close" stay too.
+  and the next tap goes back. An app counts as running for as long as it has a window, so its
+  card and "Close" stay too.
+- **Guide reaches Home while a Steam game runs**: it did nothing in the game, in any app opened
+  while a game was running, and for two minutes after a Steam launch that failed. Home now comes
+  up over the game. The next tap goes back, the overview has a card for the game (also for one
+  started from Big Picture) with a working "Close", and pressing the tile of a running game
+  brings it back instead of doing nothing. If Steam answers the same
+  press by opening Big Picture, that is undone once, as it already was without a game. OmniDeck
+  still never takes the screen from a game by itself.
+- **An app that hangs can be closed from the couch**: "Close" on its card a second time, a few
+  seconds after the first, ends it for good. Before, an app that ignored the request could never
+  be closed.
+- **Log out, restart and shut down close what is open first**, and say so before. A game that waits
+  behind Home is asked to close, so it can save. Until now it was cut off with the session, a
+  Windows game without any warning. An app that does not answer holds this up for 10 seconds at
+  most. If the system refuses to restart or shut down, nothing is closed.
+- **A game is paused while Home is in front of it**, a second after you left it: a Steam game, one from
+  Lutris or Heroic, and a `games` tile. All of it stands still, sound too, and goes on when you come back
+  or close it. One that is just quitting is left to finish.
+  A game that is played online loses its connection if you stay away for long. Not paused:
+  Moonlight, Steam Link and web pages, which only show a game that runs somewhere else.
+- **Windows games that minimise themselves come back** (older ones, with Direct3D 9 in exclusive
+  fullscreen): with gamescope 3.17.3, Guide showed Home and the way back failed, Home was in front again
+  at once. With 3.17.0, Guide did nothing in such a game from Lutris, Heroic or a `games` tile. Both work
+  now, for Wine and Proton.
+- **Guide in an app that came up over the overview**: opening the overview while an app was still
+  loading left it open under that app. The next tap only closed it, unseen, and a hold did nothing.
+- **Closing a game lets it save**: a Windows game, from Steam, Lutris, Heroic or a `games` tile,
+  was ended at once by the signal OmniDeck sent, without hearing of it. Its window is now asked
+  to close first, and only what is still there after 5 seconds is ended. That includes the game
+  of a Lutris or Heroic that is open as an app, when the launcher's own card is closed, and a
+  Windows game that Lutris runs in a session of its own, which the signal did not reach.
+- **A browser closed while paused behind Home quits cleanly**: it got the signal to quit twice.
+  Chromium saves on the first and dies on the second, and in half of the cases the second won.
 - **The controller no longer types into games**: in `games` tiles and imported games, which read
   the controller themselves, the sticks and buttons also arrived as arrow keys and mouse. The
   windows of Lutris and Heroic themselves and web tiles still get them.
@@ -628,6 +683,8 @@ All notable changes to OmniDeck are documented here. Format follows
   check, so it needs `vapoursynth-plugin-mvtools`, and says so at the start if that is missing.
 
 ### Security
+- `zbus` 5.16 → 6.9 for RUSTSEC-2026-0724: one message with an unknown header field could cut
+  Now Playing off from D-Bus. zbus 6 needs Rust 1.89 or newer to build.
 - **The Jellyfin token is no longer on mpv's command line**, where every process list and pasted
   diagnostics showed it. mpv reads it from an owner-only file in the runtime directory.
 - **The SteamGridDB key no longer reaches the webview**: `get_config` masks it like the
