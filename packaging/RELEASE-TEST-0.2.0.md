@@ -99,7 +99,7 @@ custom set back afterwards if you prefer it. If `pgrep` shows `--hwdec=auto-safe
 
 ## 8. Power & stability
 - [ ] **Suspend** → resume → session alive, controller reconnects, clock correct
-- [ ] Restart/Shut down ask for confirm; cancel works
+- [ ] Log out (Exit), Restart and Shut down each ask first; Cancel works
 - [ ] Leave it idle 10+ min → dims at 1 min, near-black with a slow drift at 3 min,
       black with a wandering clock at 10 min; any button restores at once; no crash,
       fps steady after wake

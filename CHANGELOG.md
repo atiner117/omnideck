@@ -399,7 +399,8 @@ All notable changes to OmniDeck are documented here. Format follows
   keyboard is typing (back on D-pad touch) and says when only the web row is left.
   **Emoji chrome is gone**: category rail, header buttons, and the power menu use a
   monochrome stroke-glyph set (`$lib/icons.ts`); app tiles keep their fetched brand
-  icons. Modals cap at 92 vh and scroll instead of overflowing at large UI scales.
+  icons. Modals cap at 94 % of the (safe) screen and scroll instead of overflowing at large
+  UI scales.
 - **NVIDIA/WebKitGTK workarounds are now session-aware** (2026 behavior): dmabuf renderer
   disabled on X11/gamescope; `__NV_DISABLE_EXPLICIT_SYNC=1` on Wayland (keeps the
   hardware-accelerated path); `GDK_BACKEND=x11` is no longer forced on Wayland desktops.
