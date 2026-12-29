@@ -3,6 +3,7 @@
   // stepping/accent changes are driven by the page's unified keyboard+gamepad routing,
   // which must own every open overlay to gate base navigation correctly.
   import { dialogFocus } from "$lib/dialog";
+  import { pad } from "$lib/pad.svelte";
 
   let {
     step,
@@ -27,19 +28,19 @@
       <div class="wlogo">OMNIDECK</div><h2>Welcome 👋</h2>
       <p class="wlead">Your living-room launcher for games, streaming, music, and your own media.</p>
       <ul class="wfacts"><li>Mode: <b>{tier ?? "…"}</b></li><li>Games: <b>{gamesCount}</b></li><li>Apps to add: <b>{catalogCount}</b></li></ul>
-      <div class="wnav">Press <b>Enter / ✕</b> to continue</div>
+      <div class="wnav">Press <b>Enter / {pad.hints.south}</b> to continue</div>
     </div>
   {:else if step === 1}
     <div class="wstep">
       <h2>Pick a theme</h2><p class="wlead">Choose an accent — change it anytime in Settings.</p>
       <div class="wswatches">{#each accents as a}<span class="wsw" class:sel={accent === a} style="background:{a}"></span>{/each}</div>
-      <div class="wnav"><b>◀ ▶</b> change · <b>Enter / ✕</b> next · <b>Esc / ◯</b> back</div>
+      <div class="wnav"><b>◀ ▶</b> change · <b>Enter / {pad.hints.south}</b> next · <b>Esc / {pad.hints.east}</b> back</div>
     </div>
   {:else}
     <div class="wstep">
       <h2>You're set! 🎮</h2>
-      <ul class="wfacts"><li><b>← →</b> category · <b>↑ ↓</b> items</li><li><b>Enter / ✕</b> launch · <b>□ / F</b> favorite</li><li><b>△ / A</b> add apps · <b>Start / H</b> home · <b>P</b> settings · <b>/ Select</b> search · <b>i / R1</b> info</li><li><b>? / F1</b> shows this anytime (bottom-right → help)</li></ul>
-      <div class="wnav">Press <b>Enter / ✕</b> to start</div>
+      <ul class="wfacts"><li><b>← →</b> category · <b>↑ ↓</b> items</li><li><b>Enter / {pad.hints.south}</b> launch · <b>{pad.hints.west} / F</b> favorite</li><li><b>{pad.hints.north} / A key</b> add apps · <b>{pad.hints.start} / H</b> home · <b>P</b> settings · <b>/ or {pad.hints.select}</b> search · <b>i / {pad.hints.r1}</b> info</li><li><b>? / F1</b> shows this anytime (bottom-right → help)</li></ul>
+      <div class="wnav">Press <b>Enter / {pad.hints.south}</b> to start</div>
     </div>
   {/if}
 </div>

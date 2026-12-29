@@ -32,6 +32,7 @@
 
 <script lang="ts">
   import Modal from "./Modal.svelte";
+  import { pad } from "./pad.svelte";
 
   let {
     remaining,
@@ -81,7 +82,7 @@
       </button>
     {/if}
   </div>
-  <p class="phint">Esc/◯ close · ↑↓ select · Enter/✕ {focus === cancelIndex ? "cancel timer" : remaining != null ? "restart timer" : "start timer"}</p>
+  <p class="phint">Esc/{pad.hints.east} close · ↑↓ select · Enter/{pad.hints.south} {focus === cancelIndex ? "cancel timer" : remaining != null ? "restart timer" : "start timer"}</p>
 </Modal>
 
 <style>

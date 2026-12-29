@@ -18,6 +18,7 @@ import type { LiveApp } from "../../src/lib/bindings/LiveApp";
 import type { MediaInfo } from "../../src/lib/bindings/MediaInfo";
 import type { MediaItem } from "../../src/lib/bindings/MediaItem";
 import type { MediaSections } from "../../src/lib/bindings/MediaSections";
+import type { PadStyle } from "../../src/lib/bindings/PadStyle";
 import type { UpdateInfo } from "../../src/lib/bindings/UpdateInfo";
 
 /** A binding type as it arrives over IPC: ts-rs `bigint` fields are JSON numbers on the wire. */
@@ -47,6 +48,8 @@ export type Backend = {
   sessionEnd: { after: number; error: string | null };
   /** What a Guide tap did (`switch_app`). */
   switchResult: SwitchResult;
+  /** Whose button names the hints use (`pad_style`); null = no pad seen yet. */
+  padStyle: PadStyle | null;
   update: Wire<UpdateInfo>;
   /** `get_art` responses (data URLs), keyed by the on-disk path the UI asks for. */
   art: Record<string, string>;
@@ -322,6 +325,7 @@ export function defaultBackend(): Backend {
     liveApps: [],
     sessionEnd: { after: 0, error: null },
     switchResult: "app",
+    padStyle: null,
     update: { current: "0.2.0", latest: "0.2.0", update_available: false, url: "", notes: "" },
     art: {},
     // No favicons: `app_icon` returns data URLs the backend fetched from the network, which
