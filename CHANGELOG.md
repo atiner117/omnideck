@@ -424,6 +424,8 @@ All notable changes to OmniDeck are documented here. Format follows
   nothing while a game was in front and counted the whole session as idle. A game exiting, the
   Guide button, window focus and a resume from suspend now reset it, and a pad press on a dimmed
   or blanked screen only wakes it. Before, that press also launched the focused tile.
+- **The tile of a Steam game works right after the game has ended.** For up to three seconds it
+  did nothing, because OmniDeck was still making sure that the game was gone.
 - **The media library works with Jellyfin 12**: OmniDeck logged in with `X-Emby-Token`, which
   Jellyfin 12 refuses by default, so the library, posters, watched marks and playback all got a
   401. It now sends `Authorization: MediaBrowser Token="…"`, which 10.x accepts too.
