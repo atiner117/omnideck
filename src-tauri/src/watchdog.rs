@@ -506,6 +506,7 @@ pub fn watch_child(
 ) {
     let pid = child.id();
     let spawned = std::time::Instant::now();
+    let copy_open = crate::switcher::other_copy_open(pid, &exec);
     crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS").push(LiveApp {
         group: pid,
         name: name.clone(),
@@ -544,7 +545,7 @@ pub fn watch_child(
         // desktop nobody knows about its windows, so only what ends at once is meant there.
         let closed_by_us = told(pid);
         let unseen = if watch_windows { quick && !had_window && !carried_on } else { ran < std::time::Duration::from_secs(2) };
-        if let Some(status) = status.filter(|&s| !media && unseen && !closed_by_us && failed(s)) {
+        if let Some(status) = status.filter(|&s| !media && unseen && !closed_by_us && !copy_open && failed(s)) {
             tracing::warn!("watchdog: '{shown_name}' ended right after its start ({status})");
             let _ = app.emit("start-failed", format!("{shown_name} stopped right after its start"));
         } else if let Some(game) = imported.filter(|_| quick && !carried_on) {
