@@ -8,9 +8,11 @@
   import "$lib/fonts.css";
   // Global (unscoped) theme token overrides — see src/lib/themes/themes.ts.
   import "$lib/themes/themes.css";
+  import { logPageErrors } from "$lib/pageErrors";
   import ScreensaverOverlay from "$lib/ScreensaverOverlay.svelte";
 
   let { children }: { children: Snippet } = $props();
+  logPageErrors();
 </script>
 
 {@render children()}

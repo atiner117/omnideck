@@ -46,15 +46,15 @@
 
 <style>
   .wizard { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: radial-gradient(1200px 800px at 50% 30%, #1a2236 0%, var(--surface-deep) 70%); }
-  .wstep { width: min(640px, 90vw); text-align: center; display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 32px; }
-  .wlogo { font-size: clamp(26px, 3.4vw, 48px); font-weight: 800; letter-spacing: 4px; color: var(--accent); }
-  .wstep h2 { margin: 0; font-size: clamp(26px, 3.4vw, 44px); }
-  .wlead { margin: 0; color: #aab6c9; font-size: clamp(15px, 1.7vw, 21px); max-width: 34em; line-height: 1.5; }
-  .wfacts { list-style: none; padding: 0; margin: 6px 0; display: flex; flex-direction: column; gap: 8px; color: var(--text-soft); font-size: clamp(14px, 1.6vw, 20px); }
+  .wstep { --u: max(.7px, min(100vh / 1080, 100vw / 1920)); width: min(calc(640 * var(--u)), 90vw); text-align: center; display: flex; flex-direction: column; align-items: center; gap: calc(16 * var(--u)); padding: calc(32 * var(--u)); }
+  .wlogo { font-size: calc(48 * var(--u)); font-weight: 800; letter-spacing: 4px; color: var(--accent); }
+  .wstep h2 { margin: 0; font-size: calc(44 * var(--u)); }
+  .wlead { margin: 0; color: #aab6c9; font-size: calc(22 * var(--u)); max-width: 34em; line-height: 1.5; }
+  .wfacts { list-style: none; padding: 0; margin: 6px 0; display: flex; flex-direction: column; gap: calc(8 * var(--u)); color: var(--text-soft); font-size: calc(22 * var(--u)); }
   .wfacts b { color: #fff; }
-  .wswatches { display: flex; gap: 16px; margin: 8px 0; }
-  .wsw { width: 56px; height: 56px; border-radius: 14px; border: 3px solid transparent; box-shadow: 0 6px 20px #0008; }
+  .wswatches { display: flex; gap: calc(16 * var(--u)); margin: calc(8 * var(--u)) 0; }
+  .wsw { width: calc(56 * var(--u)); height: calc(56 * var(--u)); border-radius: calc(14 * var(--u)); border: 3px solid transparent; box-shadow: 0 6px 20px #0008; }
   .wsw.sel { border-color: #fff; transform: scale(1.12); }
-  .wnav { margin-top: 14px; color: var(--text-dim); font-size: clamp(13px, 1.4vw, 17px); }
+  .wnav { margin-top: calc(14 * var(--u)); color: var(--text-muted); font-size: calc(22 * var(--u)); }
   .wnav b { color: var(--accent); }
 </style>

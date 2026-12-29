@@ -111,7 +111,7 @@
     /* Design tokens with the original dark palette as fallback: identical standalone,
        theme-following once tokens.css (#41) defines them. Art overlays (.gname) stay
        hardcoded — they sit on artwork, not on the page surface. */
-    background: var(--surface-3, #1a2233);
+    background: var(--surface-card);
     border-radius: 12px;
     overflow: hidden;
     cursor: pointer;
@@ -142,17 +142,17 @@
   .gfall {
     position: absolute; inset: 0;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 8px; padding: 8px; box-sizing: border-box; background: var(--surface-3, #1a2233);
+    gap: 8px; padding: 8px; box-sizing: border-box; background: var(--surface-card);
   }
   .gmark { width: 52%; aspect-ratio: 1; border-radius: 18%; overflow: hidden; font-size: calc(1.2rem * var(--scale, 1)); }
   .compact .gmark { font-size: calc(.82rem * var(--scale, 1)); }
   .gfname {
-    color: var(--text, #c2cbdb); font-weight: 600; text-align: center;
-    font-size: clamp(11px, 1vw, 15px); line-height: 1.25;
+    color: var(--text-soft); font-weight: 600; text-align: center;
+    font-size: calc(max(11px, min(1.39vh, .78vw)) * var(--scale, 1.6) / 1.6); line-height: 1.25;
     overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical;
     word-break: break-word;
   }
-  .compact .gfname { font-size: clamp(9px, 0.8vw, 12px); -webkit-line-clamp: 2; line-clamp: 2; }
+  .compact .gfname { font-size: calc(max(9px, min(1.11vh, .625vw)) * var(--scale, 1.6) / 1.6); -webkit-line-clamp: 2; line-clamp: 2; }
   /* name strip over art: visible on focus/hover only, so the grid stays clean */
   .gname {
     position: absolute; left: 0; right: 0; bottom: 0;

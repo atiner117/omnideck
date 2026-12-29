@@ -32,7 +32,10 @@ export function nowPlayingCards(list: Omit<NowCard, "media">[], media: MediaInfo
  * its transport stays when playback stops, so a button never changes under the user's thumb.
  * Null then means that the app has exited. */
 export function overlayCard(cards: NowCard[], media: MediaInfo | null, opened: NowCard | null): NowCard | null {
-  if (!opened) return cards[0] ?? (media ? playerCard(media) : null);
+  // Music that plays comes first: with a game launched over it, the game's card is first in the
+  // stack, and the pad got only "Dismiss card" while pause and skip sat on a card it could not
+  // reach (FE-6). Up/down in the overlay goes to the other cards.
+  if (!opened) return cards.find((c) => c.media?.status === "Playing") ?? cards[0] ?? (media ? playerCard(media) : null);
   const stopped = opened.media && { ...opened.media, status: "Stopped" };
   if (opened.kind === "media") return { ...opened, media: media ?? stopped };
   const card = cards.find((c) => c.id === opened.id);

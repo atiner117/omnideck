@@ -317,8 +317,8 @@ if wait_for 8 "xdotool search --onlyvisible --name omnideck-fake-steam | grep -q
     fi
     toggle_expect "$KEY ctrl+alt+Home" shown && ok "steam-back: second tap restored the same app" \
       || bad "steam-back: app did not come back"
-    # A live Steam game (any `reaper SteamLaunch`, even one OmniDeck did not launch) means
-    # the deck must never be re-mapped over the screen: Home declines and the app stays.
+    # A live Steam game (any `reaper SteamLaunch`, even one OmniDeck did not launch) behind the
+    # app: Guide still reaches Home, over the app, Steam and the game.
     sh -c 'sleep 30; true' SteamLaunch & FAKE_REAPER=$!
     # Map order newest-first must be app, Steam, deck — the deck re-map above made it newer.
     FAKE_WID="$(xdotool search --name omnideck-fake-steam | head -1)"
@@ -328,8 +328,8 @@ if wait_for 8 "xdotool search --onlyvisible --name omnideck-fake-steam | grep -q
     wait_for 5 "stable active_stub"
     eval "$KEY ctrl+alt+Home"
     sleep 1.5
-    if active_stub; then
-      ok "steam-game: Home declined to cover the screen while a Steam game is live"
+    if active_deck; then
+      ok "steam-game: Home reached OmniDeck while a Steam game is live"
     else
       bad "steam-game: focus went to '$(xdotool getactivewindow getwindowname 2>&1)' with a game live"
     fi
