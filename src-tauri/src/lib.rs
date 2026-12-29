@@ -7,10 +7,12 @@
 //   gpu        — NVIDIA/WebKitGTK env re-exec (session-specific workarounds)
 //   cli        — headless debug subcommands (probe/scan/config/gridart/catalog/media)
 //   mpris      — event-driven Now Playing over the session bus
+//   aside      — other windows stand aside while a Windows game comes back
 //   asset      — the omnideck:// protocol serving on-disk art
 //   apps, capability, config, http, icons, library, steamgriddb — domain modules
 mod apps;
 mod artwork_cache;
+mod aside;
 mod asset;
 mod audio;
 mod background;
@@ -33,6 +35,7 @@ mod media_profiles;
 mod media_server;
 mod mpris;
 mod navpad;
+mod pause;
 mod pin;
 mod power_save;
 mod proc;
@@ -46,6 +49,7 @@ mod sync;
 mod testhook;
 mod update;
 mod watchdog;
+mod webview;
 
 /// Start Steam early in the console session so Steam Input has created its virtual controller
 /// before the first game process enumerates XInput slot 0. A cold `steam://rungameid` launch can
@@ -150,6 +154,7 @@ pub fn run() {
             pin::set_locked_categories,
             power_save::set_power_save,
             commands::check_update,
+            commands::page_error,
             commands::set_sleep_timer,
             commands::cancel_sleep_timer,
             commands::get_sleep_timer,
@@ -161,7 +166,7 @@ pub fn run() {
             warm_steam_if_session();
             keyboard::init(app.handle().clone());
             let handle = app.handle().clone();
-            std::thread::spawn(move || gamepad::gamepad_loop(handle));
+            std::thread::spawn(move || proc::keep_running("gamepad", || gamepad::gamepad_loop(handle.clone())));
             // Event-driven Now Playing: one session-bus watcher pushes `media-changed` events.
             tauri::async_runtime::spawn(mpris::watch(app.handle().clone()));
             // Session-only: global Ctrl+Alt+Home returns home while a launched app has focus.
@@ -170,6 +175,7 @@ pub fn run() {
             remote::spawn_if_enabled(app.handle().clone());
             // Session-only: record the real output mode (the fps meter can't prove it).
             gpu::log_session_display_mode();
+            webview::watch(app.handle());
             // Test-only FIFO control channel — inert without OMNIDECK_TEST_CONTROL.
             testhook::spawn_if_enabled(app.handle().clone());
             watchdog::set_steam_game_atom_if_gamescope();

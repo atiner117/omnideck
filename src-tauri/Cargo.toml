@@ -48,7 +48,7 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 # headless CLI surface (omnideck probe|scan|gridart|catalog|config + --version/--help)
 clap = { version = "4", features = ["derive"] }
 # event-driven MPRIS Now Playing (replaces the 4 s `playerctl` fork+exec poll)
-zbus = { version = "5", default-features = false, features = ["tokio"] }
+zbus = { version = "6.9", default-features = false, features = ["tokio", "proxy"] }
 futures-util = { version = "0.3", default-features = false }
 # backoff sleep in the MPRIS reconnect supervisor and sleep_timer.rs's 1 s expiry poll
 # (already in-tree via reqwest/zbus; the runtime itself is tauri's tokio). `time` for
@@ -78,6 +78,9 @@ evdev = "0.12"
 libc = "0.2"
 # heroic.rs: Heroic stores "last played" as ISO 8601. Already in the tree via tracing-appender.
 time = { version = "0.3", default-features = false, features = ["std", "parsing"] }
+# webview.rs: hear that the page's process died, and load the page again. Already in the tree (it
+# is what Tauri draws with on Linux); this only makes it a direct dependency.
+webkit2gtk = { version = "2.0.2", features = ["v2_38"] }
 # lutris.rs: read Lutris's game library (pga.db is SQLite, and Lutris has no CLI/JSON export
 # of it). `bundled` compiles SQLite in, so no system libsqlite3 is required at runtime and
 # the version is pinned by the lockfile. The DB is copied to a private temp file first and

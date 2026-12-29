@@ -64,7 +64,7 @@ pub fn spawn_if_enabled(app: tauri::AppHandle) {
                         other => tracing::warn!("testhook: keyboard {other:?}?"),
                     }
                 }
-                Some("quit") => crate::commands::quit(app.clone()),
+                Some("quit") => tauri::async_runtime::block_on(crate::commands::quit(app.clone())),
                 Some(other) => tracing::warn!("testhook: unknown command {other:?}"),
                 None => {}
             }

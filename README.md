@@ -78,9 +78,11 @@ profiles when the hardware can handle it.
   Home and the last OmniDeck-launched app without closing it. Hold **Guide** (or press
   `Ctrl+Alt+Insert`) for a task overview: select Home or a recent running app, **Select**
   (or ✕) to close only that card, **B** to return to the previous foreground app. Neither
-  Guide gesture ever closes anything else. Steam games are not yet actionable cards; the
-  explicit close-all (`Ctrl+Alt+End`, or **Close & return**) does end a Steam game OmniDeck
-  launched — just that game's launch tree, deepest process first, never Steam itself.
+  Guide gesture ever closes anything else. This works over a running Steam game too: it stays
+  open behind Home, and the next tap, its card or its tile goes back to it. Closing its card asks
+  the game to close, so it can save, and after 5 seconds ends what is left of just that game,
+  never Steam itself. The explicit close-all (`Ctrl+Alt+End`, or **Close & return**) does the
+  same to a Steam game OmniDeck launched.
 - 🎮➡️🖱️ **Controller drives launched apps too** (session) — while a launched PWA/browser/
   app is in front, the pad becomes a virtual keyboard+mouse (`/dev/uinput`): **right stick =
   mouse pointer** (the primary way to navigate any web UI), `A`/cross = click, dpad/left
@@ -93,7 +95,7 @@ profiles when the hardware can handle it.
 - 🧊 **Silent hidden apps are frozen** (session) — switching away keeps *audible* apps
   running (background music is a feature), but a hidden app with no active audio stream
   is SIGSTOPped until you switch back — a hidden software-rendering PWA no longer burns
-  hundreds of watts behind the dashboard.
+  hundreds of watts behind the dashboard. A **game** is always paused behind Home.
 - 🔎 **Global search** — find games & apps instantly, with a configurable web-search
   fallback (DuckDuckGo / Google / Brave / Bing, or your own SearXNG via config).
 - 🌊 **Live wallpaper & ambient music** — PSP-style wave ribbons and a synthesized
@@ -102,7 +104,8 @@ profiles when the hardware can handle it.
   stays clean.
 - ▶️ **Now Playing + exit watchdog** — launches a Steam game, watches Steam's running
   state, shows a "now playing" card, and detects when you quit back to the launcher.
-- ⏻ **Power menu** — Exit / Suspend / Restart / Shut down (with confirm) via `systemctl`.
+- ⏻ **Power menu** — Exit / Suspend / Restart / Shut down (with confirm) via `systemctl`. In a
+  session, what is open is closed first, so that a game can save.
 - ⭐ **Dashboard** — pinned favorites plus a configurable recently-played row.
 - 🎨 **Theming** — config-driven accent color, UI scale, background blur/brightness,
   optional navigation sounds, clock.
@@ -192,8 +195,11 @@ Power (Exit / Suspend / Restart / Shut down) is in the **⏻** menu in the top b
 For **OmniDeck-launched** apps, Guide reads controller hardware directly and the keyboard
 chords are session-wide X grabs. The switcher hides apps instead of killing them: audible apps
 (music) keep playing, and a card restores that app. Over a window OmniDeck did not open, Guide
-still goes Home, and the next tap goes back. A Steam game is not yet an owned app card;
-its gamescope focus path differs and is being validated separately.
+still goes Home, and the next tap goes back. That includes Steam games.
+
+A **game** is paused a second after you left it for Home, sound too, and goes on when you come back.
+An online game drops its connection if you stay away for long. Clients that show a game running
+somewhere else (Moonlight, Steam Link, web pages) are not paused.
 
 On a controller, **Select** opens search with an **on-screen keyboard** (D-pad to move,
 ✕/A to type, bumpers to pick a result) — search and launch without a keyboard.
@@ -249,9 +255,16 @@ url = "http://jellyfin.home:8096"       # a redirect to https on the same host i
 token = ""                              # a user's access token, or an API key (Dashboard → API Keys)
 user_id = ""                            # only with an API key: whose library to show, the userId=
                                         # in the address bar under Dashboard → Users → (user)
+prefer_mpv = true                       # play in mpv even if jellyfinmediaplayer is installed
 ```
 
 `omnideck mediasrv` tells you whether the login works.
+
+With `kind` set, `prefer_mpv` decides the player: without it, an installed `jellyfinmediaplayer`
+gets the film instead of mpv. When mpv plays, OmniDeck reports to the server like any Jellyfin
+client: start, the position every 10 seconds and on pause, and where you stopped. That is what
+moves Continue Watching and sets the watched mark (the server's own rule: past 90% counts as
+watched). With an API key instead of a user's token the server may not keep these reports.
 
 Debug helpers (headless, no window): `omnideck probe`, `scan`, `config`,
 `catalog`, `gridart <appid>`, `media`, `mediasrv`, `watched <id> [--un]`, `mpvprofiles`,
@@ -267,7 +280,7 @@ Every network connection OmniDeck can make, with the setting that controls it:
 
 | Connection | When | Who sees what | Control |
 |---|---|---|---|
-| **Your media server** (Jellyfin) | Only once you configure `[media_server]` (or have paired `jellyfin-mpv-shim`, whose pairing is reused) | Your own server sees browse/play/artwork requests | Off until configured |
+| **Your media server** (Jellyfin) | Only once you configure `[media_server]` (or have paired `jellyfin-mpv-shim`, whose pairing is reused) | Your own server sees browse/play/artwork requests, and what you watch in mpv and where you stopped | Off until configured |
 | **Sites and apps you launch** | When you open a tile (Netflix, YouTube, a SearXNG search, …) | That site, in the browser/app you launched | You choose what to open |
 | **Web-tile icons** | When a web tile without a cached icon is shown | `icons.duckduckgo.com` and the site itself learn the tile's domain | `fetch_remote_icons`, **off by default** (Settings → Privacy → *Fetch site icons*) |
 | **Update check** | Never, in this build: the check exists but nothing in the app runs it yet | `api.github.com` would see your IP and that you run OmniDeck | `check_updates`, **off by default** (Settings → Privacy → *Update checks*), is the opt-in an automatic check must honour |

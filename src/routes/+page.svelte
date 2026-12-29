@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import * as api from "$lib/backend";
   import { padWake } from "$lib/saver";
   import type { App, Game, Config, Capability, MediaInfo, Settings, LiveApp } from "$lib/backend";
   import { clamp, railWindow } from "$lib/nav";
   import { mintLaunchId, baseId } from "$lib/launchId";
+  import { HeldKeys } from "$lib/heldKeys";
   import { artUrl } from "$lib/art";
   import { cardActions, nowPlayingCards, overlayCard, type NowCard, type NpAction } from "$lib/npActions";
   import Modal from "$lib/Modal.svelte";
@@ -16,6 +17,7 @@
   import Waves from "$lib/Waves.svelte";
   import MediaModal from "$lib/MediaModal.svelte";
   import { MediaNav } from "$lib/medianav.svelte";
+  import { takeScan } from "$lib/rescan";
   import SearchModal from "$lib/SearchModal.svelte";
   import DeckSwitcher from "$lib/DeckSwitcher.svelte";
   import CatalogModal from "$lib/CatalogModal.svelte";
@@ -106,6 +108,14 @@
     npOpen = true;
   }
   function npMove(d: number) { if (npActions.length) npSel = npActions[clamp(npFocus + d, 0, npActions.length - 1)].label; }
+  /** Up/down: the overlay goes to the next card of the stack (a game's, the music's). */
+  function npCardMove(d: number) {
+    const list = nowCards;
+    if (list.length < 2 || !npOpened) return;
+    const at = Math.max(0, list.findIndex((c) => c.id === npOpened!.id));
+    npOpened = list[(at + d + list.length) % list.length];
+    npSel = npActions[0]?.label ?? "";
+  }
   // Never closes by itself: the press meant for it would reach the tile behind. When its app has
   // exited it says so, and the next press closes it.
   function npActivate() { if (npActions.length) npActions[npFocus]?.run(); else npOpen = false; }
@@ -308,7 +318,9 @@
   };
   let items = $derived.by<Tile[]>(() => {
     switch (catId) {
-      case "dashboard": return [...allTiles.filter((t) => favorites.includes(t.id)), ...recentTiles];
+      // The Media Library tile is not in allTiles (it is injected into Movies & TV), so a pin on
+      // it got a star and was saved, but never showed on Home (XF-15). It counts here too.
+      case "dashboard": return [...allTiles, ...(mediaAvail ? [MEDIA_TILE] : [])].filter((t) => favorites.includes(t.id)).concat(recentTiles);
       case "games": return allTiles.filter((t) => t.cat === "games");
       case "video": return [...(mediaAvail ? [MEDIA_TILE] : []), ...appTiles.filter((t) => t.cat === "video")];
       case "music": return appTiles.filter((t) => t.cat === "music");
@@ -345,6 +357,27 @@
   // the list shrinks under it (uninstall, filter change) every read sees the clamped index in
   // the same render pass — no second render, no effect re-entry risk. Writers set focusRaw.
   let focus = $derived(itemCount ? Math.min(focusRaw, itemCount - 1) : 0);
+  // FE-5: the cursor follows the TILE when the list under it changes in place (the library scan
+  // landing, recents reordering after a launch), so A never opens whatever slid into the slot:
+  // Enter on Spotify in Home's recents used to leave the cursor on Netflix. A category switch
+  // is not such a change (selectCategory places the cursor itself), and a tile that is gone
+  // leaves the clamped index above. Two effects, in this order: re-find, then record.
+  let focusedId: string | null = null;
+  let focusedCat = "";
+  $effect.pre(() => {
+    const list = items, cat = catId;
+    untrack(() => {
+      // The top row stays the top row: that is where every list starts, not a tile anyone
+      // picked (at boot the Games rail holds only Big Picture until the library lands).
+      if (cat !== focusedCat || cat === "settings" || !focusedId || focus === 0) return;
+      const i = list.findIndex((t) => t.id === focusedId);
+      if (i >= 0 && i !== focus) focusRaw = i;
+    });
+  });
+  $effect.pre(() => {
+    focusedCat = catId;
+    focusedId = catId === "settings" ? null : (items[focus]?.id ?? null);
+  });
   // ---- windowed (virtualized) item rail ----
   // The rail translates so the focused row sits at the top of the clipped wrap, meaning only
   // ~[focus, focus + viewport-rows] can ever be on screen. Render just that slice — a small
@@ -452,6 +485,8 @@
   // the keyboard). Run the action once, then repeat while the direction is held.
   let heldCode = "";
   let heldDelay: ReturnType<typeof setTimeout> | undefined;
+  /** Stick axes whose push woke the screen, and when (see the pad listener). */
+  const stickWoke = new Map<string, { last: number; at: number }>();
   function holdStop() { clearTimeout(heldDelay); heldCode = ""; }
   function holdStart(code: string, fn: () => void) {
     holdStop();
@@ -640,8 +675,17 @@
     const app = apps.find((x) => x.id === tileId) ?? apps.find((x) => x.name === a.name);
     return app?.icon ?? "🎮";
   }
+  // An app that was still loading when the overview was opened came up over it. A press is meant
+  // for that app then, not for the overview: the first tap only closed it unseen, and a hold did
+  // nothing at all.
+  function overviewCovered() { return deckOpen && !deckBusy && !document.hasFocus(); }
   async function openDeck() {
     if (deckOpen || deckBusy) return;
+    // The overview takes over: a held direction stops here instead of moving the rail behind it,
+    // and Now Playing's transport closes, or it stayed on top of the overview and took the
+    // pointer while the pad worked the overview under it (XF-3, XF-4).
+    holdStop();
+    npOpen = false;
     deckBusy = true;
     try {
       deckApps = await api.deckOpen(); // backend owns MRU ordering; do not sort by card index
@@ -729,7 +773,13 @@
       }
       else { status = `▶ ${name}…`; await api.launchCommand(t.app.exec, name, id); recordRecentApp(t.app.id); }
       nowList = [{ id, kind: t.kind, name, category }, ...nowList.filter((e) => e.id !== id)].slice(0, 3);
-    } catch (e) { status = `launch error: ${e}`; return; }
+    } catch (e) {
+      // A toast that goes away, in the error colour: the status line kept "launch error: ..." on
+      // screen until something replaced it (FE-10). The backend's reason is part of it.
+      status = "";
+      reportError(`Couldn't start ${name}: ${String(e).slice(0, 140)}`, e);
+      return;
+    }
     later(() => (status = ""), 3500);
   }
   function recordRecentApp(id: string) {
@@ -748,14 +798,29 @@
   let infoFocus = $state(0);
   // Steam properties exists only for Steam games (Lutris/Heroic imports have no appid in Steam).
   const infoIsSteam = $derived(infoTile?.kind === "game" && infoTile.game.source === "steam");
-  const infoButtons = $derived(infoIsSteam ? 2 : 1);
+  // Any app tile in the config can be removed from here (FE-16): a custom launcher with a typo
+  // used to stay until config.toml was edited by hand, since the catalog lists built-ins only.
+  // Not the Media Library tile, which comes from the server settings, not from the apps list.
+  const infoCanRemove = $derived(infoTile?.kind === "app" && apps.some((a) => a.id === infoTile?.id));
+  const infoButtons = $derived(infoIsSteam || infoCanRemove ? 2 : 1);
   function showInfo() { holdStop(); if (catId === "settings") return; const t = items[focus]; if (t) { infoTile = t; infoFocus = 0; infoOpen = true; } }
   function infoMove(d: number) { infoFocus = clamp(infoFocus + d, 0, infoButtons - 1); }
   function infoLaunch() { const t = infoTile; infoOpen = false; if (t) launchTile(t); }
   function infoProperties() {
     if (infoTile?.kind === "game" && infoTile.game.source === "steam") api.gameProperties(infoTile.game.appid).catch((e) => reportError("Couldn't open Steam properties", e));
   }
-  function infoActivate() { holdStop(); if (infoFocus === 1 && infoIsSteam) infoProperties(); else infoLaunch(); }
+  function infoRemove() {
+    const t = infoTile;
+    if (t?.kind !== "app") return;
+    infoOpen = false;
+    confirmAct = { key: "remove", label: `Remove ${t.app.name}`, id: t.app.id };
+  }
+  function infoActivate() {
+    holdStop();
+    if (infoFocus === 1 && infoIsSteam) infoProperties();
+    else if (infoFocus === 1 && infoCanRemove) infoRemove();
+    else infoLaunch();
+  }
   function appSource(a: App): string {
     const e = a.exec;
     if (e[0] === "flatpak") return "Flatpak · " + (e[2] ?? "");
@@ -802,7 +867,9 @@
   // ---- power menu · confirm · custom-launcher form ----
   let powerOpen = $state(false);
   let powerFocus = $state(0);
-  let confirmAct = $state<{ key: string; label: string } | null>(null);
+  /** A pending confirm: a power action, or `remove` of the app tile `id` (info sheet).
+   *  `busy`: said yes, and what is open is being closed first, which can take some seconds. */
+  let confirmAct = $state<{ key: string; label: string; id?: string; open?: string[]; busy?: boolean } | null>(null);
   let formOpen = $state(false); // custom-launcher form ($lib/LauncherForm.svelte owns the fields)
   const powerLabel = (p: (typeof POWER)[number]) => (p.key === "exit" && inSession ? "Log out" : p.label);
   function openPower() { holdStop(); powerOpen = true; powerFocus = 0; }
@@ -814,13 +881,31 @@
     // Exit is the row the menu opens on, so it needs the confirm step too: without it a double
     // tap on the Power tile ended the session.
     if (key === "suspend") api.powerAction("suspend").catch((e) => reportError("Suspend failed", e));
-    else confirmAct = { key, label: powerLabel(POWER[powerFocus]) };
+    else {
+      confirmAct = { key, label: powerLabel(POWER[powerFocus]) };
+      // A game can wait behind Home, unsaved and out of sight.
+      api.deckList().then((open) => { if (confirmAct?.key === key) confirmAct.open = open.map((a) => a.name); }).catch(() => {});
+    }
   }
   function doConfirm() {
-    if (!confirmAct) return;
-    if (confirmAct.key === "exit") api.quit().catch((e) => reportError("Couldn't exit", e));
-    else api.powerAction(confirmAct.key).catch((e) => reportError("Power action failed", e));
-    confirmAct = null;
+    if (!confirmAct || confirmAct.busy) return;
+    const act = confirmAct;
+    if (act.key === "remove") {
+      const id = act.id;
+      if (id) saveApps(apps.filter((a) => a.id !== id), () => api.removeApp(id));
+      confirmAct = null;
+      return;
+    }
+    act.busy = true;
+    const close = () => { if (confirmAct === act) confirmAct = null; };
+    (act.key === "exit" ? api.quit() : api.powerAction(act.key))
+      .catch((e) => { reportError(act.key === "exit" ? "Couldn't exit" : "Power action failed", e); close(); });
+    // It stays up until the session ends, so that no further press lands on Home. A `systemctl`
+    // that hangs must not leave a dialog that cannot be closed, though.
+    setTimeout(close, 20_000);
+  }
+  function cancelConfirm() {
+    if (!confirmAct?.busy) confirmAct = null;
   }
   // Show the change at once, then what the file really holds after it: tiles added by hand, or
   // another id for this one. Only the last of several quick changes may do that.
@@ -872,10 +957,24 @@
   // Clamped like `focus` and `catFocus`: typing narrows searchResults under the cursor, and an
   // unclamped stale index made A fall through to the web-search row (launching a browser)
   // instead of the game visibly highlighted. length (not length-1) is valid: the web-search row.
-  let searchFocus = $derived(Math.min(searchFocusRaw, searchResults.length));
-  function openSearch() { holdStop(); searchOpen = true; searchQuery = ""; searchFocusRaw = 0; oskFocus = 0; oskDim = false; }
+  // XF-13: the web row is selected only when it was picked on purpose (moved or pointed onto) or
+  // nothing local matches. Clamping to `length` alone made a narrower query land the cursor on it
+  // by itself: "e", down twice, "lden" left ELDEN RING the only match and Enter opened a browser.
+  let searchWeb = $state(false);
+  let searchFocus = $derived(searchWeb || !searchResults.length ? searchResults.length : Math.min(searchFocusRaw, searchResults.length - 1));
+  function openSearch() { holdStop(); searchOpen = true; searchQuery = ""; searchFocusRaw = 0; searchWeb = false; oskFocus = 0; oskDim = false; }
+  // With nothing to search yet the web row is the only row, so being on it then is no choice.
+  function searchPick(i: number) { searchFocusRaw = i; searchWeb = searchResults.length > 0 && i >= searchResults.length; }
+  // The picked row stays in view while the query changes: a web row picked on purpose stays
+  // picked as more letters narrow the list, and it sat below the visible part then.
+  $effect(() => {
+    if (!searchOpen) return;
+    const at = searchFocus;
+    void searchQuery;
+    document.querySelector(`[data-sr="${at}"]`)?.scrollIntoView({ block: "nearest" });
+  });
   function searchMove(d: number) {
-    searchFocusRaw = clamp(searchFocus + d, 0, searchResults.length); // last index = web-search row
+    searchPick(clamp(searchFocus + d, 0, searchResults.length)); // last index = web-search row
     queueMicrotask(() => document.querySelector(`[data-sr="${searchFocus}"]`)?.scrollIntoView({ block: "nearest" }));
   }
   function webSearch() {
@@ -913,7 +1012,10 @@
   function isAdded(id: string) { return apps.some((a) => a.id === id); }
   function catToggle(i: number) {
     const e = displayedCatalog[i]; if (!e) return;
-    if (isAdded(e.id)) saveApps(apps.filter((a) => a.id !== e.id), () => api.removeApp(e.id));
+    // Removing asks first, like Remove on the info sheet: one stray press took the tile away, and
+    // with it whatever was changed on it (adding gives back only the catalog's version). The
+    // list stays open under the question.
+    if (isAdded(e.id)) { holdStop(); confirmAct = { key: "remove", label: `Remove ${e.name}`, id: e.id }; }
     else saveApps([...apps, e], () => api.addApp(e));
   }
 
@@ -970,6 +1072,13 @@
       stickX: (d) => overscanCal?.nudge(d),
     },
     {
+      // Overview still opening (the backend hides the apps first, which can take a moment): its
+      // input is nobody's, or A launched the tile under it (XF-4).
+      open: () => deckBusy && !deckOpen,
+      key: (e) => e.preventDefault(),
+      pad: () => {},
+    },
+    {
       // Overview: Home (0) + MRU app cards. Arrows select; Enter/A opens;
       // Delete/Select closes an app only; Esc/B/Guide dismisses to prior foreground.
       open: () => deckOpen,
@@ -977,14 +1086,15 @@
         if (["ArrowLeft", "ArrowRight", "Enter", "Delete", "Backspace", "Escape"].includes(e.key)) e.preventDefault();
         if (e.key === "ArrowLeft") deckMove(-1);
         else if (e.key === "ArrowRight") deckMove(1);
-        else if (e.key === "Enter") {
-          // Enter on a keyboard-focused Close button must not also open its card.
-          const close = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-deck-close]");
-          if (close) deckKill(Number(close.dataset.deckClose)); else deckSelect();
-        }
-        else if (e.key === "Delete" || e.key === "Backspace") {
-          const close = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-deck-close]");
-          deckKill(close ? Number(close.dataset.deckClose) : deckFocus);
+        else if (e.key === "Enter" || e.key === "Delete" || e.key === "Backspace") {
+          // The card of the focused button: Tab moves the focus without moving the selection, so
+          // the selection alone opened or closed the card Tab had left (XF-11). Enter on a
+          // keyboard-focused Close must not also open its card.
+          const el = e.target as HTMLElement | null;
+          const close = el?.closest<HTMLElement>("[data-deck-close]");
+          const open = el?.closest<HTMLElement>("[data-deck]");
+          const card = close ? Number(close.dataset.deckClose) : open ? Number(open.dataset.deck) : deckFocus;
+          if (e.key === "Enter" && !close) deckSelect(card); else deckKill(card);
         }
         else if (e.key === "Escape") closeDeck();
       },
@@ -1004,16 +1114,21 @@
       key: (e) => {
         if (e.key === "ArrowLeft") npMove(-1);
         else if (e.key === "ArrowRight") npMove(1);
+        else if (e.key === "ArrowUp") npCardMove(-1);
+        else if (e.key === "ArrowDown") npCardMove(1);
         else if (e.key === "Enter") npActivate();
         else if (e.key === "Escape") npOpen = false;
       },
       pad: (c) => {
         if (c === "DPadLeft") holdStart(c, () => npMove(-1));
         else if (c === "DPadRight") holdStart(c, () => npMove(1));
+        else if (c === "DPadUp") npCardMove(-1);
+        else if (c === "DPadDown") npCardMove(1);
         else if (c === "South") npActivate();
         else if (c === "East" || c === "Start") npOpen = false;
       },
-      stickX: (d) => npMove(d), // horizontal action row — vertical stick is meaningless here
+      stickX: (d) => npMove(d), // horizontal action row
+      stickY: (d) => npCardMove(d), // the other cards
     },
     {
       // First-run wizard
@@ -1073,8 +1188,8 @@
     {
       // Power confirm dialog
       open: () => !!confirmAct,
-      key: (e) => { if (e.key === "Enter") doConfirm(); else if (e.key === "Escape") confirmAct = null; },
-      pad: (c) => { if (c === "South") doConfirm(); else if (c === "East") confirmAct = null; },
+      key: (e) => { if (e.key === "Enter") doConfirm(); else if (e.key === "Escape") cancelConfirm(); },
+      pad: (c) => { if (c === "South") doConfirm(); else if (c === "East") cancelConfirm(); },
       allowHelp: true,
     },
     {
@@ -1168,10 +1283,28 @@
   ];
   const topOverlay = () => OVERLAYS.find((o) => o.open());
 
+  // Whether the key event under way repeats a held key (not `e.repeat`: see $lib/heldKeys). Noted
+  // while capturing, so a press that the screensaver swallows to wake up is known here too.
+  const held = new HeldKeys();
+  let repeat = false;
+  const noteKeyDown = (e: KeyboardEvent) => { repeat = held.press(e); };
+  const noteKeyUp = (e: KeyboardEvent) => held.release(e);
+  const keysElsewhere = () => held.clear();
+
   function onKey(e: KeyboardEvent) {
     // F5 retries a failed boot from anywhere (the panel's keyboard twin) — cheap and global,
     // independent of the XMB nav state.
     if (e.key === "F5" && Object.keys(bootErrors).length) { e.preventDefault(); retryBoot(); return; }
+    // Enter on a dialog button the user Tabbed to clicks THAT button, as a browser would (FE-1).
+    // Every dialog maps Enter to its own main action, so before this, Tab to "Cancel" and Enter
+    // in "Restart?" restarted the computer, and Enter on the info sheet's ✕ launched the game.
+    // Only keyboard focus (:focus-visible): a mouse click also focuses a button in Chromium, and
+    // that row must not keep catching Enter after the pad cursor has moved on.
+    // Not for list rows and on-screen keys: they have a cursor of their own, and a row clicked
+    // with the mouse turns :focus-visible at the next arrow key while the cursor moves on.
+    const btn = e.target instanceof HTMLButtonElement ? e.target : null;
+    const ownCursor = btn?.matches("[data-cat], [data-sr], [data-med], .oskkey");
+    if (e.key === "Enter" && btn?.matches(":focus-visible") && !ownCursor && btn.closest('[role="dialog"]')) return;
     // A real <input>/<select> is focused (settings number field, custom-launcher form):
     // let it handle typing/arrows natively; only Enter/Escape blur out of it.
     if (isTyping()) {
@@ -1186,8 +1319,8 @@
     if (arrow || e.key === "Enter" || e.key === "Escape") e.preventDefault();
     // Allow hold-to-repeat for arrows (throttled by navGate); ignore auto-repeat for
     // action keys so holding Enter can't launch a dozen times.
-    if (e.repeat && !arrow) return;
-    if (arrow && !navGate(e.repeat)) return;
+    if (repeat && !arrow) return;
+    if (arrow && !navGate(repeat)) return;
     const ov = topOverlay();
     // "?" opens Help even on top of the list modals (which type their own charsets and never
     // consume it) — but not over the deck/wizard/info/help, which own all their input.
@@ -1240,9 +1373,34 @@
     try {
       const lib = await api.getLibrary();
       allGames = lib.games ?? [];
+      scanned = { raw: JSON.stringify(lib), errors: lib.errors };
       setBootError("library", null);
+      if (lib.errors.length) void awaitLateDrives();
     } catch (e) {
       setBootError("library", `Library error: ${e}`);
+    }
+  }
+  // OmniDeck is in front again: a game may have been installed or removed meanwhile (Big
+  // Picture, another launcher), or a drive with games came up late.
+  let scanned: { raw: string; errors: string[] } | undefined; // the last scan, and the errors of the last good one
+  async function rescanLibrary() {
+    if (!scanned) return;
+    const lib = await api.getLibrary().catch(() => undefined);
+    if (!lib || topOverlay()) return;
+    const raw = JSON.stringify(lib);
+    if (raw === scanned.raw) return;
+    const { games, errors } = takeScan(allGames, scanned.errors, lib);
+    scanned = { raw, errors };
+    const on = items[focus]?.id;
+    allGames = games;
+    const at = items.findIndex((t) => t.id === on); // the cursor stays on its tile
+    if (at >= 0) focusRaw = at;
+  }
+  // Switched on together with the TV, the network or a slow drive can be later than OmniDeck.
+  async function awaitLateDrives() {
+    for (let i = 0; i < 6 && scanned?.errors.length; i++) {
+      await new Promise((r) => setTimeout(r, 20_000));
+      await rescanLibrary();
     }
   }
   /** Re-run the boot loaders that are currently in an error state (the panel's Retry). */
@@ -1288,8 +1446,17 @@
   });
 
   onMount(() => {
+    window.addEventListener("keydown", noteKeyDown, true);
+    window.addEventListener("keyup", noteKeyUp, true);
+    window.addEventListener("focus", rescanLibrary);
     window.addEventListener("keydown", onKey);
+    window.addEventListener("blur", keysElsewhere);
     window.addEventListener("blur", holdStop);
+    const front = () => { inFront = document.hasFocus() && !document.hidden; };
+    front();
+    window.addEventListener("focus", front);
+    window.addEventListener("blur", front);
+    document.addEventListener("visibilitychange", front);
     const formatter = new Intl.DateTimeFormat([], { hour: "2-digit", minute: "2-digit" });
     const tick = () => { clock = formatter.format(new Date()); };
     tick();
@@ -1308,10 +1475,17 @@
       nowList = nowList.filter((x) => x.id !== id);
       // Keep the overview honest if an app dies. Even with no cards left, keep Home visible;
       // dismissal remains explicit and can restore a leaderless stopped survivor if needed.
-      if (deckOpen) api.deckList().then((a) => { deckApps = a; deckFocus = clamp(deckFocus, 0, a.length); }).catch(() => {});
+      // The selection stays on the same app (FE-5), not on whatever card took its slot.
+      if (deckOpen) api.deckList().then((a) => {
+        const sel = deckFocus > 0 ? deckApps[deckFocus - 1]?.group : undefined;
+        const i = sel === undefined ? -1 : a.findIndex((x) => x.group === sel);
+        deckApps = a;
+        deckFocus = i >= 0 ? i + 1 : clamp(deckFocus, 0, a.length);
+      }).catch(() => {});
     }).then((u) => off.push(u));
     // A tap dismisses an open overview, otherwise toggles Home / last owned app.
     api.onGuideTap(() => {
+      if (overviewCovered()) deckOpen = false;
       if (deckOpen) closeDeck();
       else if (!deckBusy) api.switchApp().then((target) => {
         if (target === "home") goHome();
@@ -1320,7 +1494,7 @@
         else if (target === "unchanged") reportError("Couldn't switch app", "No supported app could be brought to the foreground.");
       }).catch((e) => reportError("Couldn't switch app", e));
     }).then((u) => off.push(u));
-    api.onGuideHold(() => { if (!deckOpen) openDeck(); }).then((u) => off.push(u));
+    api.onGuideHold(() => { if (overviewCovered()) deckOpen = false; openDeck(); }).then((u) => off.push(u));
     // The on-screen keyboard over an app: only its pictures come from here (keyboard.rs).
     api.onKeyboardDraw((e) => {
       const look = { accent, font: getComputedStyle(document.querySelector("main")!).fontFamily };
@@ -1339,7 +1513,20 @@
     api.onGamepad((e) => {
       const p = e.payload;
       // A press on a blanked screen only wakes it; it must not launch the tile underneath.
-      if (padWake() && p.kind !== "button_released") return;
+      if (padWake() && p.kind !== "button_released") {
+        if (p.kind === "axis_changed") stickWoke.set(p.code, { last: Math.abs(p.value), at: performance.now() });
+        return;
+      }
+      // A stick push sends a run of axis events: only the first one woke the screen, and the next
+      // moved the cursor (FE-24). That axis is ignored until it has rested near the middle for
+      // 150 ms; the event after that rest is a new push and counts. A resting stick sends nothing,
+      // so the rest is read from the event before.
+      const woke = p.kind === "axis_changed" ? stickWoke.get(p.code) : undefined;
+      if (woke) {
+        const now = performance.now();
+        if (woke.last < 0.25 && now - woke.at >= 150) stickWoke.delete(p.code);
+        else { woke.last = Math.abs(p.value); woke.at = now; return; }
+      }
       if (p.kind === "disconnected") { holdStop(); return; } // no release follows: a held direction would repeat forever
       if (p.kind === "button_pressed") {
         const ov = topOverlay();
@@ -1382,8 +1569,15 @@
     }).then((u) => off.push(u));
 
     return () => {
+      window.removeEventListener("keydown", noteKeyDown, true);
+      window.removeEventListener("keyup", noteKeyUp, true);
+      window.removeEventListener("focus", rescanLibrary);
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener("blur", keysElsewhere);
       window.removeEventListener("blur", holdStop);
+      window.removeEventListener("focus", front);
+      window.removeEventListener("blur", front);
+      document.removeEventListener("visibilitychange", front);
       clearInterval(clockTimer);
       clearTimeout(toastErrTimer);
       clearTimeout(bgTimer);
@@ -1415,9 +1609,13 @@
         .catch((e) => { if (seq === bgSeq) bgImageUrl = ""; console.debug("[omnideck] bg image load failed", e); });
     } else { bgImageUrl = ""; }
   });
-  // Ambient pad follows its settings; idempotent, so this is safe to run on every change.
+  // Ambient pad follows its settings; idempotent, so this is safe to run on every change. It is
+  // music for the menu only: it played on under every game and film (FE-15), so it also needs
+  // OmniDeck in front (an app in front takes the window's focus) and no player playing.
+  let inFront = $state(true);
   $effect(() => {
-    ambientApply(cfg?.settings?.ambient ?? false, cfg?.settings?.ambient_volume ?? 0.35);
+    const on = (cfg?.settings?.ambient ?? false) && inFront && media?.status !== "Playing";
+    ambientApply(on, cfg?.settings?.ambient_volume ?? 0.35);
   });
   // fetch the current web-search provider's favicon (shown on the search "web" row)
   let provSeq = 0;
@@ -1468,8 +1666,12 @@
             {#if s.type === "header"}
               <div class="xitem xshead" aria-hidden="true"><span class="xthumb settings hollow"></span><span class="xsheadlbl">{s.label}</span></div>
             {:else}
-            <button class="xitem near" class:focused={i === focus} class:editing={settingsEditing && i === focus && (s.type === "num" || s.type === "text")}
-              onclick={() => settingRowClick(s, i)}>
+            {@const editingHere = settingsEditing && i === focus && (s.type === "num" || s.type === "text")}
+            <!-- The row being edited is not a <button> (FE-11): its text field sits inside, and Space
+                 in a field inside a button activates the button, which closed the editor at the
+                 first space of "My Pictures" and ran the rest of the typing as shortcuts. -->
+            <svelte:element this={editingHere ? "div" : "button"} class="xitem near" class:focused={i === focus} class:editing={editingHere}
+              role={editingHere ? "group" : undefined} onclick={editingHere ? undefined : () => settingRowClick(s, i)}>
               <span class="xthumb settings"><Icon name={settingIcons[s.key] ?? (s.type === "action" ? "chevron" : "sliders")} /></span>
               <span class="xname">{s.label}
                 {#if s.type === "num" && settingsEditing && i === focus}
@@ -1487,7 +1689,7 @@
                 {#if s.key === "accent"}<span class="swatch" style="background:{accent}"></span><input class="cwheel" type="color" value={accent} oninput={onAccentColor} onclick={(e) => e.stopPropagation()} />{/if}
                 {#if s.key === "bgcolor"}<span class="swatch" style="background:{cfg?.settings?.background_color ?? '#05070b'}"></span><input class="cwheel" type="color" value={cfg?.settings?.background_color ?? '#05070b'} oninput={onBgColor} onclick={(e) => e.stopPropagation()} />{/if}
               </span>
-            </button>
+            </svelte:element>
             {/if}
           {/each}
         </div>
@@ -1543,7 +1745,7 @@
       {appIcons}
       {iconBg}
       engineIcon={searchEngineIcon}
-      onfocus={(i) => (searchFocusRaw = i)}
+      onfocus={searchPick}
       onactivate={searchActivate}
       onwebsearch={webSearch}
       onoskfocus={(i) => (oskFocus = i)}
@@ -1582,7 +1784,7 @@
       depth={mediaNav.stack.length}
       onfocus={(i) => (mediaNav.focus = i)}
       onactivate={() => mediaNav.activate()}
-      onclose={() => (mediaNav.open = false)}
+      onclose={() => mediaNav.close()}
     />
   {/if}
 
@@ -1607,7 +1809,7 @@
             onclick={() => { npSel = a.label; a.run(); }} onmouseenter={() => (npSel = a.label)}><Icon name={a.icon} /></button>
         {/each}
       </div>
-      <p class="np-t-hint">{#if npActions.length}{npActions[npFocus]?.label ?? ""} · A activate · {/if}B close</p>
+      <p class="np-t-hint">{#if npActions.length}{npActions[npFocus]?.label ?? ""} · A activate · {/if}{#if nowCards.length > 1}↑↓ other card · {/if}B close</p>
     </section>
   {/if}
 
@@ -1645,9 +1847,12 @@
           <dt>Source</dt><dd>{appSource(infoTile.app)}</dd>
         </dl>
         <div class="confirm-btns">
-          <button class="cbtn danger padfocus" onclick={infoLaunch}>▶ Launch</button>
+          <button class="cbtn danger" class:padfocus={infoFocus === 0} onmouseenter={() => (infoFocus = 0)} onclick={infoLaunch}>▶ Launch</button>
+          {#if infoCanRemove}
+            <button class="cbtn" class:padfocus={infoFocus === 1} onmouseenter={() => (infoFocus = 1)} onclick={infoRemove}>Remove</button>
+          {/if}
         </div>
-        <p class="phint">✕ launch · ◯ close</p>
+        <p class="phint">{infoCanRemove ? "←→ select · ✕ choose" : "✕ launch"} · ◯ close</p>
       {/if}
     </Modal>
   {/if}
@@ -1668,17 +1873,24 @@
   {/if}
 
   {#if confirmAct}
-    <Modal labelledby="dlg-confirm" backdropLabel="Cancel" showClose={false} onclose={() => (confirmAct = null)}>
+    <Modal labelledby="dlg-confirm" backdropLabel="Cancel" showClose={false} onclose={cancelConfirm}>
+      {#if confirmAct.busy}
+      <h2 id="dlg-confirm">{confirmAct.label}</h2>
+      <p class="wlead" role="status">{#if inSession && confirmAct.open?.length}Closing <b>{confirmAct.open.join(", ")}</b> first…{:else}One moment…{/if}</p>
+      {:else}
       <h2 id="dlg-confirm">{confirmAct.label}?</h2>
       <p class="wlead">
-        {#if confirmAct.key === "exit"}This will close OmniDeck{inSession ? " and end the session" : ""}.
+        {#if confirmAct.key === "remove"}The tile goes away. The program itself stays installed.
+        {:else if confirmAct.key === "exit"}This will close OmniDeck{inSession ? " and end the session" : ""}.
         {:else}This will {confirmAct.key === "reboot" ? "restart" : "shut down"} the computer.{/if}
       </p>
+      {#if confirmAct.open?.length}<p class="wlead">Still open: <b>{confirmAct.open.join(", ")}</b>. {inSession ? "OmniDeck closes this first, but what" : "What"} is not saved may be lost.</p>{/if}
       <div class="confirm-btns">
-        <button class="cbtn" onclick={() => (confirmAct = null)}>Cancel</button>
+        <button class="cbtn" onclick={cancelConfirm}>Cancel</button>
         <button class="cbtn danger" onclick={doConfirm}>{confirmAct.label}</button>
       </div>
       <p class="phint">Enter/✕ confirm · Esc/◯ cancel</p>
+      {/if}
     </Modal>
   {/if}
 

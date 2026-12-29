@@ -138,6 +138,46 @@ test("pad release and loss of focus stop repeat", async ({ page }) => {
   await expect(page.locator(".xitem.focused")).toContainText("Deep Rock Galactic");
 });
 
+test("the first Enter after an app had the focus counts, and holding Enter launches once", async ({ page }) => {
+  await page.clock.install();
+  await boot(page);
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  const launches = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c.startsWith("launch_")).length);
+  const enter = (type: string, repeat = false) => page.evaluate(([type, repeat]) => {
+    document.body.dispatchEvent(new KeyboardEvent(type as string, { key: "Enter", code: "Enter", repeat: repeat as boolean, bubbles: true, cancelable: true }));
+  }, [type, repeat] as const);
+  await enter("keydown");
+  await expect.poll(launches).toBe(1);
+  await page.clock.runFor(2000); // past the one-launch-at-a-time pause
+  await enter("keydown", true); // still held
+  expect(await launches()).toBe(1);
+  // The app takes the focus and gets the release. WebKit then calls the next press a repeat.
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await enter("keydown", true);
+  await expect.poll(launches).toBe(2);
+  await page.clock.runFor(2000);
+  await enter("keydown", true);
+  expect(await launches()).toBe(2);
+});
+
+test("holding the key that wakes the screensaver launches nothing", async ({ page }) => {
+  await page.clock.install();
+  const { config } = defaultBackend();
+  Object.assign(config.screensaver, { enabled: true, idle_dim_secs: 1, ken_burns_secs: 2, blank_secs: 3 });
+  await boot(page, { config });
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 5000));
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await page.clock.runFor(5000);
+  await expect(page.getByTestId("screensaver")).toHaveClass(/s-blank/);
+  for (const repeat of [false, true, true]) {
+    await page.evaluate((repeat) => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", repeat, bubbles: true, cancelable: true }));
+    }, repeat);
+  }
+  await expect(page.getByTestId("screensaver")).toHaveCount(0);
+  expect(await page.evaluate(() => window.__omnideckMock.calls.filter((c) => c.startsWith("launch_")).length)).toBe(0);
+});
+
 test("coming back from a game wakes a blanked deck, and a waking press only wakes", async ({ page }) => {
   await page.clock.install();
   const { config } = defaultBackend();
@@ -176,6 +216,24 @@ test("Guide on Home with no app open is not an error", async ({ page }) => {
   await expect(page.locator(".toast")).toHaveCount(0); // and it goes away by itself
 });
 
+test("Guide in an app that came up over the overview is meant for the app", async ({ page }) => {
+  await boot(page, { inSession: true, liveApps: LIVE_APPS, switchResult: "home" });
+  const calls = (name: string) => page.evaluate((n) => window.__omnideckMock.calls.filter((c) => c === n).length, name);
+  const front = (deck: boolean) => page.evaluate((d) => { document.hasFocus = () => d; }, deck);
+  await emit(page, "guide-hold", null);
+  await expect(page.locator("section.deck")).toBeVisible();
+  await front(false); // the app that was still loading
+  await emit(page, "guide-hold", null);
+  await expect.poll(() => calls("deck_open")).toBe(2);
+  await front(true);
+  await expect(page.locator("section.deck")).toBeVisible();
+  await front(false);
+  await emit(page, "guide-tap", null);
+  await expect.poll(() => calls("switch_app")).toBe(1);
+  await expect(page.locator("section.deck")).toHaveCount(0);
+  expect(await calls("deck_cancel")).toBe(0);
+});
+
 test("Guide reports an open app that would not come forward", async ({ page }) => {
   await boot(page, { inSession: true, switchResult: "unchanged" });
   await emit(page, "guide-tap", null);
@@ -189,6 +247,7 @@ test("a double press on Power does not exit", async ({ page }) => {
   await page.getByRole("button", { name: "Power menu" }).click();
   await press("South");
   await expect(page.getByRole("dialog")).toContainText("Log out?");
+  await expect(page.getByRole("dialog")).not.toContainText("Still open");
   expect(await quits()).toBe(0);
   await press("East");
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -218,6 +277,30 @@ test("the page draws the on-screen keyboard at the size it is asked for", async 
   expect(lit.slice(0, 2)).toEqual([400, 50]);
   expect([plain[5], lit[5]]).toEqual([255, 255]); // nothing of the app shows through a key
   expect(lit.slice(2, 5)).not.toEqual(plain.slice(2, 5));
+});
+
+test("the question before logging out names what is still open", async ({ page }) => {
+  await boot(page, { liveApps: LIVE_APPS });
+  await page.getByRole("button", { name: "Power menu" }).click();
+  await emit(page, "gamepad-event", { kind: "button_pressed", code: "South" });
+  await expect(page.getByRole("dialog")).toContainText("Still open: ELDEN RING, Spotify. What is not saved");
+});
+
+test("logging out closes what is open first, and says so until it is done", async ({ page }) => {
+  await boot(page, { inSession: true, liveApps: LIVE_APPS, sessionEnd: { after: 1000, error: "denied" } });
+  const press = (code: string) => emit(page, "gamepad-event", { kind: "button_pressed", code });
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "Power menu" }).click();
+  await press("South");
+  await expect(dialog).toContainText("Still open: ELDEN RING, Spotify. OmniDeck closes this first");
+  await press("South");
+  await expect(dialog).toContainText("Closing ELDEN RING, Spotify first");
+  await press("South");
+  await press("East");
+  await expect(dialog).toBeVisible();
+  expect(await page.evaluate(() => window.__omnideckMock.calls.filter((c) => c === "quit").length)).toBe(1);
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator(".toast.err")).toContainText("Couldn't exit");
 });
 
 test("a pad that disconnects while held, or opens Now Playing, stops the repeat", async ({ page }) => {
@@ -398,6 +481,19 @@ test.describe("media library", () => {
     await expect(page.locator("#dlg-media")).toHaveText("TV Shows");
     await shot(page, "13-media-tv-shows");
   });
+});
+
+test("the Media Library tile can be pinned to Home and opened from there (XF-15)", async ({ page }) => {
+  await boot(page);
+  await page.keyboard.press("h");
+  await nav(page, "ArrowRight", 2); // Home -> Games -> Movies & TV: the Media Library tile is first
+  await expect(page.locator(".xitem.focused .xname")).toHaveText("Media Library");
+  await page.keyboard.press("f");
+  await page.keyboard.press("h");
+  const tile = page.locator(".xitem .xname", { hasText: "Media Library" });
+  await expect(tile).toHaveCount(1);
+  await tile.click();
+  await expect(page.locator("#dlg-media")).toBeVisible();
 });
 
 test.describe("overlays", () => {

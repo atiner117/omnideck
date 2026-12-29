@@ -5,7 +5,7 @@ use crate::{apps, capability, config, icons, library, mpris, steamgriddb, watchd
 
 /// System power actions (logind handles auth for the active local session, no sudo needed).
 #[tauri::command]
-pub fn power_action(action: String) -> Result<(), String> {
+pub async fn power_action(action: String) -> Result<(), String> {
     let verb = match action.as_str() {
         "suspend" => "suspend",
         "reboot" => "reboot",
@@ -14,12 +14,16 @@ pub fn power_action(action: String) -> Result<(), String> {
     };
     // `.status()` (not `.spawn()`): wait for systemctl's exit so a polkit denial — it execs,
     // prints to stderr, then exits non-zero *after* logind decides — surfaces as Err (the UI
-    // toasts it) instead of resolving Ok the instant fork+exec succeeds. systemctl returns
-    // promptly once logind accepts the request, so blocking here is fine.
-    let status = std::process::Command::new("systemctl")
-        .arg(verb)
-        .status()
-        .map_err(|e| e.to_string())?;
+    // toasts it) instead of resolving Ok the instant fork+exec succeeds. Started from a text
+    // console it would ask for a password there, behind the picture, and wait for good.
+    if verb != "suspend" && logind_allows(verb).await {
+        blocking(watchdog::close_everything).await?;
+    }
+    let status = blocking(move || {
+        std::process::Command::new("systemctl").args(["--no-ask-password", verb]).status()
+    })
+    .await?
+    .map_err(|e| e.to_string())?;
     if status.success() {
         return Ok(());
     }
@@ -28,6 +32,21 @@ pub fn power_action(action: String) -> Result<(), String> {
         "`systemctl {verb}` was denied (exit {code}). In a display-manager session this is \
          usually polkit: the session may not be an active local seat."
     ))
+}
+
+/// Would `systemctl reboot` / `systemctl poweroff` go through? If not, or if logind does not
+/// answer, nothing may be closed for it.
+async fn logind_allows(verb: &str) -> bool {
+    let method = if verb == "reboot" { "CanReboot" } else { "CanPowerOff" };
+    let ask = async {
+        let reply = zbus::Connection::system().await?.call_method(
+            Some("org.freedesktop.login1"), "/org/freedesktop/login1", Some("org.freedesktop.login1.Manager"), method, &(),
+        ).await?;
+        reply.body().deserialize::<String>()
+    };
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(3), ask).await;
+    tracing::info!("logind: {method}: {answer:?}");
+    matches!(answer, Ok(Ok(a)) if a == "yes")
 }
 
 /// Run `f` on the blocking pool and await it. Every command whose body does real work
@@ -254,7 +273,23 @@ fn sniff_matches(mime: &str, bytes: &[u8]) -> bool {
 #[tauri::command]
 pub async fn launch_game(app: tauri::AppHandle, appid: String, name: Option<String>, id: Option<String>) -> Result<(), String> {
     crate::switcher::cancel_home_guard().await;
+    // Running behind Home: its tile brings it back, like the tile of any open app.
+    let running = appid.clone();
+    if blocking(move || crate::switcher::show_steam_game(&running)).await.unwrap_or(false) {
+        end_repeat_card(app, id);
+        return Ok(());
+    }
     launch_game_now(app, appid, name, id)
+}
+
+/// The page adds a "running" card for every launch. When the launch only brought an open app or
+/// game to the front, end that card once the page has it; the card of the running one stays.
+fn end_repeat_card(app: tauri::AppHandle, id: Option<String>) {
+    let Some(id) = id else { return };
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let _ = tauri::Emitter::emit(&app, "app-exited", id);
+    });
 }
 
 fn launch_game_now(app: tauri::AppHandle, appid: String, name: Option<String>, id: Option<String>) -> Result<(), String> {
@@ -266,17 +301,18 @@ fn launch_game_now(app: tauri::AppHandle, appid: String, name: Option<String>, i
     // Already launching/running: don't ask Steam again (it would only pop "already
     // running" and re-raise the game mid-load). Re-emit app-launched so the UI lands on
     // "now playing" either way.
-    let Some(guard) = watchdog::SteamWatchGuard::claim(&appid) else {
+    let Some(guard) = watchdog::SteamWatchGuard::claim(&appid, &label, id.as_deref()) else {
         tracing::info!("launch_game: '{label}' already launching/running — ignoring repeat");
         let _ = app.emit("app-launched", label);
+        end_repeat_card(app, id);
         return Ok(());
     };
     // Steam's URI handler returns immediately, so the running game has no child handle
     // here; watch_steam_game polls for the game's reaper process to detect start/exit.
-    std::process::Command::new("steam")
-        .arg(format!("steam://rungameid/{appid}"))
-        .spawn()
-        .map_err(|e| spawn_error("steam", &e))?;
+    // When Steam isn't open yet, this very process becomes Steam.
+    let mut steam = std::process::Command::new("steam");
+    steam.arg(format!("steam://rungameid/{appid}"));
+    crate::proc::spawn_lasting(steam).map_err(|e| spawn_error("steam", &e))?;
     let _ = app.emit("app-launched", label.clone());
     watchdog::watch_steam_game(app, appid, label, id, guard);
     Ok(())
@@ -350,6 +386,12 @@ pub async fn restore_config(src: String) -> Result<config::Config, String> {
 #[tauri::command]
 pub async fn check_update(force: bool) -> Result<crate::update::UpdateInfo, String> {
     crate::update::check(force).await
+}
+
+/// An error of the page that nothing caught (src/lib/pageErrors.ts).
+#[tauri::command]
+pub fn page_error(message: String) {
+    tracing::error!("page: {}", message.chars().take(1500).collect::<String>());
 }
 
 /// Prepare the custom wallpaper: a display-sized, cached copy served over `omnideck://`
@@ -472,7 +514,14 @@ fn media_play_blocking(
     let prefer_mpv = ms.kind.is_empty() || ms.prefer_mpv; // adopted-pairing default: mpv
     let has_mpv = apps::has_bin("mpv");
     let has_client = apps::has_bin("jellyfinmediaplayer");
-    let exec: Vec<String> = if has_mpv && (prefer_mpv || !has_client) {
+    // Per-LAUNCH number, not per item (same fix launchTile got): replaying an item while
+    // an earlier instance is still alive must not share an exit key or a control socket.
+    static MEDIA_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = MEDIA_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let use_mpv = has_mpv && (prefer_mpv || !has_client);
+    // jellyfinmediaplayer is a Jellyfin client and reports for itself; only mpv needs us.
+    let report_sock = if use_mpv { crate::media_server::mpv_ipc_path(seq) } else { None };
+    let exec: Vec<String> = if use_mpv {
         let mut exec = vec!["mpv".to_string()];
         // Resolve the session's real refresh rate once and reuse it for both the CLI
         // override and the auto-profile tier (avoids a second X11/RandR round-trip).
@@ -525,6 +574,12 @@ fn media_play_blocking(
         }
         // The login is in a private file, not in the URL or on this command line.
         exec.push(format!("--include={}", srv.mpv_login_file()?.display()));
+        // The control socket the playback reporter reads the position from (Jellyfin keeps a
+        // resume point only from what a client reports). After every config include, so a
+        // profile's own `input-ipc-server` can't take it away.
+        if let Some(sock) = &report_sock {
+            exec.push(format!("--input-ipc-server={}", sock.display()));
+        }
         exec.push(srv.stream_url(&id));
         exec
     } else if has_client {
@@ -532,17 +587,15 @@ fn media_play_blocking(
     } else {
         return Err("neither mpv nor jellyfinmediaplayer is installed".into());
     };
-    // Per-LAUNCH exit key, not per item (same fix launchTile got): replaying an item while
-    // an earlier instance is still alive must not share a key, or the first exit clears the
-    // survivor's Now Playing card. Returned so the frontend keys its card identically.
-    static MEDIA_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let key = format!(
-        "media-{id}#{}",
-        MEDIA_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    );
+    // The exit key shares the launch number, or the first exit of two plays of one item
+    // clears the survivor's Now Playing card. Returned so the frontend keys its card identically.
+    let key = format!("media-{id}#{seq}");
     // Through the normal launch path: own process group + watch_child, so the Guide
     // button, the switcher, and the Now Playing card treat playback like any launched app.
     launch_command_blocking(app, exec, Some(name), Some(key.clone()))?;
+    if let Some(sock) = report_sock {
+        srv.report_playback(id, sock, crate::media_server::PROGRESS_EVERY);
+    }
     Ok(key)
 }
 
@@ -603,9 +656,10 @@ pub async fn deck_cancel() -> bool {
 }
 
 /// Current live-app cards without touching window state (e.g. refreshing after one closes).
+/// Async: finding the Steam games among them scans /proc and waits for the X lock.
 #[tauri::command]
-pub fn deck_list() -> Vec<watchdog::LiveApp> {
-    crate::switcher::recent_apps()
+pub async fn deck_list() -> Result<Vec<watchdog::LiveApp>, String> {
+    blocking(crate::switcher::recent_apps).await
 }
 
 /// Choose Home instead of cancelling the overview back to the foreground app.
@@ -614,11 +668,16 @@ pub fn deck_home() {
     crate::switcher::deck_home();
 }
 
-/// Only group ids the watchdog is actually tracking may reach `kill`: the id comes from the
+/// Only group ids the watchdog is actually tracking (or a running Steam game's launch wrapper,
+/// which its card carries) may reach `kill`: the id comes from the
 /// webview, and an arbitrary u32 (or a stale id from a recycled pgid) must not signal
 /// unrelated processes — `kill -TERM -1` would TERM the user's entire session.
 fn known_group(group: u32) -> Result<(), String> {
-    if watchdog::live_groups().contains(&group) { Ok(()) } else { Err("unknown app group".into()) }
+    if watchdog::live_groups().contains(&group) || watchdog::steam_game_of(group).is_some() {
+        Ok(())
+    } else {
+        Err("unknown app group".into())
+    }
 }
 
 /// Bring one app group to the front (deck card selected).
@@ -663,16 +722,12 @@ fn spawn_tracked(
     handoff: Option<watchdog::GameMarker>,
     game: bool,
 ) -> Result<(), String> {
-    if !crate::switcher::show_if_open(id.as_deref(), &exec) {
-        return spawn_new(app, exec, overrides, name, id, handoff, game);
+    if let crate::switcher::Open::Start(thawed) = crate::switcher::show_if_open(id.as_deref(), &exec) {
+        let group = spawn_new(app, exec, overrides, name, id, handoff, game)?;
+        crate::switcher::freeze_again(thawed, group);
+        return Ok(());
     }
-    let Some(id) = id else { return Ok(()) };
-    // The page adds a "running" card for every launch. This one is not a new app, so end it
-    // once the page has it; the card of the running app stays.
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        let _ = tauri::Emitter::emit(&app, "app-exited", id);
-    });
+    end_repeat_card(app, id);
     Ok(())
 }
 
@@ -768,7 +823,7 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
 }
 
 /// Spawn `exec` as its own process-group leader and hand it to the watchdog. `name` empty →
-/// the command name.
+/// the command name. Returns the group.
 fn spawn_new(
     app: tauri::AppHandle,
     exec: Vec<String>,
@@ -777,7 +832,7 @@ fn spawn_new(
     id: Option<String>,
     handoff: Option<watchdog::GameMarker>,
     game: bool,
-) -> Result<(), String> {
+) -> Result<u32, String> {
     let (cmd, args) = exec.split_first().ok_or("empty command")?;
     use std::os::unix::process::CommandExt;
     let mut command = std::process::Command::new(cmd);
@@ -806,10 +861,11 @@ fn spawn_new(
             command.env(k, v);
         }
     }
-    let child = command.spawn().map_err(|e| spawn_error(cmd, &e))?;
+    let child = crate::proc::spawn_lasting(command).map_err(|e| spawn_error(cmd, &e))?;
     let name = if name.is_empty() { cmd.clone() } else { name };
-    watchdog::watch_child(app, child, name, id, handoff, game);
-    Ok(())
+    let group = child.id();
+    watchdog::watch_child(app, child, exec, name, id, handoff, game);
+    Ok(group)
 }
 
 #[tauri::command]
@@ -864,9 +920,10 @@ pub async fn media_control(action: String) -> Result<(), String> {
 }
 
 /// Quit the launcher. In a gamescope session this exits CLIENTCMD, which ends the
-/// session and returns to the display manager.
+/// session and returns to the display manager. What is open is closed first.
 #[tauri::command]
-pub fn quit(app: tauri::AppHandle) {
+pub async fn quit(app: tauri::AppHandle) {
+    let _ = blocking(watchdog::close_everything).await;
     app.exit(0);
 }
 

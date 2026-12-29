@@ -54,6 +54,10 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
     // so persisting them would only let one test leak into the next.
     const accept = () => null;
 
+    // Takes a while, as with apps that are being closed first, or fails.
+    const endSession = () => new Promise((done, fail) =>
+      setTimeout(() => (be.sessionEnd.error ? fail(be.sessionEnd.error) : done(null)), be.sessionEnd.after));
+
     const handlers = {
       // --- boot ---
       get_capability: () => be.capability,
@@ -63,6 +67,7 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       get_catalog: () => be.catalog,
       in_gamescope_session: () => be.inSession,
       check_update: () => be.update,
+      page_error: accept,
 
       // --- art & icons (see the header note on omnideck:// and favicons) ---
       get_art: (a: { path: string }) => be.art[a.path] ?? null,
@@ -80,8 +85,8 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       game_properties: accept,
       close_current_app: () => false,
       switch_app: () => be.switchResult,
-      power_action: accept,
-      quit: accept,
+      power_action: endSession,
+      quit: endSession,
 
       // --- persistence ---
       save_settings: accept,
@@ -106,7 +111,7 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       media_set_played: accept,
 
       // --- deck switcher ---
-      deck_open: () => be.liveApps,
+      deck_open: () => (be.deckOpenMs ? new Promise((r) => setTimeout(() => r(be.liveApps), be.deckOpenMs)) : be.liveApps),
       deck_list: () => be.liveApps,
       deck_show: accept,
       deck_close: accept,
@@ -161,6 +166,8 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       },
       invoke(cmd: string, args?: Record<string, unknown>) {
         calls.push(cmd);
+        const failing = be.failing?.[cmd];
+        if (failing) return Promise.reject(failing);
         const handler = table[cmd];
         if (!handler) {
           // Loud, not silent: a new Tauri command that nobody taught the mock about shows up
