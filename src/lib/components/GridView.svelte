@@ -122,6 +122,9 @@
     opacity: 0.82;
     box-shadow: 0 4px 14px #0007;
     transition: opacity 0.12s, transform 0.12s, box-shadow 0.12s;
+    /* scrollIntoView({ block: "nearest" }) stops at the tile's edge, and the focused tile then
+       grows past it: keep the same room as the padding above (vw, as a margin here takes no %). */
+    scroll-margin: calc(4.5vw / var(--gcols) + 6px);
     /* skip layout/paint for offscreen rows in big libraries */
     content-visibility: auto;
     /* Deliberately no contain-intrinsic-size: a tile's width is definite (a 1fr grid track,

@@ -109,3 +109,30 @@ test("TV calibration and the confirm line grow with a 4K screen", async ({ page 
     expect(sizes[`${k}2160`], `${k}: ${sizes[`${k}1080`]} px at 1080p`).toBeGreaterThanOrEqual(sizes[`${k}1080`] * 2 - 1);
   }
 });
+
+// Found in review: once the Grid scrolls, scrollIntoView({ block: "nearest" }) puts the focused tile at
+// the very edge of the grid, and it grows after that, so the ring was cut off at the bottom or top.
+for (const [w, h] of [[1920, 1080], [3840, 2160]] as const) for (const cols of [5, 8]) {
+  test(`the Grid's focus ring stays whole while it scrolls, ${h}p, ${cols} columns`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    const be = defaultBackend();
+    be.config.appearance.layout = "grid";
+    be.config.settings.grid_columns = cols;
+    await boot(page, { config: be.config });
+    await page.getByRole("button", { name: "Games" }).first().click().catch(() => {});
+    await expect(page.locator(".gtile").nth(10)).toBeAttached();
+    const cut = () => page.locator(".gtile.focused").evaluate((t) => {
+      const r = t.getBoundingClientRect(), c = t.closest(".gwrap")!.getBoundingClientRect();
+      return { top: Math.round(c.top - r.top + 2), bottom: Math.round(r.bottom + 2 - c.bottom) };
+    });
+    const seen: string[] = [];
+    for (const key of ["ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp", "ArrowUp"]) {
+      await page.keyboard.press(key);
+      await page.waitForTimeout(250); // the grow transition
+      if (!(await page.locator(".gtile.focused").count())) break; // left the Grid at its last row
+      const c = await cut();
+      if (c.top > 0 || c.bottom > 0) seen.push(`${key}: ${JSON.stringify(c)}`);
+    }
+    expect(seen).toEqual([]);
+  });
+}
