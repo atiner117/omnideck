@@ -412,8 +412,6 @@ All notable changes to OmniDeck are documented here. Format follows
   start.** They were started from a worker thread that ends when idle, and Linux then ends every
   program that asked to go down with its parent (gamescope's launch helper does). Everything the
   user launches now starts from one thread that lasts as long as OmniDeck.
-- **A Lutris or Heroic game that ends goes back to Home**, also when Guide brought it back before.
-  The launcher's own window came back with the game then, and was in front once the game had gone.
 - **Guide on Home with no app open** no longer shows the red "Couldn't switch app". It says
   "No app is open"; the error is left for an open app that would not come forward.
 - **One `[[apps]]` entry without an `id`** no longer makes the whole `config.toml` unreadable (and
@@ -531,6 +529,9 @@ All notable changes to OmniDeck are documented here. Format follows
 - **Keyboard and mouse**: an idle controller no longer dims the screen under someone typing, and
   the first Enter on Home after an app was open works. It was taken for the auto-repeat of the
   Enter that had opened the app.
+- **A Lutris or Heroic game that ends goes back to Home**, also when Guide brought it back before.
+  The launcher's own window came back with the game then, and was in front once the game had gone.
+  Another game of that launcher, paused behind Home, stays paused after it.
 - **VRR**: a tile without a `category` that shows under Games counts as a game, and if the focus
   watcher loses its X connection VRR is turned back on while it reconnects.
 - **Play/Pause in the Now Playing controls stays Play/Pause**: when the music stopped by itself,

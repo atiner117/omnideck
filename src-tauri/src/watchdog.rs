@@ -728,6 +728,7 @@ fn follow_handoff(marker: &GameMarker, key: &str) {
     }
     crate::sync::lock_or_recover(&HANDOFF, "watchdog.HANDOFF").retain(|(k, _)| k != key);
     tracing::info!("watchdog: handed-off '{key}' exited");
+    crate::switcher::pause_hidden_games();
 }
 
 /// Close every handed-off game being followed. It is asked first (`end_after_grace`), then every
