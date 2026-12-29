@@ -5,6 +5,7 @@
      Row styling comes from the shared modal vocabulary in Modal.svelte; the poster thumb
      is the one media-specific addition (2:3, served via omnideck://). -->
 <script lang="ts">
+  import { pointerMoved } from "./pointer";
   import Modal from "./Modal.svelte";
 
   export type MediaRow = {
@@ -62,11 +63,11 @@
     {#each rows as r, i (`${r.group ?? ""}:${r.id}`)}
       {#if r.group && rows[i - 1]?.group !== r.group}<div class="cgroup">{r.group}</div>{/if}
       <button type="button" class="crow" class:focused={i === focus} data-med={i}
-        onmouseenter={() => onfocus(i)} onclick={() => { onfocus(i); onactivate(); }}>
+        onmousemove={(e) => pointerMoved(e) && onfocus(i)} onclick={() => { onfocus(i); onactivate(); }}>
         <span class="mposter">{#if posters[r.id]}<img src={posters[r.id]} alt="" loading="lazy" />{:else}{r.browse ? "📁" : "🎬"}{/if}</span>
         <span class="cname">{r.name}</span>
-        <!-- Always rendered: .cstate reserves min-width 72px, so a conditional span would
-             shift the sub-label ~86px left the moment the ✓ toggles on the focused row. -->
+        <!-- Always rendered: .cstate reserves min-width 3em, so a conditional span would
+             shift the sub-label left the moment the ✓ toggles on the focused row. -->
         {#if r.played}<span class="cstate on" role="img" aria-label="watched">✓</span>{:else}<span class="cstate" aria-hidden="true"></span>{/if}
         <span class="ccat">{r.sub}</span>
       </button>
@@ -77,6 +78,6 @@
 
 <style>
   /* Poster thumb: 2:3 like real box art (the shared .cicon is square, built for icons). */
-  .mposter { width: 44px; height: 66px; border-radius: 7px; flex: 0 0 auto; overflow: hidden; display: grid; place-items: center; font-size: 20px; background: #22304a; }
+  .mposter { font-size: 1em; width: 1.85em; height: 2.75em; border-radius: .3em; flex: 0 0 auto; overflow: hidden; display: grid; place-items: center; background: #22304a; }
   .mposter img { width: 100%; height: 100%; object-fit: cover; }
 </style>

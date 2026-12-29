@@ -317,10 +317,9 @@ describe("sound", () => {
     expect(blipped).not.toHaveBeenCalled();
   });
 
-  it("the volume row appears only on a Custom volume, and previews each nudge", () => {
-    expect(vis(vol, settings({ sound: true, sound_volume: 0.6 }))).toBe(false);
-    expect(vis(vol, settings({ sound: true, sound_volume: 0.5 }))).toBe(true);
-    expect(vis(vol, settings({ sound: false, sound_volume: 0.5 }))).toBe(false); // reads "Off"
+  it("the volume row stays put on every value, and previews each nudge", () => {
+    // FE-3: it used to vanish on a preset (0.3, 0.6, 1.0) while being adjusted, under the cursor.
+    for (const v of [0, 0.3, 0.5, 0.6, 1]) expect(vis(vol, settings({ sound: v > 0, sound_volume: v }))).toBe(true);
     vol.adjusted?.();
     expect(blipped).toHaveBeenCalledTimes(1);
   });

@@ -107,11 +107,11 @@
     display: flex; align-items: center; gap: calc(0.9rem * var(--scale, 1));
     flex: 0 0 auto;
     border: 0; background: none; text-align: left; cursor: pointer;
-    padding: calc(0.35rem * var(--scale, 1)) 12px;
+    padding: calc(max(.35rem, .52vh) * var(--scale, 1)) 12px;
     border-radius: 12px;
-    /* Design tokens with the original dark palette as fallback: identical standalone,
-       theme-following once tokens.css (#41) defines them (Light-theme readability). */
-    color: var(--text, #c2cbdb); opacity: 0.72;
+    /* Theme tokens (FE-12): the names used here before (--text, --text-bright, --surface-3)
+       were defined nowhere, so the dark fallbacks always applied and Light was unreadable. */
+    color: var(--text-soft); opacity: 0.72;
     transition: opacity 0.12s, background 0.12s, transform 0.12s;
     content-visibility: auto;
     /* Placeholder for the rows content-visibility skips. NOTE this is a CONTENT-box height —
@@ -123,40 +123,41 @@
        Measured over a 500-row library against a fully-laid-out control, this lands the scroll
        extent within 1.6% in both engines (the flat 64px it replaced: 4.4%). The residual is
        the text column out-growing the thumb by a couple of px at TV widths, where its clamps
-       max out — not worth a fitted constant that would drift at other viewport widths. */
-    contain-intrinsic-size: auto calc(2.6rem * var(--scale, 1));
+       max out — not worth a fitted constant that would drift at other viewport widths.
+       Sizes follow the screen height past 1080p (they used to stop there: 22 px details at 4K). */
+    contain-intrinsic-size: auto calc(max(2.6rem, 3.85vh) * var(--scale, 1));
   }
   .lrow.focused {
-    opacity: 1; color: var(--text-bright, #eef2f8);
+    opacity: 1; color: var(--text-soft);
     /* text-tinted wash ≈ the old #ffffff10 on dark, stays visible on light surfaces */
-    background: color-mix(in srgb, var(--text, #ffffff) 6%, transparent);
+    background: color-mix(in srgb, var(--text-soft) 6%, transparent);
     box-shadow: inset 0 0 0 2px var(--accent); /* the rail's accent ring, row-shaped */
     transform: translateX(6px);
   }
   .lrow:hover { opacity: 1; }
   .lthumb {
-    width: calc(2.6rem * var(--scale, 1)); height: calc(2.6rem * var(--scale, 1));
+    width: calc(max(2.6rem, 3.85vh) * var(--scale, 1)); height: calc(max(2.6rem, 3.85vh) * var(--scale, 1));
     border-radius: 9px; flex: 0 0 auto; overflow: hidden;
     display: grid; place-items: center;
-    background: var(--surface-3, #1a2233); box-shadow: 0 4px 14px #0007;
+    background: var(--surface-card); box-shadow: 0 4px 14px #0007;
   }
   .lthumb img { width: 100%; height: 100%; object-fit: cover; }
   .lthumb img.appicon { object-fit: contain; padding: 16%; box-sizing: border-box; }
-  .lthumb { font-size: calc(.95rem * var(--scale, 1)); }
+  .lthumb { font-size: calc(max(.95rem, 1.41vh) * var(--scale, 1)); }
   .lmain { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
   .lname {
-    font-size: calc(clamp(14px, 1.4vw, 20px) * var(--scale, 1)); font-weight: 600;
+    font-size: calc(max(14px, min(1.85vh, 1.04vw)) * var(--scale, 1)); font-weight: 600;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .lrow.focused .lname { font-weight: 800; }
   .lfav { font-size: 0.8em; margin-left: 8px; color: #ffd27d; }
   .ldetail {
-    color: var(--text-muted, #8a96ab); font-size: calc(clamp(11px, 1vw, 14px) * var(--scale, 1));
+    color: var(--text-muted, #8a96ab); font-size: calc(max(11px, min(1.3vh, .73vw)) * var(--scale, 1));
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .lwhen {
     flex: 0 0 auto; color: var(--text-muted, #8a96ab); font-variant-numeric: tabular-nums;
-    font-size: calc(clamp(11px, 1vw, 14px) * var(--scale, 1));
+    font-size: calc(max(11px, min(1.3vh, .73vw)) * var(--scale, 1));
   }
   .lrow:focus { outline: none; }
   .lrow:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
