@@ -1201,7 +1201,7 @@ mod tests {
     }
 
     // A real /proc/<pid>/cmdline of Steam's launch wrapper (r2d2, 2026-09-13).
-    const REAPER: &[u8] = b"/home/me/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=2552450 -- /mnt/games/Steam/steamapps/common/SteamLinuxRuntime_4/_v2-entry-point ";
+    const REAPER: &[u8] = b"/home/me/.local/share/Steam/ubuntu12_32/reaper\0SteamLaunch\0AppId=2552450\0--\0/mnt/games/Steam/steamapps/common/SteamLinuxRuntime_4/_v2-entry-point\0";
 
     #[test]
     fn reaper_cmdline_matches_exact_appid_only() {
@@ -1209,15 +1209,15 @@ mod tests {
         assert!(!cmdline_is_steam_launch(REAPER, "255245")); // prefix
         assert!(!cmdline_is_steam_launch(REAPER, "25524500")); // longer
         // The game binary itself is not the reaper.
-        assert!(!cmdline_is_steam_launch(b"/games/KH3.exe -AppId=2552450 ", "2552450"));
+        assert!(!cmdline_is_steam_launch(b"/games/KH3.exe\0-AppId=2552450\0", "2552450"));
         // SteamLaunch with nothing after it must not panic or match.
-        assert!(!cmdline_is_steam_launch(b"reaper SteamLaunch ", "2552450"));
+        assert!(!cmdline_is_steam_launch(b"reaper\0SteamLaunch\0", "2552450"));
         // Steam's pre-launch install-script evaluator: same reaper, extra Install=1 token.
         assert!(!cmdline_is_steam_launch(
-            b"reaper SteamLaunch AppId=2552450 Install=1 -- /x/iscriptevaluator.exe ",
+            b"reaper\0SteamLaunch\0AppId=2552450\0Install=1\0--\0/x/iscriptevaluator.exe\0",
             "2552450"
         ));
-        assert!(cmdline_is_steam_launch(b"reaper SteamLaunch AppId=2552450 -- /x/game.exe ", "2552450"));
+        assert!(cmdline_is_steam_launch(b"reaper\0SteamLaunch\0AppId=2552450\0--\0/x/game.exe\0", "2552450"));
         assert!(!cmdline_is_steam_launch(b"", "2552450"));
     }
 

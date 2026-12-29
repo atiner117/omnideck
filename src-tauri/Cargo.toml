@@ -5,6 +5,7 @@ description = "A 10-foot, controller-first media & game launcher for Linux."
 authors = ["OmniDeck contributors"]
 license = "GPL-3.0-or-later"
 edition = "2021"
+rust-version = "1.89"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 

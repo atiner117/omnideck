@@ -11,3 +11,25 @@ post_install() {
     automatically. Requires the optional dependency: gamescope.
 MSG
 }
+
+# The files install-session.sh made. They belong to no package.
+_session_files() {
+  local f
+  for f in /usr/local/bin/omnideck-session /usr/local/bin/omnideck-session-child \
+    /usr/local/share/wayland-sessions/omnideck.desktop /usr/share/wayland-sessions/omnideck.desktop; do
+    if [ -e "$f" ] || [ -L "$f" ]; then printf ' %s' "$f"; fi
+  done
+}
+
+post_upgrade() {
+  [ -n "$(_session_files)" ] || return 0
+  echo '==> To update the "OmniDeck" login session too, run /usr/share/omnideck/install-session.sh again.'
+}
+
+post_remove() {
+  local files
+  files="$(_session_files)"
+  [ -n "$files" ] || return 0
+  echo '==> "OmniDeck" is still on the login screen and no longer starts. To remove it:'
+  echo "    sudo rm$files"
+}
