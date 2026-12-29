@@ -770,6 +770,14 @@ pub(crate) fn launch_command_blocking(app: tauri::AppHandle, exec: Vec<String>, 
     launch_command_now(app, exec, name, id)
 }
 
+/// The appid of the Steam game that `exec` starts, if that is all it does. Not a "non-Steam game":
+/// its number is longer, and Steam's launch wrapper does not carry it.
+fn steam_game_in(exec: &[String]) -> Option<&str> {
+    let [cmd, uri] = exec else { return None };
+    let appid = uri.strip_prefix("steam://rungameid/")?;
+    (cmd.rsplit('/').next() == Some("steam") && valid_appid(appid)).then_some(appid)
+}
+
 fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<String>, id: Option<String>) -> Result<(), String> {
     // A hand-made tile for a Lutris or Heroic game: the same game the import would start.
     let marker = library::marker_of(&exec);
@@ -785,6 +793,14 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
     let overrides = id
         .as_deref()
         .and_then(|i| cfg.as_ref()?.launch_overrides.get(i).cloned());
+    // A hand-made tile for a Steam game: that game, as if it came from the library.
+    if let Some(appid) = steam_game_in(&exec).filter(|_| overrides.is_none()).map(str::to_string) {
+        if crate::switcher::show_steam_game(&appid) {
+            end_repeat_card(app, id);
+            return Ok(());
+        }
+        return launch_game_now(app, appid, name, id);
+    }
     // A tile in the `games` category keeps VRR while in front (power_save.rs). The id may be
     // a per-launch key (`<tile id>#<seq>`, src/lib/launchId.ts); the tile id is before the `#`.
     let game = id.as_deref().and_then(|i| i.split('#').next()).is_some_and(|tile| {
@@ -1048,6 +1064,23 @@ mod tests {
 
     /// Nothing secret crosses IPC: tokens, the PIN hash and the SteamGridDB key are masked,
     /// and the UI gets presence flags instead.
+    #[test]
+    fn a_tile_of_ones_own_for_a_steam_game_is_that_game() {
+        let of = |exec: &[&str]| super::steam_game_in(&exec.iter().map(|a| a.to_string()).collect::<Vec<_>>()).map(str::to_string);
+        assert_eq!(of(&["steam", "steam://rungameid/570"]).as_deref(), Some("570"));
+        assert_eq!(of(&["/usr/bin/steam", "steam://rungameid/570"]).as_deref(), Some("570"));
+        for other in [
+            &["steam"][..],
+            &["steam", "steam://open/bigpicture"],
+            &["steam", "-silent", "steam://rungameid/570"],
+            &["steam", "steam://rungameid/570/../open"],
+            &["steam", "steam://rungameid/9876543210987654321"], // a non-Steam game
+            &["xdg-open", "steam://rungameid/570"],
+        ] {
+            assert_eq!(of(other), None, "{other:?}");
+        }
+    }
+
     #[test]
     fn ipc_config_masks_every_credential() {
         let mut cfg = crate::config::Config::default();
