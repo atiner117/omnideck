@@ -130,7 +130,9 @@ mod tests {
     #[test]
     fn a_process_name_cut_inside_a_letter_is_still_read() {
         let program = std::env::temp_dir().join(format!("Космонавты-{}", std::process::id()));
-        std::fs::copy("/bin/sleep", &program).unwrap();
+        // A link, not a copy: a copy cannot be started ("text file busy") while another test forks.
+        let _ = std::fs::remove_file(&program);
+        std::os::unix::fs::symlink("/bin/sleep", &program).unwrap();
         let mut child = Command::new(&program).arg("20").process_group(0).spawn().unwrap();
         let pid = child.id();
         let raw = std::fs::read(format!("/proc/{pid}/stat")).unwrap();
