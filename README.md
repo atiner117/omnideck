@@ -120,7 +120,9 @@ profiles when the hardware can handle it.
 ## Requirements
 
 - Linux (X11 or Wayland). A browser (Brave/Chromium/Firefox) for streaming launchers.
-- Build deps: `webkit2gtk-4.1`, `libudev` (gamepad input), Rust (1.89+), Node 20+ or Bun.
+- Build deps: `webkit2gtk-4.1`, `libudev` (gamepad input), Rust (1.89+), Bun. Node alone does not
+  work: the build runs `bun run build`, and `bun.lock` is the only lockfile (npm picks newer
+  Tauri packages than the Rust side, and `tauri build` refuses them).
 - Runtime: `gst-plugins-good` — WebKitGTK's audio output (`autoaudiosink`) lives there and
   `webkit2gtk-4.1` does not pull it in; without it the navigation sounds and ambient music
   are silent with no error anywhere. `omnideck probe` lists it under *diagnostics* if missing.

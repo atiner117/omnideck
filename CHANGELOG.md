@@ -237,7 +237,8 @@ All notable changes to OmniDeck are documented here. Format follows
   (hardware decode, no transcode, no browser — the exact `--hwdec` depends on the profile
   path above), wired into the existing watchdog so
   Guide-close and Now Playing just work. Posters are fetched lazily, sniffed, cached
-  (100 MiB, oldest-evicted) and served over the rooted `omnideck://` protocol. Configure
+  on disk (the artwork cache above: 200 MB, least recently used goes first) and served
+  over the rooted `omnideck://` protocol. Configure
   via `[media_server]` in config.toml — or don't: an existing **jellyfin-mpv-shim pairing
   is adopted automatically** (server + token), so a shim user gets a working library with
   zero setup. The token never reaches the webview or the logs. `omnideck mediasrv`
