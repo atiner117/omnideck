@@ -408,6 +408,10 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **The tile of a running Lutris or Heroic game brings it back** when the launcher itself was open
+  before. Until now every press started the same game a second time, next to the paused one. With
+  two such games open, the tile of one brought up the other. Tiles you made yourself for such a
+  game (`lutris lutris:rungameid/5`) work the same way, and show the game as running.
 - **Imported games and films are no longer at risk of being killed about nine seconds after they
   start.** They were started from a worker thread that ends when idle, and Linux then ends every
   program that asked to go down with its parent (gamescope's launch helper does). Everything the

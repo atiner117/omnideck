@@ -201,6 +201,12 @@ fn launch_library_game_now(
     match game.launch {
         library::LaunchSpec::Steam { appid } => launch_game_now(app, appid, Some(name), launch_id),
         library::LaunchSpec::Command { argv, marker } => {
+            // Running behind Home: its tile brings it back, like the tile of any open app.
+            if marker.as_ref().is_some_and(|m| crate::switcher::show_library_game(&m.processes())) {
+                tracing::info!("launch_library_game: '{name}' is already running; showing it");
+                end_repeat_card(app, launch_id);
+                return Ok(());
+            }
             // Only a launch that will be HANDED OFF needs following; a cold launcher stays the
             // game's parent inside our process group, which the watchdog already owns.
             let handoff = marker.filter(|m| m.launcher_running());
@@ -759,6 +765,12 @@ pub(crate) fn launch_command_blocking(app: tauri::AppHandle, exec: Vec<String>, 
 }
 
 fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<String>, id: Option<String>) -> Result<(), String> {
+    // A hand-made tile for a Lutris or Heroic game: the same game the import would start.
+    let marker = library::marker_of(&exec);
+    if marker.as_ref().is_some_and(|m| crate::switcher::show_library_game(&m.processes())) {
+        end_repeat_card(app, id);
+        return Ok(());
+    }
     let mut exec = exec;
     // Per-tile `[launch_overrides]` (config.rs): extra argv is appended BEFORE the BROWSER
     // token is processed, so override args on a browser tile go through the same URL-only
@@ -819,7 +831,8 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
             }
         }
     }
-    spawn_tracked(app, exec, overrides.as_ref(), name.unwrap_or_default(), id, None, game)
+    let handoff = marker.filter(|m| m.launcher_running());
+    spawn_tracked(app, exec, overrides.as_ref(), name.unwrap_or_default(), id, handoff, game)
 }
 
 /// Spawn `exec` as its own process-group leader and hand it to the watchdog. `name` empty →

@@ -631,7 +631,7 @@ impl GameMarker {
     }
 
     /// Does a `/proc/<pid>/environ` (NUL-separated `KEY=VALUE`) carry every marker variable?
-    fn matches_environ(&self, environ: &[u8]) -> bool {
+    pub(crate) fn matches_environ(&self, environ: &[u8]) -> bool {
         !self.vars.is_empty()
             && self.vars.iter().all(|(key, want)| {
                 environ.split(|b| *b == 0).any(|kv| {
@@ -655,6 +655,16 @@ impl GameMarker {
                 }
             })
         })
+    }
+
+    /// Two games have the same name: tell them apart by one more variable.
+    pub fn and(&mut self, key: &str, value: &str) {
+        self.vars.push((key.into(), Some(value.into())));
+    }
+
+    /// The game's processes, if it is running. Its launcher is not one of them.
+    pub fn processes(&self) -> Vec<(u32, u64)> {
+        marker_processes(self)
     }
 
     /// Is an instance of the launcher already running (so a new launch will be handed to it)?

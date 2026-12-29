@@ -1746,16 +1746,51 @@ pub(crate) fn show_if_open(id: Option<&str>, exec: &[String]) -> Open {
             wins.into_iter().find(|&w| !is_page(w) && !(has_page && is_popup(conn, w))).map(|w| (a.group, w))
         })
     }).flatten();
-    if let Some((_, win)) = found {
-        let mut hidden = crate::sync::lock_or_recover(&HIDDEN, "switcher.HIDDEN");
-        if hidden.contains(&win) { hidden.retain(|&w| w != win); hidden.push(win); } // comes back in front
-    }
-    if let Some((_, win)) = found.filter(|&(g, _)| show_group_locked(g, transition.gen)) {
+    if found.is_some_and(|(group, win)| show_window_locked(group, win, transition.gen)) {
         tracing::info!("switcher: {} is already open; showing it", id.unwrap_or("the page"));
-        raise_window(win);
         return Open::Shown;
     }
     Open::Start(thaw_hidden(&same.iter().map(|a| a.group).collect::<Vec<_>>()))
+}
+
+/// Show app `group` with `win` in front of its other windows. Caller holds TRANSITION.
+fn show_window_locked(group: u32, win: Window, gen: u64) -> bool {
+    {
+        let mut hidden = crate::sync::lock_or_recover(&HIDDEN, "switcher.HIDDEN");
+        if hidden.contains(&win) { hidden.retain(|&w| w != win); hidden.push(win); } // comes back in front
+    }
+    let shown = show_group_locked(group, gen);
+    if shown { raise_window(win); }
+    shown
+}
+
+/// The tile of a Lutris or Heroic game was pressed and the game may be running already, `pids`
+/// being its processes: then bring it back. An open launcher runs the game in its own group, not
+/// in one of the tile's, and it would start the game a second time. False if it has no window yet.
+pub(crate) fn show_library_game(pids: &[(u32, u64)]) -> bool {
+    if !session_ok() || pids.is_empty() { return false; }
+    // Waits for a Guide press still being carried out: it may be about to hide the game.
+    let transition = deliberate();
+    let owner = |conn: &RustConnection, w: Window| window_pid(conn, w).filter(|p| pids.iter().any(|(q, _)| q == p));
+    let found = with_x11(|conn, root| {
+        let ours = crate::watchdog::live_groups().into_iter().find_map(|group| {
+            let win = app_windows(conn, root, group).into_iter().find(|&w| owner(conn, w).is_some())?;
+            Some((win, Some(group), 0))
+        });
+        // The launcher was started outside OmniDeck.
+        ours.or_else(|| focusable_windows(conn, root).into_iter().find_map(|w| Some((w, None, owner(conn, w)?))))
+    }).flatten();
+    match found {
+        Some((win, Some(group), _)) => show_window_locked(group, win, transition.gen),
+        Some((win, None, pid)) => {
+            if with_x11(|conn, root| gamescope_focused_window(conn, root) == Some(win)) == Some(true) { return true; }
+            crate::pause::resume_any_of(pids);
+            *crate::sync::lock_or_recover(&FOREIGN, "switcher.FOREIGN") =
+                Some(Foreign { win, newest: true, under_overview: false, game: Some(pid) });
+            back_to_foreign(transition.gen)
+        }
+        None => false,
+    }
 }
 
 /// Let frozen groups and paused games run again, without showing them. Returns those.

@@ -273,6 +273,10 @@ pub fn scan() -> Scan {
 /// listed once, from the native install, which comes first. Row ids say nothing across databases.
 fn merge(found: &[(Install, Vec<Row>)]) -> Vec<Game> {
     let mut games = Vec::new();
+    let mut names = std::collections::HashMap::new();
+    for row in found.iter().flat_map(|(_, rows)| rows) {
+        *names.entry(row.name.as_str()).or_insert(0) += 1;
+    }
     let mut native = std::collections::HashSet::new();
     for (inst, rows) in found {
         for row in rows {
@@ -282,7 +286,12 @@ fn merge(found: &[(Install, Vec<Row>)]) -> Vec<Game> {
             } else if !row.directory.is_empty() && native.contains(&key) {
                 continue;
             }
-            games.push(game_from_row(row, &inst.art_dirs, inst.flatpak));
+            let mut game = game_from_row(row, &inst.art_dirs, inst.flatpak);
+            // The same game from two stores: only its folder tells which one is running.
+            if let (true, LaunchSpec::Command { marker: Some(m), .. }) = (names[row.name.as_str()] > 1, &mut game.launch) {
+                if !row.directory.is_empty() { m.and("GAME_DIRECTORY", &row.directory); }
+            }
+            games.push(game);
         }
     }
     games
@@ -414,6 +423,32 @@ mod tests {
         ]);
         let ids: Vec<&str> = games.iter().map(|g| g.id.as_str()).collect();
         assert_eq!(ids, ["lutris:1", "lutris:2", "lutris:flatpak-1", "lutris:flatpak-3"]);
+    }
+
+    /// The same title from two stores: a tile must find its own copy running, not the other one.
+    #[test]
+    fn games_of_the_same_name_are_told_apart_by_their_folder() {
+        let row = |id, directory: &str| Row {
+            id,
+            name: "Celeste".into(),
+            slug: format!("celeste-{id}"),
+            runner: "linux".into(),
+            service: String::new(),
+            directory: directory.into(),
+            lastplayed: 0,
+        };
+        let install = |rows| (Install { db: PathBuf::new(), art_dirs: Vec::new(), flatpak: false }, rows);
+        let marker = |g: &Game| match &g.launch {
+            LaunchSpec::Command { marker: Some(m), .. } => m.clone(),
+            other => panic!("{other:?}"),
+        };
+        let env = |dir: &str| format!("LUTRIS_GAME_UUID=1\0GAME_NAME=Celeste\0GAME_DIRECTORY={dir}\0");
+        let two = merge(&[install(vec![row(1, "/games/gog"), row(2, "/games/epic")])]);
+        assert!(marker(&two[0]).matches_environ(env("/games/gog").as_bytes()));
+        assert!(!marker(&two[0]).matches_environ(env("/games/epic").as_bytes()));
+        // On its own the name is enough: the folder may be written differently.
+        let one = merge(&[install(vec![row(1, "/games/gog")])]);
+        assert!(marker(&one[0]).matches_environ(env("/games/gog/").as_bytes()));
     }
 
     #[test]
