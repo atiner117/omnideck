@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::Emitter;
-use zbus::zvariant::OwnedValue;
+use zbus::OwnedVariant;
 
 #[derive(Clone, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
@@ -75,7 +75,7 @@ trait Player {
     #[zbus(property)]
     fn playback_status(&self) -> zbus::Result<String>;
     #[zbus(property)]
-    fn metadata(&self) -> zbus::Result<HashMap<String, OwnedValue>>;
+    fn metadata(&self) -> zbus::Result<HashMap<String, OwnedVariant>>;
 }
 
 #[zbus::proxy(
@@ -88,7 +88,7 @@ trait MediaPlayer2 {
 }
 
 /// `xesam:title` / first `xesam:artist` out of an MPRIS Metadata dict (`a{sv}`; artist is `as`).
-fn title_artist(md: &HashMap<String, OwnedValue>) -> (String, String) {
+fn title_artist(md: &HashMap<String, OwnedVariant>) -> (String, String) {
     let title = md
         .get("xesam:title")
         .and_then(|v| <&str>::try_from(v).ok())
@@ -168,7 +168,6 @@ pub async fn control(action: &str) -> Result<(), String> {
         .ok_or("no media player is running")?;
     let player = PlayerProxy::builder(&conn)
         .destination(name)
-        .map_err(|e| e.to_string())?
         .build()
         .await
         .map_err(|e| e.to_string())?;
@@ -209,8 +208,7 @@ pub async fn pause_all() -> usize {
         .collect();
     let mut paused = 0;
     for name in playing {
-        let Ok(builder) = PlayerProxy::builder(&conn).destination(name.clone()) else { continue };
-        let Ok(player) = builder.build().await else { continue };
+        let Ok(player) = PlayerProxy::builder(&conn).destination(name.clone()).build().await else { continue };
         match player.pause().await {
             Ok(()) => paused += 1,
             Err(e) => tracing::warn!("sleep timer: pausing {name} failed: {e}"),
@@ -221,8 +219,8 @@ pub async fn pause_all() -> usize {
 
 /// Fetch a player's full state once (on appear / on a Metadata-invalidated signal).
 async fn fetch_player(conn: &zbus::Connection, name: &str, owner: String) -> Option<PlayerState> {
-    let player = PlayerProxy::builder(conn).destination(name.to_string()).ok()?.build().await.ok()?;
-    let root = MediaPlayer2Proxy::builder(conn).destination(name.to_string()).ok()?.build().await.ok()?;
+    let player = PlayerProxy::builder(conn).destination(name.to_string()).build().await.ok()?;
+    let root = MediaPlayer2Proxy::builder(conn).destination(name.to_string()).build().await.ok()?;
     let status = player.playback_status().await.unwrap_or_else(|_| "Stopped".into());
     let (title, artist) = title_artist(&player.metadata().await.unwrap_or_default());
     let identity = match root.identity().await {
@@ -351,10 +349,10 @@ async fn run_session(app: &tauri::AppHandle) -> zbus::Result<()> {
     let mut owner_changes = dbus.receive_name_owner_changed().await?;
     let props_rule = zbus::MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
-        .interface("org.freedesktop.DBus.Properties")?
-        .member("PropertiesChanged")?
-        .path(MPRIS_PATH)?
-        .build();
+        .interface("org.freedesktop.DBus.Properties")
+        .member("PropertiesChanged")
+        .path(MPRIS_PATH)
+        .build()?;
     let mut props_stream = zbus::MessageStream::for_match_rule(props_rule, &conn, None).await?;
 
     // Initial snapshot of already-running players.
@@ -413,7 +411,7 @@ async fn run_session(app: &tauri::AppHandle) -> zbus::Result<()> {
         let Some(sender) = msg.header().sender().map(|s| s.to_string()) else { continue };
         let body = msg.body();
         let Ok((iface, changed, invalidated)) =
-            body.deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>()
+            body.deserialize::<(String, HashMap<String, OwnedVariant>, Vec<String>)>()
         else {
             continue;
         };
@@ -429,7 +427,7 @@ async fn run_session(app: &tauri::AppHandle) -> zbus::Result<()> {
                     p.status = s.to_string();
                 }
                 if let Some(v) = changed.get("Metadata") {
-                    if let Ok(md) = HashMap::<String, OwnedValue>::try_from(v.clone()) {
+                    if let Ok(md) = HashMap::<String, OwnedVariant>::try_from(v.clone()) {
                         (p.title, p.artist) = title_artist(&md);
                     }
                 }
@@ -452,16 +450,16 @@ async fn run_session(app: &tauri::AppHandle) -> zbus::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zbus::zvariant::Value;
+    use zbus::Variant;
 
-    fn md(title: Option<&str>, artists: &[&str]) -> HashMap<String, OwnedValue> {
+    fn md(title: Option<&str>, artists: &[&str]) -> HashMap<String, OwnedVariant> {
         let mut m = HashMap::new();
         if let Some(t) = title {
-            m.insert("xesam:title".to_string(), OwnedValue::try_from(Value::from(t)).unwrap());
+            m.insert("xesam:title".to_string(), OwnedVariant::try_from(Variant::from(t)).unwrap());
         }
         if !artists.is_empty() {
             let v: Vec<String> = artists.iter().map(|s| s.to_string()).collect();
-            m.insert("xesam:artist".to_string(), OwnedValue::try_from(Value::from(v)).unwrap());
+            m.insert("xesam:artist".to_string(), OwnedVariant::try_from(Variant::from(v)).unwrap());
         }
         m
     }
