@@ -1766,7 +1766,8 @@ fn show_window_locked(group: u32, win: Window, gen: u64) -> bool {
 
 /// The tile of a Lutris or Heroic game was pressed and the game may be running already, `pids`
 /// being its processes: then bring it back. An open launcher runs the game in its own group, not
-/// in one of the tile's, and it would start the game a second time. False if it has no window yet.
+/// in one of the tile's, and it would start the game a second time. True as well while it has no
+/// window yet. False if it is not running.
 pub(crate) fn show_library_game(pids: &[(u32, u64)]) -> bool {
     if !session_ok() || pids.is_empty() { return false; }
     // Waits for a Guide press still being carried out: it may be about to hide the game.
@@ -1789,7 +1790,12 @@ pub(crate) fn show_library_game(pids: &[(u32, u64)]) -> bool {
                 Some(Foreign { win, newest: true, under_overview: false, game: Some(pid) });
             back_to_foreign(transition.gen)
         }
-        None => false,
+        // Running but no window yet: it is still starting (Wine, a launcher, a slow drive). A
+        // second start now would give two copies.
+        None => {
+            tracing::info!("switcher: the game is still starting; not starting it again");
+            true
+        }
     }
 }
 
