@@ -82,7 +82,7 @@
   .asub {
     display: block;
     color: #6b7790;
-    font-size: clamp(10px, 1vw, 12px);
+    font-size: .9em;
     font-weight: 500;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -93,8 +93,8 @@
     color: #ff9d9d;
     background: #3a161a66;
     border: 1px solid #ff9d9d55;
-    border-radius: 10px;
-    padding: 8px 12px;
-    font-size: clamp(12px, 1.2vw, 15px);
+    border-radius: .45em;
+    padding: .35em .55em;
+    font-size: .95em;
   }
 </style>

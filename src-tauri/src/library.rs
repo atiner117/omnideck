@@ -17,10 +17,14 @@
 //   <root>/appcache/librarycache/<appid>/<hash>/library_capsule.jpg  (box / portrait)
 //                                               library_hero.jpg     (wide background)
 //                                        <appid>/logo.png            (transparent logo)
+// Steam still has the older names for most games: library_600x900.jpg and header.jpg.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Receiver;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// Which store/launcher a game was imported from. Serialized lowercase ("steam", "lutris",
 /// "epic", "gog", "amazon") — it is also the tile-id prefix. Heroic games are keyed by their
@@ -161,6 +165,20 @@ pub fn steam_root() -> Option<String> {
     .find(|p| Path::new(&format!("{p}/steamapps/libraryfolders.vdf")).exists())
 }
 
+/// The title of one Steam game, from its manifest in whichever library folder holds it.
+pub(crate) fn steam_title(appid: &str) -> Option<String> {
+    let folders = fs::read_to_string(format!("{}/steamapps/libraryfolders.vdf", steam_root()?)).ok()?;
+    title_in(keyvalues_serde::from_str(&folders).ok()?, appid)
+}
+
+fn title_in(folders: BTreeMap<String, LibFolder>, appid: &str) -> Option<String> {
+    folders.values().filter(|f| f.apps.contains_key(appid)).find_map(|f| {
+        let text = fs::read_to_string(format!("{}/steamapps/appmanifest_{appid}.acf", f.path)).ok()?;
+        let manifest: AppManifest = keyvalues_serde::from_str(&text).ok()?;
+        Some(manifest.name)
+    })
+}
+
 /// Every source, merged into one list sorted by name. A source that isn't installed adds
 /// nothing (Steam reports itself in `errors`; Lutris stays silent unless its DB is unreadable).
 pub fn scan() -> Library {
@@ -169,8 +187,17 @@ pub fn scan() -> Library {
     lib.games.extend(lutris.games);
     lib.errors.extend(lutris.errors);
     lib.games.extend(crate::heroic::scan());
+    one_per_id(&mut lib.games);
     lib.games.sort_by_key(|g| g.name.to_lowercase());
     lib
+}
+
+/// A Steam game can be in two library folders (a copied one, a drive shared with another PC). The
+/// installed one stays. The dashboard draws nothing at all when an id comes twice.
+fn one_per_id(games: &mut Vec<Game>) {
+    games.sort_by_key(|g| !g.installed);
+    let mut seen = std::collections::HashSet::new();
+    games.retain(|g| seen.insert(g.id.clone()));
 }
 
 /// Drop imported games that a configured launcher tile already covers, so the same game never
@@ -189,6 +216,9 @@ pub fn dedupe_against_apps(games: &mut Vec<Game>, apps: &[crate::apps::App]) {
 }
 
 fn scan_steam() -> Library {
+    // One scan at a time: a folder that is still being read when the next one starts hangs.
+    static SCANNING: Mutex<()> = Mutex::new(());
+    let _one = crate::sync::lock_or_recover(&SCANNING, "library.SCANNING");
     let mut lib = Library::default();
 
     let steam_root = match steam_root() {
@@ -218,68 +248,128 @@ fn scan_steam() -> Library {
     };
 
     let art_root = format!("{steam_root}/appcache/librarycache");
+    // Side by side, so two drives that are waking up are waited for once.
+    let folders: Vec<_> = folders
+        .into_values()
+        .map(|f| {
+            let (path, label, app_count, art_root) = (f.path.clone(), f.label.clone(), f.apps.len(), art_root.clone());
+            (start_reading(&path, move || scan_folder(f, &art_root)), path, label, app_count)
+        })
+        .collect();
+    let deadline = Instant::now() + DRIVE_TIMEOUT;
+    for (found, path, label, app_count) in folders {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match found.as_ref().and_then(|found| found.recv_timeout(left).ok()) {
+            Some(there) => {
+                lib.libraries.extend(there.libraries);
+                lib.games.extend(there.games);
+                lib.errors.extend(there.errors);
+            }
+            None => {
+                if found.is_some() {
+                    tracing::warn!("library: the drive of {path} does not answer, {app_count} games left out");
+                }
+                lib.errors.push(format!("library '{label}' at {path} does not answer, {app_count} games skipped"));
+                lib.libraries.push(LibrarySummary { path, label, available: false, app_count });
+            }
+        }
+    }
 
-    for folder in folders.values() {
-        let steamapps = format!("{}/steamapps", folder.path);
-        let available = Path::new(&steamapps).is_dir();
-        lib.libraries.push(LibrarySummary {
-            path: folder.path.clone(),
-            label: folder.label.clone(),
-            available,
-            app_count: folder.apps.len(),
+    lib
+}
+
+/// How long a drive with games may take. One that was asleep needs up to ten seconds.
+const DRIVE_TIMEOUT: Duration = Duration::from_secs(12);
+
+/// Read a library folder on a thread of its own: a read from a network drive that is gone can
+/// hang for good, and the games of the other drives must not wait for it. None while the last
+/// read of this folder still hangs: no wait, and never a second thread that hangs too.
+fn start_reading<T: Send + 'static>(path: &str, read: impl FnOnce() -> T + Send + 'static) -> Option<Receiver<T>> {
+    static READING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    /// Takes the folder off the list, also when the read panics.
+    struct Done(String);
+    impl Drop for Done {
+        fn drop(&mut self) {
+            crate::sync::lock_or_recover(&READING, "library.READING").retain(|p| *p != self.0);
+        }
+    }
+    let mut reading = crate::sync::lock_or_recover(&READING, "library.READING");
+    if reading.iter().any(|p| p == path) {
+        return None;
+    }
+    reading.push(path.to_string());
+    let done = Done(path.to_string());
+    let (send, found) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let result = read();
+        drop(done);
+        let _ = send.send(result);
+    });
+    Some(found)
+}
+
+/// The games of one Steam library folder.
+fn scan_folder(folder: LibFolder, art_root: &str) -> Library {
+    let mut lib = Library::default();
+    let steamapps = format!("{}/steamapps", folder.path);
+    let available = Path::new(&steamapps).is_dir();
+    lib.libraries.push(LibrarySummary {
+        path: folder.path.clone(),
+        label: folder.label.clone(),
+        available,
+        app_count: folder.apps.len(),
+    });
+    if !available {
+        lib.errors.push(format!(
+            "library '{}' at {} is unavailable (not mounted?) — {} games skipped",
+            folder.label,
+            folder.path,
+            folder.apps.len()
+        ));
+        return lib;
+    }
+    for appid in folder.apps.keys() {
+        let manifest = format!("{steamapps}/appmanifest_{appid}.acf");
+        let text = match fs::read_to_string(&manifest) {
+            Ok(t) => t,
+            Err(e) => {
+                lib.errors.push(format!("read {manifest}: {e}"));
+                continue;
+            }
+        };
+        let m: AppManifest = match keyvalues_serde::from_str(&text) {
+            Ok(m) => m,
+            Err(e) => {
+                lib.errors.push(format!("parse {manifest}: {e}"));
+                continue;
+            }
+        };
+        let installed = m
+            .state_flags
+            .parse::<u32>()
+            .map(|f| f & 4 != 0)
+            .unwrap_or(false);
+        let is_tool = is_tool_name(&m.name);
+        let last_played = m.last_played.parse::<u64>().unwrap_or(0);
+        let (art_box, art_header, art_hero, art_logo) = resolve_art(art_root, appid);
+        lib.games.push(Game {
+            id: tile_id(GameSource::Steam, &m.appid),
+            source: GameSource::Steam,
+            source_id: m.appid.clone(),
+            launch: LaunchSpec::Steam { appid: m.appid.clone() },
+            aliases: Vec::new(),
+            appid: m.appid,
+            name: m.name,
+            installdir: m.installdir,
+            library_path: folder.path.clone(),
+            installed,
+            is_tool,
+            last_played,
+            art_box,
+            art_header,
+            art_hero,
+            art_logo,
         });
-        if !available {
-            lib.errors.push(format!(
-                "library '{}' at {} is unavailable (not mounted?) — {} games skipped",
-                folder.label,
-                folder.path,
-                folder.apps.len()
-            ));
-            continue;
-        }
-        for appid in folder.apps.keys() {
-            let manifest = format!("{steamapps}/appmanifest_{appid}.acf");
-            let text = match fs::read_to_string(&manifest) {
-                Ok(t) => t,
-                Err(e) => {
-                    lib.errors.push(format!("read {manifest}: {e}"));
-                    continue;
-                }
-            };
-            let m: AppManifest = match keyvalues_serde::from_str(&text) {
-                Ok(m) => m,
-                Err(e) => {
-                    lib.errors.push(format!("parse {manifest}: {e}"));
-                    continue;
-                }
-            };
-            let installed = m
-                .state_flags
-                .parse::<u32>()
-                .map(|f| f & 4 != 0)
-                .unwrap_or(false);
-            let is_tool = is_tool_name(&m.name);
-            let last_played = m.last_played.parse::<u64>().unwrap_or(0);
-            let (art_box, art_header, art_hero, art_logo) = resolve_art(&art_root, appid);
-            lib.games.push(Game {
-                id: tile_id(GameSource::Steam, &m.appid),
-                source: GameSource::Steam,
-                source_id: m.appid.clone(),
-                launch: LaunchSpec::Steam { appid: m.appid.clone() },
-                aliases: Vec::new(),
-                appid: m.appid,
-                name: m.name,
-                installdir: m.installdir,
-                library_path: folder.path.clone(),
-                installed,
-                is_tool,
-                last_played,
-                art_box,
-                art_header,
-                art_hero,
-                art_logo,
-            });
-        }
     }
 
     lib
@@ -305,8 +395,8 @@ fn resolve_art(
             .map(|p| p.to_string_lossy().into_owned())
     };
     (
-        pick("library_capsule.jpg"),
-        pick("library_header.jpg"),
+        pick("library_capsule.jpg").or_else(|| pick("library_600x900.jpg")),
+        pick("library_header.jpg").or_else(|| pick("header.jpg")),
         pick("library_hero.jpg"),
         pick("logo.png"),
     )
@@ -314,14 +404,16 @@ fn resolve_art(
 
 /// Steam runtimes / redistributables are listed as "installed" but aren't games.
 fn is_tool_name(name: &str) -> bool {
-    const PATTERNS: [&str; 5] = [
-        "Proton",
-        "Steam Linux Runtime",
-        "Steamworks Common Redistributables",
-        "EasyAntiCheat Runtime",
-        "Steam Runtime",
-    ];
-    PATTERNS.iter().any(|p| name.contains(p))
+    const PATTERNS: [&str; 4] =
+        ["Steam Linux Runtime", "Steamworks Common Redistributables", "EasyAntiCheat Runtime", "Steam Runtime"];
+    // "Proton 9.0 (Beta)", "Proton - Experimental", "Proton Hotfix": a game can have the word in
+    // its title too.
+    let proton = name.strip_prefix("Proton ").map(|v| v.trim_start_matches("- "));
+    proton.is_some_and(|v| {
+        v.starts_with(|c: char| c.is_ascii_digit())
+            || v.ends_with("Runtime")
+            || ["Experimental", "Hotfix", "Next"].iter().any(|n| v.starts_with(n))
+    }) || PATTERNS.iter().any(|p| name.contains(p))
 }
 
 fn collect_files(dir: &Path, out: &mut Vec<PathBuf>, depth: u8) {
@@ -454,6 +546,60 @@ mod tests {
         assert_eq!(json["source"], "steam");
         assert_eq!(json["launch"], serde_json::json!({ "kind": "steam", "appid": "570" }));
         assert!(json.get("aliases").is_none(), "internal fields stay off the IPC shape");
+    }
+
+    #[test]
+    fn a_game_in_two_library_folders_is_one_tile() {
+        let at = |appid: &str, path: &str, installed| Game { library_path: path.into(), installed, ..steam(appid) };
+        let mut games = vec![at("1", "a", false), at("2", "a", true), at("1", "b", true), at("2", "b", true)];
+        one_per_id(&mut games);
+        let left: Vec<_> = games.iter().map(|g| (g.id.as_str(), g.library_path.as_str())).collect();
+        assert_eq!(left, [("steam:2", "a"), ("steam:1", "b")]);
+    }
+
+    #[test]
+    fn covers_are_found_under_the_new_and_the_older_names() {
+        let root = std::env::temp_dir().join(format!("omnideck-art-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for f in ["1/ab/library_capsule.jpg", "1/library_600x900.jpg", "1/cd/library_header.jpg", "1/header.jpg",
+                  "2/library_600x900.jpg", "2/header.jpg", "2/library_hero.jpg", "3/logo.png"] {
+            fs::create_dir_all(root.join(f).parent().unwrap()).unwrap();
+            fs::write(root.join(f), "").unwrap();
+        }
+        let art = |id| resolve_art(root.to_str().unwrap(), id);
+        let at = |f: &str| Some(root.join(f).to_string_lossy().into_owned());
+        assert_eq!(art("1"), (at("1/ab/library_capsule.jpg"), at("1/cd/library_header.jpg"), None, None));
+        assert_eq!(art("2"), (at("2/library_600x900.jpg"), at("2/header.jpg"), at("2/library_hero.jpg"), None));
+        assert_eq!(art("3"), (None, None, None, at("3/logo.png")));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn proton_versions_are_tools_and_games_named_proton_are_not() {
+        for tool in ["Proton 9.0", "Proton 9.0 (Beta)", "Proton 3.16", "Proton Experimental", "Proton - Experimental",
+                     "Proton Hotfix", "Proton Next", "Proton BattlEye Runtime", "Proton EasyAntiCheat Runtime",
+                     "Steam Linux Runtime 3.0 (sniper)", "Steamworks Common Redistributables"] {
+            assert!(is_tool_name(tool), "{tool}");
+        }
+        for game in ["Proton Pulse", "Protoncore", "Mega Proton 3", "Proton"] {
+            assert!(!is_tool_name(game), "{game}");
+        }
+    }
+
+    #[test]
+    fn a_drive_that_hangs_is_given_up_and_read_again_when_it_answers() {
+        let (answer, wait) = std::sync::mpsc::channel::<()>();
+        let read = |r: Option<Receiver<u8>>| r.and_then(|r| r.recv_timeout(Duration::from_millis(500)).ok());
+        assert_eq!(read(start_reading("/dead", move || wait.recv().map(|_| 1).unwrap_or(0))), None);
+        assert!(start_reading("/dead", || 2).is_none(), "no second thread while the first one hangs");
+        assert_eq!(read(start_reading("/good", || 3)), Some(3), "the other drives are read");
+        answer.send(()).unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end {
+            if read(start_reading("/dead", || 4)) == Some(4) { return; }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("still given up after it answered");
     }
 
     #[test]

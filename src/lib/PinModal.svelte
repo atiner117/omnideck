@@ -83,13 +83,13 @@
 <style>
   .pin-dots {
     display: flex;
-    gap: 12px;
+    gap: .5em;
     justify-content: center;
-    padding: 10px 0 4px;
+    padding: .45em 0 .2em;
   }
   .pin-dot {
-    width: 14px;
-    height: 14px;
+    width: .6em;
+    height: .6em;
     border-radius: 50%;
     border: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
     background: transparent;
@@ -115,15 +115,15 @@
   .pin-err {
     color: #ff9d9d;
     text-align: center;
-    font-size: clamp(12px, 1.2vw, 15px);
-    padding: 2px 0 4px;
+    font-size: .95em;
+    padding: .1em 0 .2em;
   }
   .pin-pad {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    gap: 8px;
-    margin: 8px auto 4px;
-    width: min(280px, 80%);
+    gap: .35em;
+    margin: .35em auto .2em;
+    width: min(12em, 80%);
   }
   .pin-pad.busy {
     opacity: 0.55;
@@ -134,10 +134,10 @@
     border: 2px solid transparent;
     color: inherit;
     font: inherit;
-    font-size: clamp(16px, 1.8vw, 22px);
+    font-size: 1.2em;
     font-weight: 700;
-    border-radius: 12px;
-    padding: 12px 0;
+    border-radius: .45em;
+    padding: .45em 0;
     cursor: pointer;
   }
   .pin-key.action {
