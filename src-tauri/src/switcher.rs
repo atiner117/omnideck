@@ -1766,7 +1766,8 @@ fn show_window_locked(group: u32, win: Window, gen: u64) -> bool {
 
 /// The tile of a Lutris or Heroic game was pressed and the game may be running already, `pids`
 /// being its processes: then bring it back. An open launcher runs the game in its own group, not
-/// in one of the tile's, and it would start the game a second time. False if it has no window yet.
+/// in one of the tile's, and it would start the game a second time. True as well while it is still
+/// starting and has no window yet.
 pub(crate) fn show_library_game(pids: &[(u32, u64)]) -> bool {
     if !session_ok() || pids.is_empty() { return false; }
     // Waits for a Guide press still being carried out: it may be about to hide the game.
@@ -1789,8 +1790,22 @@ pub(crate) fn show_library_game(pids: &[(u32, u64)]) -> bool {
                 Some(Foreign { win, newest: true, under_overview: false, game: Some(pid) });
             back_to_foreign(transition.gen)
         }
-        None => false,
+        // Not for long: Wine's helpers can outlive a game, and its tile must work again.
+        None => pids.iter().all(|&(_, start)| crate::watchdog::just_started(start)),
     }
+}
+
+/// Was the tile of launch id `id` pressed a moment ago, and the launcher it started has not come
+/// up with the game yet? Then nothing carries the game's mark so far.
+pub(crate) fn tile_is_starting(id: Option<&str>) -> bool {
+    let tile = |id: &str| id.split('#').next().map(str::to_string);
+    let Some(tile_id) = id.and_then(tile).filter(|_| session_ok()) else { return false };
+    crate::watchdog::live_apps().iter().any(|a| {
+        a.id.as_deref().and_then(tile).as_deref() == Some(&*tile_id)
+            && a.survivors.is_empty()
+            && crate::watchdog::just_started(a.starttime)
+            && !has_window(a.group)
+    })
 }
 
 /// Let frozen groups and paused games run again, without showing them. Returns those.

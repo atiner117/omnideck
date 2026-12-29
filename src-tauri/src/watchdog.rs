@@ -193,6 +193,18 @@ pub(crate) fn proc_start_time(pid: u32) -> Option<u64> {
     rest.split_whitespace().nth(19)?.parse().ok()
 }
 
+/// How long a game may take from its first process to its first window before pressing its tile
+/// again starts it again.
+const STARTING: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Is a process with this kernel start time (`proc_start_time`) younger than [`STARTING`]?
+pub(crate) fn just_started(start: u64) -> bool {
+    let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64;
+    let up = std::fs::read_to_string("/proc/uptime").ok()
+        .and_then(|t| t.split_whitespace().next()?.parse::<f64>().ok());
+    up.is_some_and(|up| up - (start as f64 / ticks) < STARTING.as_secs_f64())
+}
+
 /// True while `group` is still the process group we launched: it is in LIVE_GROUPS and the
 /// leader's kernel start time matches the one recorded at launch. This is the pid-recycling
 /// guard — a window's stale _NET_WM_PID or a check-then-signal gap must never end in a
@@ -1195,6 +1207,13 @@ mod tests {
   "12570" { "running"  "0" }
   "440"   { "Running"  "0"  "name"  "Team Fortress" }
 }}}}}}"#;
+
+    #[test]
+    fn only_a_new_process_has_just_started() {
+        let me = super::proc_start_time(std::process::id()).unwrap();
+        assert!(super::just_started(me), "this test run");
+        assert!(!super::just_started(0), "started with the machine");
+    }
 
     #[test]
     fn detects_running_and_stopped() {

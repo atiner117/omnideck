@@ -186,6 +186,12 @@ pub async fn launch_library_game(
     blocking(move || launch_library_game_now(app, id, name, launch_id)).await?
 }
 
+/// Is the Lutris or Heroic game with this mark running (then it is in front now), or still
+/// starting? Its launcher would start it a second time.
+fn already_there(marker: &watchdog::GameMarker, launch_id: Option<&str>) -> bool {
+    crate::switcher::show_library_game(&marker.processes()) || crate::switcher::tile_is_starting(launch_id)
+}
+
 fn launch_library_game_now(
     app: tauri::AppHandle,
     id: String,
@@ -202,8 +208,8 @@ fn launch_library_game_now(
         library::LaunchSpec::Steam { appid } => launch_game_now(app, appid, Some(name), launch_id),
         library::LaunchSpec::Command { argv, marker } => {
             // Running behind Home: its tile brings it back, like the tile of any open app.
-            if marker.as_ref().is_some_and(|m| crate::switcher::show_library_game(&m.processes())) {
-                tracing::info!("launch_library_game: '{name}' is already running; showing it");
+            if marker.as_ref().is_some_and(|m| already_there(m, launch_id.as_deref())) {
+                tracing::info!("launch_library_game: '{name}' is running or starting already");
                 end_repeat_card(app, launch_id);
                 return Ok(());
             }
@@ -767,7 +773,7 @@ pub(crate) fn launch_command_blocking(app: tauri::AppHandle, exec: Vec<String>, 
 fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<String>, id: Option<String>) -> Result<(), String> {
     // A hand-made tile for a Lutris or Heroic game: the same game the import would start.
     let marker = library::marker_of(&exec);
-    if marker.as_ref().is_some_and(|m| crate::switcher::show_library_game(&m.processes())) {
+    if marker.as_ref().is_some_and(|m| already_there(m, id.as_deref())) {
         end_repeat_card(app, id);
         return Ok(());
     }
