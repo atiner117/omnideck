@@ -313,6 +313,11 @@ fn told_before(procs: &[(u32, u64)]) -> bool {
     false
 }
 
+/// Did OmniDeck tell process `pid`, which has ended by now, to close?
+fn told(pid: u32) -> bool {
+    crate::sync::lock_or_recover(&TOLD, "watchdog.TOLD").iter().any(|((told, _), _)| *told == pid)
+}
+
 /// `sig` ends them: a paused game goes on first, or it would not act on it.
 fn signal_all(procs: &[(u32, u64)], sig: i32) -> bool {
     crate::pause::resume_any_of(procs);
@@ -483,21 +488,20 @@ pub(crate) static TEST_REGISTRIES: std::sync::Mutex<()> = std::sync::Mutex::new(
 /// Emit a launched event, then watch the child and emit an exited event when it ends.
 /// (Lets the UI show a "now playing" state and know when focus returns.)
 ///
-/// `handoff` is for a launcher that will hand its game to an instance of itself that is
-/// already running (`lutris lutris:rungameid/N` → the running Lutris over D-Bus): the child
-/// then exits at once and the game lives outside our process group. When it is set and the
-/// child exits within [`HANDOFF_WINDOW`], the game is followed by its env marker instead —
-/// `app-exited` waits until the marked processes are gone, and close-all reaches them through
-/// [`close_handoff_games`]. Callers pass it only when an instance IS already running: a cold
-/// launcher stays the game's parent in our group (full ownership), and a game that crashes on
-/// start must not be held open for the appear window.
+/// `imported` is for a game that Lutris or Heroic starts. If the launcher was open before
+/// (`handed_over`: `lutris lutris:rungameid/N` → the running Lutris over D-Bus), the child exits
+/// at once and the game lives outside our process group. When the child then exits within
+/// [`HANDOFF_WINDOW`], the game is followed by its env marker instead — `app-exited` waits until
+/// the marked processes are gone, and close-all reaches them through [`close_handoff_games`]. A
+/// cold launcher stays the game's parent in our group (full ownership), and a game that crashes
+/// on start must not be held open for the appear window.
 pub fn watch_child(
     app: tauri::AppHandle,
     mut child: std::process::Child,
     exec: Vec<String>,
     name: String,
     id: Option<String>,
-    handoff: Option<GameMarker>,
+    imported: Option<Imported>,
     game: bool,
 ) {
     let pid = child.id();
@@ -538,13 +542,19 @@ pub fn watch_child(
         crate::switcher::end_frozen_leftovers(pid);
         // Nothing of it was ever seen: without a word it looks as if the press did not count. On a
         // desktop nobody knows about its windows, so only what ends at once is meant there.
+        let closed_by_us = told(pid);
         let unseen = if watch_windows { quick && !had_window && !carried_on } else { ran < std::time::Duration::from_secs(2) };
-        if let Some(status) = status.filter(|&s| !media && unseen && failed(s)) {
+        if let Some(status) = status.filter(|&s| !media && unseen && !closed_by_us && failed(s)) {
             tracing::warn!("watchdog: '{shown_name}' ended right after its start ({status})");
-            let _ = app.emit("start-failed", &shown_name);
-        }
-        if let Some(marker) = handoff.filter(|_| quick && !carried_on) {
-            follow_handoff(&marker, &exit_key);
+            let _ = app.emit("start-failed", format!("{shown_name} stopped right after its start"));
+        } else if let Some(game) = imported.filter(|_| quick && !carried_on) {
+            // A launcher that cannot start its game (the files are gone) ends without an error, or
+            // says so in a window of its own that is behind Home.
+            let there = if game.handed_over { follow_handoff(&game.marker, &exit_key) } else { !unseen };
+            if !there && !closed_by_us {
+                tracing::warn!("watchdog: the launcher of '{shown_name}' did not start it");
+                let _ = app.emit("start-failed", format!("{shown_name} did not start. Its launcher may show why"));
+            }
         }
         let _ = app.emit("app-exited", exit_key);
     });
@@ -658,6 +668,13 @@ pub struct GameMarker {
     launcher: Vec<String>,
 }
 
+/// A game that a launcher starts for us.
+pub struct Imported {
+    pub marker: GameMarker,
+    /// The launcher was open already, so it takes the launch over.
+    pub handed_over: bool,
+}
+
 impl GameMarker {
     pub fn new(launcher: &[&str], vars: Vec<(String, Option<String>)>) -> Self {
         Self { vars, launcher: launcher.iter().map(|l| l.to_ascii_lowercase()).collect() }
@@ -736,13 +753,14 @@ fn launcher_games(group: u32) -> Vec<(u32, u64)> {
 static HANDOFF: Mutex<Vec<(String, GameMarker)>> = Mutex::new(Vec::new());
 
 /// Wait for a handed-off game to appear (up to [`HANDOFF_APPEAR`]) and then to exit. Returns
-/// once the game is gone or never showed up; the caller emits `app-exited` either way.
-fn follow_handoff(marker: &GameMarker, key: &str) {
+/// once the game is gone (true) or never showed up (false); the caller emits `app-exited` either
+/// way.
+fn follow_handoff(marker: &GameMarker, key: &str) -> bool {
     let deadline = std::time::Instant::now() + HANDOFF_APPEAR;
     while marker_processes(marker).is_empty() {
         if std::time::Instant::now() >= deadline {
             tracing::warn!("watchdog: '{key}' handed off but its game never appeared");
-            return;
+            return false;
         }
         std::thread::sleep(std::time::Duration::from_millis(500));
     }
@@ -756,6 +774,7 @@ fn follow_handoff(marker: &GameMarker, key: &str) {
     }
     crate::sync::lock_or_recover(&HANDOFF, "watchdog.HANDOFF").retain(|(k, _)| k != key);
     tracing::info!("watchdog: handed-off '{key}' exited");
+    true
 }
 
 /// Close every handed-off game being followed. It is asked first (`end_after_grace`), then every

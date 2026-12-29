@@ -412,7 +412,8 @@ All notable changes to OmniDeck are documented here. Format follows
   of a reason ("can't connect", "no answer in time", the HTTP status). The address is in the log.
   A film that the player cannot open now says so; before, Home came back without a word.
 - **An app that fails right at its start** now says so ("Heroic stopped right after its start").
-  Before, nothing at all happened on the screen, as if the press had not counted.
+  Before, nothing at all happened on the screen, as if the press had not counted. The same for a
+  Lutris or Heroic game that its launcher cannot start, for example because its files are gone.
 - **Imported games and films are no longer at risk of being killed about nine seconds after they
   start.** They were started from a worker thread that ends when idle, and Linux then ends every
   program that asked to go down with its parent (gamescope's launch helper does). Everything the

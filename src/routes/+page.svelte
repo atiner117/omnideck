@@ -1482,7 +1482,7 @@
         deckFocus = i >= 0 ? i + 1 : clamp(deckFocus, 0, a.length);
       }).catch(() => {});
     }).then((u) => off.push(u));
-    api.onStartFailed((e) => { status = ""; reportError(`${e.payload} stopped right after its start`, e.payload); }).then((u) => off.push(u));
+    api.onStartFailed((e) => { status = ""; reportError(e.payload, e.payload); }).then((u) => off.push(u));
     api.onPlayFailed((e) => { status = ""; reportError(`Couldn't play ${e.payload}`, e.payload); }).then((u) => off.push(u));
     // A tap dismisses an open overview, otherwise toggles Home / last owned app.
     api.onGuideTap(() => {

@@ -95,6 +95,6 @@ test("a film the player could not open, and an app that fails at once, say so", 
   await expect(page.locator(".xitem").first()).toBeVisible();
   await emit(page, "play-failed", "Dune: Part Two");
   await expect(page.getByText("Couldn't play Dune: Part Two")).toBeVisible();
-  await emit(page, "start-failed", "Heroic");
+  await emit(page, "start-failed", "Heroic stopped right after its start");
   await expect(page.getByText("Heroic stopped right after its start")).toBeVisible();
 });

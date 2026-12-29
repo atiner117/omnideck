@@ -143,7 +143,7 @@ export const pageError = (message: string) => invoke<void>("page_error", { messa
 // ---- events ----
 /** A launched app/game exited — payload is the launch id (the tile id) we passed at launch. */
 export const onAppExited = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("app-exited", cb);
-/** A started program ended with an error before anything of it was seen. */
+/** A started program was gone before anything of it was seen; the payload says it in words. */
 export const onStartFailed = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("start-failed", cb);
 /** A film the player could not open; the payload is its name. */
 export const onPlayFailed = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("play-failed", cb);

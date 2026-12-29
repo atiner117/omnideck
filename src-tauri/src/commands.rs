@@ -201,19 +201,13 @@ fn launch_library_game_now(
     match game.launch {
         library::LaunchSpec::Steam { appid } => launch_game_now(app, appid, Some(name), launch_id),
         library::LaunchSpec::Command { argv, marker } => {
-            // Only a launch that will be HANDED OFF needs following; a cold launcher stays the
-            // game's parent inside our process group, which the watchdog already owns.
-            let handoff = marker.filter(|m| m.launcher_running());
-            if handoff.is_some() {
-                tracing::info!("launch_library_game: '{name}' — launcher already running, following the handoff");
-            }
             // Overrides are keyed by the TILE id; the launch id carries a `#<seq>` suffix.
             let overrides = config::load_or_create().launch_overrides.get(&game.id).cloned();
             let mut exec = argv;
             if let Some(ov) = &overrides {
                 exec.extend(ov.args.iter().cloned());
             }
-            spawn_tracked(app, exec, overrides.as_ref(), name, launch_id, handoff, true)
+            spawn_tracked(app, exec, overrides.as_ref(), name, launch_id, marker, true)
         }
     }
 }
@@ -719,11 +713,11 @@ fn spawn_tracked(
     overrides: Option<&config::LaunchOverride>,
     name: String,
     id: Option<String>,
-    handoff: Option<watchdog::GameMarker>,
+    marker: Option<watchdog::GameMarker>,
     game: bool,
 ) -> Result<(), String> {
     if let crate::switcher::Open::Start(thawed) = crate::switcher::show_if_open(id.as_deref(), &exec) {
-        let group = spawn_new(app, exec, overrides, name, id, handoff, game)?;
+        let group = spawn_new(app, exec, overrides, name, id, marker, game)?;
         crate::switcher::freeze_again(thawed, group);
         return Ok(());
     }
@@ -830,7 +824,7 @@ fn spawn_new(
     overrides: Option<&config::LaunchOverride>,
     name: String,
     id: Option<String>,
-    handoff: Option<watchdog::GameMarker>,
+    marker: Option<watchdog::GameMarker>,
     game: bool,
 ) -> Result<u32, String> {
     let (cmd, args) = exec.split_first().ok_or("empty command")?;
@@ -861,10 +855,15 @@ fn spawn_new(
             command.env(k, v);
         }
     }
+    // Looked at before the start: afterwards the new one is running too.
+    let imported = marker.map(|marker| watchdog::Imported { handed_over: marker.launcher_running(), marker });
+    if imported.as_ref().is_some_and(|i| i.handed_over) {
+        tracing::info!("launch: '{name}' goes to a launcher that is already running, following the handoff");
+    }
     let child = crate::proc::spawn_lasting(command).map_err(|e| spawn_error(cmd, &e))?;
     let name = if name.is_empty() { cmd.clone() } else { name };
     let group = child.id();
-    watchdog::watch_child(app, child, exec, name, id, handoff, game);
+    watchdog::watch_child(app, child, exec, name, id, imported, game);
     Ok(group)
 }
 
