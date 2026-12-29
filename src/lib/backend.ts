@@ -137,6 +137,9 @@ export const cancelSleepTimer = () => invoke<boolean>("cancel_sleep_timer");
  *  tick listener attaches), then rely on `sleep-timer-tick` events. */
 export const getSleepTimer = () => invoke<SleepTimerStatus | null>("get_sleep_timer");
 
+/** Put an error of the page into OmniDeck's log. */
+export const pageError = (message: string) => invoke<void>("page_error", { message });
+
 // ---- events ----
 /** A launched app/game exited — payload is the launch id (the tile id) we passed at launch. */
 /** An episode was watched to its end: the one after it. */

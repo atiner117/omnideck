@@ -43,6 +43,8 @@ export type Backend = {
   mediaBrowse: Record<string, Wire<MediaItem>[]>;
   nowPlaying: Wire<MediaInfo> | null;
   liveApps: Wire<LiveApp>[];
+  /** `quit` and `power_action`: how long they take (ms), and what they fail with. */
+  sessionEnd: { after: number; error: string | null };
   /** What a Guide tap did (`switch_app`). */
   switchResult: SwitchResult;
   update: Wire<UpdateInfo>;
@@ -52,6 +54,10 @@ export type Backend = {
   appIcons: Record<string, string>;
   inSession: boolean;
   cef?: boolean;
+  /** Commands that fail, with the error the backend would give. */
+  failing?: Record<string, string>;
+  /** How long `deck_open` takes, in ms (the backend hides the apps first). */
+  deckOpenMs?: number;
 };
 
 const app = (
@@ -319,6 +325,7 @@ export function defaultBackend(): Backend {
     mediaBrowse: MEDIA_BROWSE,
     nowPlaying: null,
     liveApps: [],
+    sessionEnd: { after: 0, error: null },
     switchResult: "app",
     update: { current: "0.2.0", latest: "0.2.0", update_available: false, url: "", notes: "" },
     art: {},

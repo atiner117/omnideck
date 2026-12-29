@@ -216,6 +216,24 @@ test("Guide on Home with no app open is not an error", async ({ page }) => {
   await expect(page.locator(".toast")).toHaveCount(0); // and it goes away by itself
 });
 
+test("Guide in an app that came up over the overview is meant for the app", async ({ page }) => {
+  await boot(page, { inSession: true, liveApps: LIVE_APPS, switchResult: "home" });
+  const calls = (name: string) => page.evaluate((n) => window.__omnideckMock.calls.filter((c) => c === n).length, name);
+  const front = (deck: boolean) => page.evaluate((d) => { document.hasFocus = () => d; }, deck);
+  await emit(page, "guide-hold", null);
+  await expect(page.locator("section.deck")).toBeVisible();
+  await front(false); // the app that was still loading
+  await emit(page, "guide-hold", null);
+  await expect.poll(() => calls("deck_open")).toBe(2);
+  await front(true);
+  await expect(page.locator("section.deck")).toBeVisible();
+  await front(false);
+  await emit(page, "guide-tap", null);
+  await expect.poll(() => calls("switch_app")).toBe(1);
+  await expect(page.locator("section.deck")).toHaveCount(0);
+  expect(await calls("deck_cancel")).toBe(0);
+});
+
 test("Guide reports an open app that would not come forward", async ({ page }) => {
   await boot(page, { inSession: true, switchResult: "unchanged" });
   await emit(page, "guide-tap", null);
@@ -229,6 +247,7 @@ test("a double press on Power does not exit", async ({ page }) => {
   await page.getByRole("button", { name: "Power menu" }).click();
   await press("South");
   await expect(page.getByRole("dialog")).toContainText("Log out?");
+  await expect(page.getByRole("dialog")).not.toContainText("Still open");
   expect(await quits()).toBe(0);
   await press("East");
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -237,6 +256,30 @@ test("a double press on Power does not exit", async ({ page }) => {
   await press("South");
   await press("South");
   await expect.poll(quits).toBe(1);
+});
+
+test("the question before logging out names what is still open", async ({ page }) => {
+  await boot(page, { liveApps: LIVE_APPS });
+  await page.getByRole("button", { name: "Power menu" }).click();
+  await emit(page, "gamepad-event", { kind: "button_pressed", code: "South" });
+  await expect(page.getByRole("dialog")).toContainText("Still open: ELDEN RING, Spotify. What is not saved");
+});
+
+test("logging out closes what is open first, and says so until it is done", async ({ page }) => {
+  await boot(page, { inSession: true, liveApps: LIVE_APPS, sessionEnd: { after: 1000, error: "denied" } });
+  const press = (code: string) => emit(page, "gamepad-event", { kind: "button_pressed", code });
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "Power menu" }).click();
+  await press("South");
+  await expect(dialog).toContainText("Still open: ELDEN RING, Spotify. OmniDeck closes this first");
+  await press("South");
+  await expect(dialog).toContainText("Closing ELDEN RING, Spotify first");
+  await press("South");
+  await press("East");
+  await expect(dialog).toBeVisible();
+  expect(await page.evaluate(() => window.__omnideckMock.calls.filter((c) => c === "quit").length)).toBe(1);
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator(".toast.err")).toContainText("Couldn't exit");
 });
 
 test("a pad that disconnects while held, or opens Now Playing, stops the repeat", async ({ page }) => {

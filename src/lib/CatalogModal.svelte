@@ -4,6 +4,7 @@
      report back through the on* callbacks. Row styling comes from the shared modal
      vocabulary in Modal.svelte. -->
 <script lang="ts">
+  import { pointerMoved } from "./pointer";
   import Modal from "./Modal.svelte";
   import type { App } from "./backend";
 
@@ -43,7 +44,7 @@
   <div class="catlist">
     {#each entries as c, i (c.id)}
       {#if sort === "group" && (i === 0 || entries[i - 1].category !== c.category)}<div class="cgroup">{c.category ?? "apps"}</div>{/if}
-      <button type="button" class="crow" class:focused={i === focus} data-cat={i} onmouseenter={() => onfocus(i)} onclick={() => { onfocus(i); ontoggle(i); }}>
+      <button type="button" class="crow" class:focused={i === focus} data-cat={i} onmousemove={(e) => pointerMoved(e) && onfocus(i)} onclick={() => { onfocus(i); ontoggle(i); }}>
         <span class="cicon" style="background:{appIcons[c.id] ? (iconBg[c.id] ?? '#f4f5f8') : c.accent}">{#if appIcons[c.id]}<img class="appicon" src={appIcons[c.id]} alt="" />{:else}{c.icon}{/if}</span>
         <span class="cname">{c.name}</span>
         <span class="cstate" class:on={isAdded(c.id)}>{isAdded(c.id) ? "✓ Added" : "+ Add"}</span>
