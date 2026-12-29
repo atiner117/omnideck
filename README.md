@@ -78,9 +78,11 @@ profiles when the hardware can handle it.
   Home and the last OmniDeck-launched app without closing it. Hold **Guide** (or press
   `Ctrl+Alt+Insert`) for a task overview: select Home or a recent running app, **Select**
   (or ✕) to close only that card, **B** to return to the previous foreground app. Neither
-  Guide gesture ever closes anything else. Steam games are not yet actionable cards; the
-  explicit close-all (`Ctrl+Alt+End`, or **Close & return**) does end a Steam game OmniDeck
-  launched — just that game's launch tree, deepest process first, never Steam itself.
+  Guide gesture ever closes anything else. This works over a running Steam game too: it stays
+  open behind Home, and the next tap, its card or its tile goes back to it. Closing its card asks
+  the game to close, so it can save, and after 5 seconds ends what is left of just that game,
+  never Steam itself. The explicit close-all (`Ctrl+Alt+End`, or **Close & return**) does the
+  same to a Steam game OmniDeck launched.
 - 🎮➡️🖱️ **Controller drives launched apps too** (session) — while a launched PWA/browser/
   app is in front, the pad becomes a virtual keyboard+mouse (`/dev/uinput`): **right stick =
   mouse pointer** (the primary way to navigate any web UI), `A`/cross = click, dpad/left
@@ -93,7 +95,7 @@ profiles when the hardware can handle it.
 - 🧊 **Silent hidden apps are frozen** (session) — switching away keeps *audible* apps
   running (background music is a feature), but a hidden app with no active audio stream
   is SIGSTOPped until you switch back — a hidden software-rendering PWA no longer burns
-  hundreds of watts behind the dashboard.
+  hundreds of watts behind the dashboard. A **game** is always paused behind Home.
 - 🔎 **Global search** — find games & apps instantly, with a configurable web-search
   fallback (DuckDuckGo / Google / Brave / Bing, or your own SearXNG via config).
 - 🌊 **Live wallpaper & ambient music** — PSP-style wave ribbons and a synthesized
@@ -102,7 +104,8 @@ profiles when the hardware can handle it.
   stays clean.
 - ▶️ **Now Playing + exit watchdog** — launches a Steam game, watches Steam's running
   state, shows a "now playing" card, and detects when you quit back to the launcher.
-- ⏻ **Power menu** — Exit / Suspend / Restart / Shut down (with confirm) via `systemctl`.
+- ⏻ **Power menu** — Exit / Suspend / Restart / Shut down (with confirm) via `systemctl`. In a
+  session, what is open is closed first, so that a game can save.
 - ⭐ **Dashboard** — pinned favorites plus a configurable recently-played row.
 - 🎨 **Theming** — config-driven accent color, UI scale, background blur/brightness,
   optional navigation sounds, clock.
@@ -192,8 +195,11 @@ Power (Exit / Suspend / Restart / Shut down) is in the **⏻** menu in the top b
 For **OmniDeck-launched** apps, Guide reads controller hardware directly and the keyboard
 chords are session-wide X grabs. The switcher hides apps instead of killing them: audible apps
 (music) keep playing, and a card restores that app. Over a window OmniDeck did not open, Guide
-still goes Home, and the next tap goes back. A Steam game is not yet an owned app card;
-its gamescope focus path differs and is being validated separately.
+still goes Home, and the next tap goes back. That includes Steam games.
+
+A **game** is paused a second after you left it for Home, sound too, and goes on when you come back.
+An online game drops its connection if you stay away for long. Clients that show a game running
+somewhere else (Moonlight, Steam Link, web pages) are not paused.
 
 On a controller, **Select** opens search with an **on-screen keyboard** (D-pad to move,
 ✕/A to type, bumpers to pick a result) — search and launch without a keyboard.
