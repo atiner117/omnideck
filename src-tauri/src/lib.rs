@@ -21,6 +21,8 @@ mod cli;
 mod commands;
 mod config;
 mod config_edit;
+#[cfg(test)]
+mod docs_check;
 mod gamepad;
 mod gpu;
 mod heroic;
