@@ -241,8 +241,10 @@ export const SETTING_DEFS: SettingDef[] = [
     },
   },
   {
+    // Always shown (FE-3). It used to show only while the volume matched no preset, so a press
+    // that landed on one (30, 60 or 100%) removed the row under the cursor: the next ◀▶ went to
+    // "Ambient music", then out of Settings. Raising it from 0% turns the sounds back on.
     key: "soundvol", label: "Sound volume", type: "num",
-    visible: (s) => soundLabel(s) === "Custom",
     value: (s) => `${Math.round((s.sound_volume ?? 0.6) * 100)}%`,
     get: (s) => s?.sound_volume ?? 0.6,
     set: (v) => ({ sound_volume: v, sound: v > 0 }),

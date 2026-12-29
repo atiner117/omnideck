@@ -1,7 +1,34 @@
 // OmniDeck — tiny child-process helpers shared by modules that shell out.
 use std::io::Read;
-use std::process::{Command, ExitStatus, Output, Stdio};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::sync::mpsc::{channel, Sender};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
+
+type SpawnJob = (Command, Sender<std::io::Result<Child>>);
+
+/// Start a program the user launched, from a thread that lives as long as OmniDeck.
+///
+/// Linux sends a child its parent-death signal (`PR_SET_PDEATHSIG`) when the THREAD that
+/// started it ends, not only the process. gamescope's `gamescopereaper` asks for that signal,
+/// and so does `bwrap --die-with-parent`. The blocking pool ends a thread after ten idle
+/// seconds, so a game started from there was killed about nine seconds into its run.
+/// Only the spawn itself happens here; the work around it stays on the caller's thread.
+pub fn spawn_lasting(cmd: Command) -> std::io::Result<Child> {
+    static SPAWNER: LazyLock<Sender<SpawnJob>> = LazyLock::new(|| {
+        let (tx, rx) = channel::<SpawnJob>();
+        std::thread::spawn(move || {
+            for (mut cmd, reply) in rx {
+                let _ = reply.send(cmd.spawn());
+            }
+        });
+        tx
+    });
+    let (reply, child) = channel();
+    let gone = || std::io::Error::other("the launch thread has ended");
+    SPAWNER.send((cmd, reply)).map_err(|_| gone())?;
+    child.recv().map_err(|_| gone())?
+}
 
 /// `Command::output()` with a deadline: spawn, drain stdout on a reader thread, poll
 /// `try_wait`, and KILL the child when the deadline passes (returning None). Plain
@@ -49,12 +76,56 @@ pub fn read_proc(pid: u32, file: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&raw).into_owned())
 }
 
+/// Run `work` until it ends by itself: after a panic it starts again, a second later. For what
+/// nothing else can replace while it is gone (the controller).
+pub fn keep_running(what: &str, mut work: impl FnMut()) {
+    while std::panic::catch_unwind(std::panic::AssertUnwindSafe(&mut work)).is_err() {
+        tracing::error!("{what}: stopped by the panic above; starting again");
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::output_with_timeout;
+    use super::{output_with_timeout, spawn_lasting};
     use std::os::unix::process::CommandExt as _;
-    use std::process::Command;
+    use std::process::{Child, Command};
     use std::time::Duration;
+
+    /// Starts a child that asks for a parent-death signal, from a thread that ends right after.
+    fn started_by_a_thread_that_ends(spawn: fn(Command) -> std::io::Result<Child>) -> Child {
+        use std::os::unix::process::CommandExt;
+        let mut cmd = Command::new("sleep");
+        cmd.arg("30");
+        // SAFETY: prctl is async-signal-safe and touches only the new child.
+        unsafe {
+            cmd.pre_exec(|| match libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) {
+                0 => Ok(()),
+                _ => Err(std::io::Error::last_os_error()),
+            });
+        }
+        std::thread::spawn(move || spawn(cmd)).join().unwrap().expect("sleep starts")
+    }
+
+    #[test]
+    fn a_launched_program_outlives_the_thread_that_asked_for_it() {
+        // The trap itself: a plain spawn dies with its thread.
+        let mut plain = started_by_a_thread_that_ends(|mut c| c.spawn());
+        assert!(!plain.wait().unwrap().success());
+
+        let mut lasting = started_by_a_thread_that_ends(spawn_lasting);
+        std::thread::sleep(Duration::from_millis(300));
+        let alive = lasting.try_wait().unwrap().is_none();
+        let _ = lasting.kill();
+        let _ = lasting.wait();
+        assert!(alive, "killed when the calling thread ended");
+    }
+
+    #[test]
+    fn a_program_that_is_not_there_is_still_reported() {
+        let e = spawn_lasting(Command::new("/nonexistent/omnideck-test")).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
+    }
 
     #[test]
     fn a_process_name_cut_inside_a_letter_is_still_read() {
@@ -93,5 +164,15 @@ mod tests {
         big.args(["-c", "head -c 200000 /dev/zero"]);
         let out = output_with_timeout(big, Duration::from_secs(5)).expect("big output completes");
         assert_eq!(out.stdout.len(), 200_000);
+    }
+
+    #[test]
+    fn work_that_panics_is_started_again_until_it_ends() {
+        let mut runs = 0;
+        super::keep_running("test", || {
+            runs += 1;
+            if runs == 1 { panic!("on purpose"); }
+        });
+        assert_eq!(runs, 2);
     }
 }

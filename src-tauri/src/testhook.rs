@@ -45,7 +45,7 @@ pub fn spawn_if_enabled(app: tauri::AppHandle) {
                 Some("tap") => drop(app.emit("guide-tap", ())),
                 Some("hold") => drop(app.emit("guide-hold", ())),
                 Some("close") => if crate::watchdog::return_home() { drop(app.emit("app-closed", ())) },
-                Some("quit") => crate::commands::quit(app.clone()),
+                Some("quit") => tauri::async_runtime::block_on(crate::commands::quit(app.clone())),
                 Some(other) => tracing::warn!("testhook: unknown command {other:?}"),
                 None => {}
             }
