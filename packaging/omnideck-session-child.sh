@@ -22,9 +22,10 @@
 
 # omnideck_thaw_stopped_groups [ROOT_PID]
 #   CONT then TERM every job-control-stopped (state T, not tracer-stopped t) process that is
-#   ours (same uid), in our session (same SID) and — when ROOT_PID is given — descended from
-#   ROOT_PID (gamescopereaper is a subreaper, so OmniDeck's orphans reparent to it and the
-#   walk still finds them). Whole process groups are signalled, so a frozen browser's
+#   ours (same uid) and descended from ROOT_PID (gamescopereaper is a subreaper, so OmniDeck's
+#   orphans reparent to it and the walk still finds them), whatever its session: umu and Steam
+#   give a game one of its own. Without ROOT_PID, every one in our session (same SID). Whole
+#   process groups are signalled, so a frozen browser's
 #   helpers wake with it. Our own group is never group-signalled: each stopped pid in it is
 #   signalled on its own (all of them — one frozen straggler keeps the reaper waiting).
 #   Prints one line per signalled target on stderr. Always returns 0.
@@ -40,12 +41,12 @@ omnideck_thaw_stopped_groups() {
       { pp[$1] = $2; pg[$1] = $3; ss[$1] = $4; uu[$1] = $5; st[$1] = $6 }
       END {
         for (p in st) {
-          if (st[p] !~ /^T/ || ss[p] != sid || uu[p] != uid || p == self) continue
+          if (st[p] !~ /^T/ || uu[p] != uid || p == self) continue
           if (root != "") {
             q = p; n = 0
             while (q != root && q > 1 && n < 64) { q = pp[q]; n++ }
             if (q != root) continue
-          }
+          } else if (ss[p] != sid) continue
           if (pg[p] == selfpg) print p, pg[p]
           else if (!(pg[p] in seen)) { seen[pg[p]] = 1; print p, pg[p] }
         }

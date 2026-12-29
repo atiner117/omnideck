@@ -502,8 +502,40 @@ All notable changes to OmniDeck are documented here. Format follows
   windows that state no process id, and in apps opened by a script that then ends, Guide did
   nothing and there was no way Home without a keyboard. A window's app is now looked up at the X
   server instead of taken from the window. Over a window OmniDeck did not open, Guide goes Home
-  and the next tap goes back; a running Steam game is still left in front. An app counts as
-  running for as long as it has a window, so its card and "Close" stay too.
+  and the next tap goes back. An app counts as running for as long as it has a window, so its
+  card and "Close" stay too.
+- **Guide reaches Home while a Steam game runs**: it did nothing in the game, in any app opened
+  while a game was running, and for two minutes after a Steam launch that failed. Home now comes
+  up over the game. The next tap goes back, the overview has a card for the game (also for one
+  started from Big Picture) with a working "Close", and pressing the tile of a running game
+  brings it back instead of doing nothing. If Steam answers the same
+  press by opening Big Picture, that is undone once, as it already was without a game. OmniDeck
+  still never takes the screen from a game by itself.
+- **An app that hangs can be closed from the couch**: "Close" on its card a second time, a few
+  seconds after the first, ends it for good. Before, an app that ignored the request could never
+  be closed.
+- **Log out, restart and shut down close what is open first**, and say so before. A game that waits
+  behind Home is asked to close, so it can save. Until now it was cut off with the session, a
+  Windows game without any warning. An app that does not answer holds this up for 10 seconds at
+  most. If the system refuses to restart or shut down, nothing is closed.
+- **A game is paused while Home is in front of it**, a second after you left it: a Steam game, one from
+  Lutris or Heroic, and a `games` tile. All of it stands still, sound too, and goes on when you come back
+  or close it. One that is just quitting is left to finish.
+  A game that is played online loses its connection if you stay away for long. Not paused:
+  Moonlight, Steam Link and web pages, which only show a game that runs somewhere else.
+- **Windows games that minimise themselves come back** (older ones, with Direct3D 9 in exclusive
+  fullscreen): with gamescope 3.17.3, Guide showed Home and the way back failed, Home was in front again
+  at once. With 3.17.0, Guide did nothing in such a game from Lutris, Heroic or a `games` tile. Both work
+  now, for Wine and Proton.
+- **Guide in an app that came up over the overview**: opening the overview while an app was still
+  loading left it open under that app. The next tap only closed it, unseen, and a hold did nothing.
+- **Closing a game lets it save**: a Windows game, from Steam, Lutris, Heroic or a `games` tile,
+  was ended at once by the signal OmniDeck sent, without hearing of it. Its window is now asked
+  to close first, and only what is still there after 5 seconds is ended. That includes the game
+  of a Lutris or Heroic that is open as an app, when the launcher's own card is closed, and a
+  Windows game that Lutris runs in a session of its own, which the signal did not reach.
+- **A browser closed while paused behind Home quits cleanly**: it got the signal to quit twice.
+  Chromium saves on the first and dies on the second, and in half of the cases the second won.
 - **The controller no longer types into games**: in `games` tiles and imported games, which read
   the controller themselves, the sticks and buttons also arrived as arrow keys and mouse. The
   windows of Lutris and Heroic themselves and web tiles still get them.

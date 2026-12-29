@@ -7,10 +7,12 @@
 //   gpu        — NVIDIA/WebKitGTK env re-exec (session-specific workarounds)
 //   cli        — headless debug subcommands (probe/scan/config/gridart/catalog/media)
 //   mpris      — event-driven Now Playing over the session bus
+//   aside      — other windows stand aside while a Windows game comes back
 //   asset      — the omnideck:// protocol serving on-disk art
 //   apps, capability, config, http, icons, library, steamgriddb — domain modules
 mod apps;
 mod artwork_cache;
+mod aside;
 mod asset;
 mod audio;
 mod background;
@@ -33,6 +35,7 @@ mod media_profiles;
 mod media_server;
 mod mpris;
 mod navpad;
+mod pause;
 mod pin;
 mod power_save;
 mod proc;

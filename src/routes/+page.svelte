@@ -686,6 +686,10 @@
     const app = apps.find((x) => x.id === tileId) ?? apps.find((x) => x.name === a.name);
     return app?.icon ?? "🎮";
   }
+  // An app that was still loading when the overview was opened came up over it. A press is meant
+  // for that app then, not for the overview: the first tap only closed it unseen, and a hold did
+  // nothing at all.
+  function overviewCovered() { return deckOpen && !deckBusy && !document.hasFocus(); }
   async function openDeck() {
     if (deckOpen || deckBusy) return;
     // The overview takes over: a held direction stops here instead of moving the rail behind it,
@@ -898,8 +902,9 @@
   // ---- power menu · confirm · custom-launcher form ----
   let powerOpen = $state(false);
   let powerFocus = $state(0);
-  /** A pending confirm: a power action, or `remove` of the app tile `id` (info sheet). */
-  let confirmAct = $state<{ key: string; label: string; id?: string } | null>(null);
+  /** A pending confirm: a power action, or `remove` of the app tile `id` (info sheet).
+   *  `busy`: said yes, and what is open is being closed first, which can take some seconds. */
+  let confirmAct = $state<{ key: string; label: string; id?: string; open?: string[]; busy?: boolean } | null>(null);
   let formOpen = $state(false); // custom-launcher form ($lib/LauncherForm.svelte owns the fields)
   const powerLabel = (p: (typeof POWER)[number]) => (p.key === "exit" && inSession ? "Log out" : p.label);
   function openPower() { holdStop(); powerOpen = true; powerFocus = 0; }
@@ -911,15 +916,31 @@
     // Exit is the row the menu opens on, so it needs the confirm step too: without it a double
     // tap on the Power tile ended the session.
     if (key === "suspend") api.powerAction("suspend").catch((e) => reportError("Suspend failed", e));
-    else confirmAct = { key, label: powerLabel(POWER[powerFocus]) };
+    else {
+      confirmAct = { key, label: powerLabel(POWER[powerFocus]) };
+      // A game can wait behind Home, unsaved and out of sight.
+      api.deckList().then((open) => { if (confirmAct?.key === key) confirmAct.open = open.map((a) => a.name); }).catch(() => {});
+    }
   }
   function doConfirm() {
-    if (!confirmAct) return;
-    const { key, id } = confirmAct;
-    if (key === "remove" && id) saveApps(apps.filter((a) => a.id !== id), () => api.removeApp(id));
-    else if (key === "exit") api.quit().catch((e) => reportError("Couldn't exit", e));
-    else api.powerAction(key).catch((e) => reportError("Power action failed", e));
-    confirmAct = null;
+    if (!confirmAct || confirmAct.busy) return;
+    const act = confirmAct;
+    if (act.key === "remove") {
+      const id = act.id;
+      if (id) saveApps(apps.filter((a) => a.id !== id), () => api.removeApp(id));
+      confirmAct = null;
+      return;
+    }
+    act.busy = true;
+    const close = () => { if (confirmAct === act) confirmAct = null; };
+    (act.key === "exit" ? api.quit() : api.powerAction(act.key))
+      .catch((e) => { reportError(act.key === "exit" ? "Couldn't exit" : "Power action failed", e); close(); });
+    // It stays up until the session ends, so that no further press lands on Home. A `systemctl`
+    // that hangs must not leave a dialog that cannot be closed, though.
+    setTimeout(close, 20_000);
+  }
+  function cancelConfirm() {
+    if (!confirmAct?.busy) confirmAct = null;
   }
   // Show the change at once, then what the file really holds after it: tiles added by hand, or
   // another id for this one. Only the last of several quick changes may do that.
@@ -1202,8 +1223,8 @@
     {
       // Power confirm dialog
       open: () => !!confirmAct,
-      key: (e) => { if (e.key === "Enter") doConfirm(); else if (e.key === "Escape") confirmAct = null; },
-      pad: (c) => { if (c === "South") doConfirm(); else if (c === "East") confirmAct = null; },
+      key: (e) => { if (e.key === "Enter") doConfirm(); else if (e.key === "Escape") cancelConfirm(); },
+      pad: (c) => { if (c === "South") doConfirm(); else if (c === "East") cancelConfirm(); },
       allowHelp: true,
     },
     {
@@ -1501,6 +1522,7 @@
     api.onLaunchNote((e) => { launchNote = e.payload; noteCount++; noteSeen = false; }).then((u) => off.push(u));
     // A tap dismisses an open overview, otherwise toggles Home / last owned app.
     api.onGuideTap(() => {
+      if (overviewCovered()) deckOpen = false;
       if (deckOpen) closeDeck();
       else if (!deckBusy) api.switchApp().then((target) => {
         if (target !== "app") seeNote();
@@ -1510,7 +1532,7 @@
         else if (target === "unchanged") reportError("Couldn't switch app", "No supported app could be brought to the foreground.");
       }).catch((e) => reportError("Couldn't switch app", e));
     }).then((u) => off.push(u));
-    api.onGuideHold(() => { if (!deckOpen) openDeck(); }).then((u) => off.push(u));
+    api.onGuideHold(() => { if (overviewCovered()) deckOpen = false; openDeck(); }).then((u) => off.push(u));
     // MPRIS Now Playing is event-driven (backend zbus watcher). One initial fetch covers the
     // window between mount and the listener attaching; after that, `media-changed` pushes
     // every track/status change in ms (works for native players + browser PWAs).
@@ -1894,18 +1916,24 @@
   {/if}
 
   {#if confirmAct}
-    <Modal labelledby="dlg-confirm" backdropLabel="Cancel" showClose={false} onclose={() => (confirmAct = null)}>
+    <Modal labelledby="dlg-confirm" backdropLabel="Cancel" showClose={false} onclose={cancelConfirm}>
+      {#if confirmAct.busy}
+      <h2 id="dlg-confirm">{confirmAct.label}</h2>
+      <p class="wlead" role="status">{#if inSession && confirmAct.open?.length}Closing <b>{confirmAct.open.join(", ")}</b> first…{:else}One moment…{/if}</p>
+      {:else}
       <h2 id="dlg-confirm">{confirmAct.label}?</h2>
       <p class="wlead">
         {#if confirmAct.key === "remove"}The tile goes away. The program itself stays installed.
         {:else if confirmAct.key === "exit"}This will close OmniDeck{inSession ? " and end the session" : ""}.
         {:else}This will {confirmAct.key === "reboot" ? "restart" : "shut down"} the computer.{/if}
       </p>
+      {#if confirmAct.open?.length}<p class="wlead">Still open: <b>{confirmAct.open.join(", ")}</b>. {inSession ? "OmniDeck closes this first, but what" : "What"} is not saved may be lost.</p>{/if}
       <div class="confirm-btns">
-        <button class="cbtn" onclick={() => (confirmAct = null)}>Cancel</button>
+        <button class="cbtn" onclick={cancelConfirm}>Cancel</button>
         <button class="cbtn danger" onclick={doConfirm}>{confirmAct.label}</button>
       </div>
       <p class="phint">Enter/✕ confirm · Esc/◯ cancel</p>
+      {/if}
     </Modal>
   {/if}
 
