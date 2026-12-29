@@ -424,7 +424,8 @@ All notable changes to OmniDeck are documented here. Format follows
 - **The session installer** takes a relative path to the binary (it wrote it as it was, and the session went
   straight back to the login screen), works with a strict umask, and also makes the entry show up in LightDM
   and ly. The Arch package says on an upgrade that the session files need a new run, on removal how to
-  delete them, and on install or upgrade when the session still starts a build from a checkout.
+  delete them, and on install or upgrade when the session still starts a build from a checkout. A session
+  launcher from before 0.2.0 gets a plain warning: it can stay on a black screen after a crash.
 - The README asks for Rust 1.89, which the dependencies need. It said 1.80.
 - **Guide on Home with no app open** no longer shows the red "Couldn't switch app". It says
   "No app is open"; the error is left for an open app that would not come forward.

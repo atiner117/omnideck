@@ -31,9 +31,18 @@ _other_binary() {
   echo '    To use the package there, run /usr/share/omnideck/install-session.sh again.'
 }
 
+# A launcher from before 0.2.0 starts OmniDeck without omnideck-session-child, so a crash with an
+# app paused behind Home leaves gamescope waiting for it: a black screen that never ends.
+_old_launcher() {
+  local launcher=/usr/local/bin/omnideck-session
+  [ -f "$launcher" ] && ! grep -q -- '-- "[^"]*omnideck-session-child"' "$launcher" || return 1
+  echo '==> The "OmniDeck" login session is from an older OmniDeck: after a crash with an app paused'
+  echo '    it can stay on a black screen. Run /usr/share/omnideck/install-session.sh again.'
+}
+
 post_upgrade() {
   [ -n "$(_session_files)" ] || return 0
-  _other_binary ||
+  _old_launcher || _other_binary ||
     echo '==> To update the "OmniDeck" login session too, run /usr/share/omnideck/install-session.sh again.'
 }
 
