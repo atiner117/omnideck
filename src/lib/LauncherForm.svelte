@@ -100,9 +100,9 @@
 </Modal>
 
 <style>
-  .frow { display: flex; align-items: center; gap: 14px; margin: 8px 0; }
-  .frow label { width: 96px; flex: 0 0 auto; color: #9fb0c8; font-weight: 600; font-size: clamp(13px, 1.3vw, 15px); }
-  .frow input, .frow select { flex: 1; background: #0c1320; border: 1px solid #2c3a5c; color: #eef2f8; border-radius: 9px; padding: 9px 12px; font-size: clamp(13px, 1.4vw, 16px); }
+  .frow { display: flex; align-items: center; gap: .6em; margin: .35em 0; }
+  .frow label { width: 5em; flex: 0 0 auto; color: #9fb0c8; font-weight: 600; font-size: .95em; }
+  .frow input, .frow select { flex: 1; background: #0c1320; border: 1px solid #2c3a5c; color: #eef2f8; border-radius: .4em; padding: .4em .55em; font-size: 1em; }
   .frow input:focus, .frow select:focus { outline: none; border-color: var(--accent); }
   /* Pad cursor on the buttons (script focus doesn't trigger :focus-visible). */
   .confirm-btns .cbtn.padfocus { outline: 2px solid var(--accent); outline-offset: 2px; }
