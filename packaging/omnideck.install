@@ -10,6 +10,7 @@ post_install() {
     It needs sudo and registers a display-manager session, so it is never run
     automatically. Requires the optional dependency: gamescope.
 MSG
+  _other_binary || true
 }
 
 # The files install-session.sh made. They belong to no package.
@@ -21,9 +22,19 @@ _session_files() {
   done
 }
 
+# A login session made before the package (from a build in a checkout) keeps starting that
+# build, not this package's /usr/bin/omnideck. Says so, and succeeds, when that is the case.
+_other_binary() {
+  local launcher=/usr/local/bin/omnideck-session
+  [ -f "$launcher" ] && ! grep -q '"/usr/bin/omnideck"' "$launcher" || return 1
+  echo '==> The "OmniDeck" login session still starts another build, not this package.'
+  echo '    To use the package there, run /usr/share/omnideck/install-session.sh again.'
+}
+
 post_upgrade() {
   [ -n "$(_session_files)" ] || return 0
-  echo '==> To update the "OmniDeck" login session too, run /usr/share/omnideck/install-session.sh again.'
+  _other_binary ||
+    echo '==> To update the "OmniDeck" login session too, run /usr/share/omnideck/install-session.sh again.'
 }
 
 post_remove() {
