@@ -74,11 +74,13 @@ for (const height of [1080, 2160]) {
 
 // Search at every Size, also inside an overscan safe area: the on-screen keyboard grows with the
 // text, and at Huge it once took the whole height, so nothing typed showed a result.
-for (const [w, h] of [[1920, 1080], [1280, 720]] as const) {
-  test(`search keeps at least three results in view at every Size, ${h}p`, async ({ page }) => {
+// One test per safe area: each Size boots the page again, and twelve boots in one test ran past the
+// test's time limit on a slow machine.
+for (const [w, h] of [[1920, 1080], [1280, 720]] as const) for (const overscan of [0, 5, 8]) {
+  test(`search keeps at least three results in view at every Size, ${h}p, overscan ${overscan}%`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: h });
     const seen: string[] = [];
-    for (const overscan of [0, 5, 8]) for (const size of ["small", "medium", "large", "huge"]) {
+    for (const size of ["small", "medium", "large", "huge"]) {
       const be = defaultBackend();
       Object.assign(be.config.settings, { ui_scale: size, overscan_pct: overscan });
       await boot(page, { config: be.config });
@@ -99,7 +101,7 @@ for (const [w, h] of [[1920, 1080], [1280, 720]] as const) {
       const fits = await page.locator(".prefs").evaluate((d) => d.scrollHeight <= d.clientHeight + 1);
       seen.push(`${size}/${overscan}%: ${rows.toFixed(1)} rows${fits ? "" : ", scrolls"}`);
     }
-    console.log(`search rows ${w}x${h}: ${seen.join(", ")}`);
+    console.log(`search rows ${w}x${h}, overscan ${overscan}%: ${seen.join(", ")}`);
     expect(seen.filter((s) => !/: ([3-9]|\d\d)\.\d rows$/.test(s))).toEqual([]);
   });
 }
