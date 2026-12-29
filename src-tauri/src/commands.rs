@@ -1062,8 +1062,6 @@ pub fn get_sleep_timer() -> Option<crate::sleep_timer::SleepTimerStatus> {
 mod tests {
     use super::{for_ipc, is_safe_browser_arg, mpv_start_flag, spawn_error, valid_backup_path};
 
-    /// Nothing secret crosses IPC: tokens, the PIN hash and the SteamGridDB key are masked,
-    /// and the UI gets presence flags instead.
     #[test]
     fn a_tile_of_ones_own_for_a_steam_game_is_that_game() {
         let of = |exec: &[&str]| super::steam_game_in(&exec.iter().map(|a| a.to_string()).collect::<Vec<_>>()).map(str::to_string);
@@ -1081,6 +1079,8 @@ mod tests {
         }
     }
 
+    /// Nothing secret crosses IPC: tokens, the PIN hash and the SteamGridDB key are masked,
+    /// and the UI gets presence flags instead.
     #[test]
     fn ipc_config_masks_every_credential() {
         let mut cfg = crate::config::Config::default();
