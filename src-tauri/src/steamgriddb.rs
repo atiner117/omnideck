@@ -64,7 +64,7 @@ fn prune_cache(dir: &Path, max_bytes: u64) {
 /// GET a URL, buffering at most `max` bytes — guards against an OOM from a huge or buggy
 /// response (content-length can be absent or lie, so we cap the actual byte stream).
 async fn fetch_capped(url: &str, max: usize) -> Option<Vec<u8>> {
-    let mut resp = crate::http::client().get(url).send().await.ok()?;
+    let mut resp = crate::http::client().get(url).send().await.ok()?.error_for_status().ok()?;
     let mut buf = Vec::new();
     loop {
         match resp.chunk().await {
@@ -199,13 +199,28 @@ async fn by_name(dir: &Path, api: &str, stem: &str, title: &str, key: &str) -> O
     }
 }
 
-/// An already-cached `<stem>_box.{jpg,png,webp}`.
+/// An already-cached `<stem>_box.{jpg,png,webp}`. A file that is no picture does not count:
+/// error pages of the image host used to be saved as covers.
 fn cached_box(dir: &Path, stem: &str) -> Option<String> {
+    use std::io::Read;
+    let is_picture = |p: &PathBuf| {
+        let mut head = Vec::new();
+        let read = std::fs::File::open(p).and_then(|f| f.take(12).read_to_end(&mut head));
+        read.is_ok() && crate::artwork_cache::sniff_ext(&head).is_some()
+    };
     ["jpg", "png", "webp"]
         .iter()
         .map(|ext| dir.join(format!("{stem}_box.{ext}")))
-        .find(|p| p.exists())
+        .find(is_picture)
         .map(|p| p.to_string_lossy().into_owned())
+}
+
+/// Save a downloaded box, if it is a picture.
+fn store_box(dir: &Path, stem: &str, bytes: &[u8]) -> Option<String> {
+    let ext = crate::artwork_cache::sniff_ext(bytes)?;
+    let path = dir.join(format!("{stem}_box.{ext}"));
+    crate::config::write_atomic(&path, bytes).ok()?;
+    Some(path.to_string_lossy().into_owned())
 }
 
 enum Grids {
@@ -233,23 +248,42 @@ async fn grid_to_cache(dir: &Path, api: &str, key: &str, stem: &str) -> Option<G
     if !img_url.starts_with("https://") {
         return None;
     }
-    let ext = if img_url.ends_with(".png") {
-        "png"
-    } else if img_url.ends_with(".webp") {
-        "webp"
-    } else {
-        "jpg"
-    };
     let bytes = fetch_capped(&img_url, 16 * 1024 * 1024).await?; // box art is ~KB–low MB; 16 MiB cap
-    let path = dir.join(format!("{stem}_box.{ext}"));
-    std::fs::write(&path, &bytes).ok()?;
+    let path = store_box(dir, stem, &bytes)?;
     prune_cache(dir, MAX_CACHE_BYTES); // evict oldest art if the cache outgrew its budget
-    Some(Grids::Cached(path.to_string_lossy().into_owned()))
+    Some(Grids::Cached(path))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{by_name, encode_segment, normalize_title, pick_match, prune_cache, title_stem};
+    use super::{by_name, cached_box, encode_segment, fetch_capped, normalize_title, pick_match, prune_cache, store_box, title_stem};
+
+    /// One 503 from the image host was saved as the game's cover and shown broken from then on.
+    #[test]
+    fn an_error_page_is_never_a_cover() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/box.jpg", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for (mut s, status) in listener.incoming().flatten().zip(["503 Service Unavailable", "200 OK"]) {
+                let _ = s.read(&mut [0u8; 2048]);
+                let _ = write!(s, "HTTP/1.1 {status}\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbody");
+            }
+        });
+        let get = || tauri::async_runtime::block_on(fetch_capped(&url, 100));
+        assert_eq!((get(), get()), (None, Some(b"body".to_vec())));
+
+        let dir = std::env::temp_dir().join(format!("omnideck-sgdb-page-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(store_box(&dir, "570", b"<html>busy</html>"), None);
+        // One saved by an earlier version, and then the real picture (a PNG behind a .jpg URL).
+        std::fs::write(dir.join("570_box.jpg"), "<html>busy</html>").unwrap();
+        assert_eq!(cached_box(&dir, "570"), None);
+        let saved = store_box(&dir, "570", b"\x89PNG\r\n\x1a\n and the rest");
+        assert!(saved.as_ref().is_some_and(|p| p.ends_with("570_box.png")) && saved == cached_box(&dir, "570"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_reused_id_or_a_corrected_title_gets_its_own_cache_entry() {
