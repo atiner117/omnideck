@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HeldKeys } from "./heldKeys";
+import { HeldKeys, REPEAT_WAIT_MS, waited } from "./heldKeys";
 
 const key = (code: string, repeat = false) => ({ code, repeat });
 
@@ -25,5 +25,17 @@ describe("HeldKeys", () => {
     held.press(key("Enter"));
     held.release(key("Enter"));
     expect(held.press(key("Enter", true))).toBe(false);
+  });
+});
+
+describe("waited", () => {
+  it("lets a repeat through that comes as the key repeats", () => {
+    expect(waited({ timeStamp: 1000 }, 1000 + 40)).toBe(false);
+    expect(waited({ timeStamp: 1000 }, 1000 + REPEAT_WAIT_MS)).toBe(false);
+  });
+
+  it("drops one that waited behind a slow paint", () => {
+    expect(waited({ timeStamp: 1000 }, 1000 + REPEAT_WAIT_MS + 1)).toBe(true);
+    expect(waited({ timeStamp: 1000 }, 1000 + 2000)).toBe(true);
   });
 });
