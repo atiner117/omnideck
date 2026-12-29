@@ -40,6 +40,8 @@
     onoskpress: (key: string) => void;
     onclose: () => void;
   } = $props();
+  /** What a screen reader says for the keys that are a symbol only. */
+  const KEY_NAMES: Record<string, string> = { "␣": "Space", "⌫": "Delete", "✕": "Clear", "⏎": "Search" };
 </script>
 
 <Modal labelledby="dlg-search" backdropLabel="Close search" closeLabel="Close search" {onclose}>
@@ -63,7 +65,7 @@
        typing and comes back the moment the D-pad touches it (the page tracks the source). -->
   <div class="osk" class:dim={oskDim} role="group" aria-label="On-screen keyboard">
     {#each OSK_FLAT as k, i}
-      <button class="oskkey" class:focused={i === oskFocus} class:special={"␣⌫✕⏎".includes(k)}
+      <button class="oskkey" class:focused={i === oskFocus} class:special={"␣⌫✕⏎".includes(k)} aria-label={KEY_NAMES[k]}
         onmousemove={(e) => pointerMoved(e) && onoskfocus(i)} onclick={() => { onoskfocus(i); onoskpress(k); }}>{k}</button>
     {/each}
   </div>
