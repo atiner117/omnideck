@@ -5,6 +5,7 @@
 import * as api from "./backend";
 import type { MediaInfo } from "./backend";
 import type { IconName } from "./icons";
+import { pad } from "./pad.svelte";
 
 /** One Now Playing entry: a launch-tracked app/game/media instance, enriched with live
  * MPRIS metadata when it's a media app (or the standalone unlaunched-media card). */
@@ -100,7 +101,7 @@ export function cardActions(
       kind: "app",
       icon: "return",
       label: "Close & return",
-      title: "Close & return (Ctrl+Alt+End; Guide hold opens recent apps)",
+      title: `Close & return (Ctrl+Alt+End; ${pad.hints.guide} hold opens recent apps)`,
       aria: "Close app and return",
       run: () => { api.closeCurrentApp().catch((e) => o.onerror("Couldn't close app", e)); after(); },
     });

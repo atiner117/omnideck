@@ -6,6 +6,7 @@
 <script lang="ts">
   import { pointerMoved } from "./pointer";
   import Modal from "./Modal.svelte";
+  import { pad } from "./pad.svelte";
   import type { App } from "./backend";
 
   let {
@@ -52,5 +53,5 @@
     {/each}
     {#if !entries.length}<div class="cgroup">no matches for “{query}”</div>{/if}
   </div>
-  <p class="phint">type to search · Tab sort · ↑↓ select · Enter/✕ toggle · Esc clear/close</p>
+  <p class="phint">type to search · Tab sort · ↑↓ select · Enter/{pad.hints.south} toggle · Esc clear/close</p>
 </Modal>

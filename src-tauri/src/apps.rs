@@ -7,12 +7,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct App {
-    // Optional in a hand-written entry: `fill_missing_ids` derives it from `name` on load.
+    // Optional in a hand-written entry: `normalize` derives it from `name` on load.
     #[serde(default)]
     pub id: String,
     pub name: String,
+    #[serde(default)]
     pub icon: String,
     pub exec: Vec<String>,
+    #[serde(default)]
     pub accent: String,
     #[serde(default)]
     pub category: String, // "video" | "music" | "games" | "apps"
@@ -30,10 +32,13 @@ pub struct App {
 
 /// Give every entry without an `id` one made from its name ("Big Picture" → "big-picture"), so
 /// one forgotten line does not make the whole config unreadable. The same name always gets the
-/// same id, because favorites and recents refer to it. Ids that are already set never change.
-pub fn fill_missing_ids(apps: &mut [App]) {
+/// same id, because favorites and recents refer to it. An id that is already set only changes if
+/// an entry above has it too.
+pub fn normalize(apps: &mut [App]) {
     for i in 0..apps.len() {
-        if !apps[i].id.trim().is_empty() {
+        apps[i].category = apps[i].category.trim().to_lowercase();
+        let taken = apps[..i].iter().any(|a| a.id == apps[i].id);
+        if !apps[i].id.trim().is_empty() && !taken {
             continue;
         }
         let words: Vec<String> = apps[i]
@@ -42,7 +47,7 @@ pub fn fill_missing_ids(apps: &mut [App]) {
             .filter(|w| !w.is_empty())
             .map(str::to_lowercase)
             .collect();
-        let base = if words.is_empty() { "app".to_string() } else { words.join("-") };
+        let base = if taken { apps[i].id.clone() } else if words.is_empty() { "app".to_string() } else { words.join("-") };
         let mut id = base.clone();
         let mut n = 2;
         while apps.iter().any(|a| a.id == id) {
@@ -289,11 +294,11 @@ mod artwork_tests {
         .into_iter()
         .map(|(id, name)| super::app(id, name, "", "", "", vec![]))
         .collect();
-        super::fill_missing_ids(&mut apps);
+        super::normalize(&mut apps);
         let ids = |apps: &[App]| apps.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
         assert_eq!(ids(&apps), ["big-picture", "kodi", "big-picture-2", "app", "kodi-2", "größe"]);
         let before = ids(&apps);
-        super::fill_missing_ids(&mut apps);
+        super::normalize(&mut apps);
         assert_eq!(ids(&apps), before, "a second load must not rename anything");
     }
 

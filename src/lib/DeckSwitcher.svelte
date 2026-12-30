@@ -2,6 +2,7 @@
      The page owns keyboard/gamepad routing and all IPC. -->
 <script lang="ts">
   import type { LiveApp } from "./backend";
+  import { pad } from "./pad.svelte";
 
   let {
     apps,
@@ -68,9 +69,9 @@
     {/each}
   </div>
   {#if apps.length === 0}
-    <p class="deck-empty">No running apps. Choose Home or press B to go back.</p>
+    <p class="deck-empty">No running apps. Choose Home or press {pad.hints.east} to go back.</p>
   {/if}
-  <p class="deck-hint">← → choose · A / Enter open · Select / Delete close app · B / Esc back</p>
+  <p class="deck-hint">← → choose · {pad.hints.south} / Enter open · {pad.hints.select} / Delete close app · {pad.hints.east} / Esc back</p>
 </section>
 
 <style>

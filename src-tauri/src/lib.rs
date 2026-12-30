@@ -3,6 +3,7 @@
 // Module map:
 //   commands   — the #[tauri::command] IPC surface (mirrored by src/lib/backend.ts)
 //   gamepad    — gilrs input thread (evdev → typed Tauri events)
+//   pad_style  — whose button names the on-screen hints use
 //   watchdog   — launch/exit tracking + gamescope focus return (STEAM_GAME atom)
 //   gpu        — NVIDIA/WebKitGTK env re-exec (session-specific workarounds)
 //   cli        — headless debug subcommands (probe/scan/config/gridart/catalog/media)
@@ -37,6 +38,7 @@ mod media_profiles;
 mod media_server;
 mod mpris;
 mod navpad;
+mod pad_style;
 mod pause;
 mod pin;
 mod power_save;
@@ -78,13 +80,13 @@ fn warm_steam_if_session() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Logging before anything that can warn (config parse errors surface in CLI runs too):
-    // stderr + a rotating file under XDG_STATE_HOME — see logging.rs.
-    logging::init();
-
     // Headless subcommands (parsed before the GPU re-exec); no subcommand = launch the GUI.
-    if cli::handle() {
-        return;
+    let command = cli::parse();
+    // Logging before anything that can warn: stderr, and for the GUI a rotating file under
+    // XDG_STATE_HOME — see logging.rs.
+    logging::init(command.is_none());
+    if let Some(command) = command {
+        return cli::run(command);
     }
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "OmniDeck starting");
 
@@ -152,6 +154,7 @@ pub fn run() {
             audio::audio_outputs,
             audio::audio_set_output,
             gamepad::notify_activity,
+            pad_style::pad_style,
             pin::set_pin,
             pin::verify_pin,
             pin::set_locked_categories,
