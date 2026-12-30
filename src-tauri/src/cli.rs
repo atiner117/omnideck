@@ -469,6 +469,8 @@ mod tests {
             series: None,
             position_secs: None,
             played: None,
+            season: None,
+            episode: None,
         };
         let line = super::watch_state(&bare);
         assert!(line.contains("played=(none)"), "{line}");

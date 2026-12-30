@@ -27,6 +27,9 @@ All notable changes to OmniDeck are documented here. Format follows
   game with no local art gets a 600x900 box from SteamGridDB by title — taken only when a
   search hit's normalised title (letters + digits, lowercase) equals the game's, never the top
   fuzzy hit; a miss is remembered for a week. Needs `steamgriddb_key`, as before.
+- **Next episode**: when an episode played from the Media Library ends, OmniDeck offers the one after it.
+  Nothing starts by itself. The library also lists the next episode of every show you are in the
+  middle of, and episodes show their season and number.
 - **Heroic games in the Games rail** (Epic, GOG, Amazon — `heroic.rs`): installed games from
   Heroic's `installed.json` files (native and Flatpak config dirs), titled from its library
   caches, with box/hero art read straight out of Heroic's own `images-cache` (named
@@ -342,6 +345,13 @@ All notable changes to OmniDeck are documented here. Format follows
   real Steam launch/return, suspend, SDDM login (see `M2-SESSION-TEST.md` §0.5).
 
 ### Changed
+- **Films start with the audio track and the subtitles from your Jellyfin settings**, or with what you
+  chose for that film the last time. mpv's own rules decided until now, and a Japanese film with
+  English subtitles that are not marked as default had none. What you change while watching an episode
+  (audio, subtitles, and the picture options on `F2` to `F6`) holds for the other episodes of the show
+  until OmniDeck is restarted.
+- **A film started from the beginning starts there**, also with `save-position-on-quit` in your own
+  `mpv.conf`: mpv's place from the last time came first.
 - **The Waves wallpaper is a still image where the webview paints on the CPU** (NVIDIA without
   `OMNIDECK_GPU_COMPOSITING=1`, or no GPU). Drifting there cost 1-3 CPU cores for as long as the
   deck was on screen. With GPU compositing it still drifts.
@@ -522,6 +532,9 @@ All notable changes to OmniDeck are documented here. Format follows
 - **A Jellyfin behind an http to https redirect works**: redirects on the same host are followed
   with the login, for marking as watched as well. A redirect to another host, or from https down
   to http, is refused, so the login never goes there.
+- **Subtitle files next to a film are there in mpv.** Only the subtitles inside the video file were
+  offered; an `.srt`, `.ass` or `.vtt` beside it was missing. They are in mpv's subtitle list now,
+  with their name and language, and the one your Jellyfin settings ask for is switched on.
 - **Interpolation (`F4`) and denoise (`F3`) work again with mpv 0.42 on Arch.** mpv found
   VapourSynth through a link, VapourSynth did not recognise itself under that path, and every filter
   failed. OmniDeck names the real file to every mpv it starts.

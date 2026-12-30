@@ -150,6 +150,8 @@ export const pageError = (message: string) => invoke<void>("page_error", { messa
 
 // ---- events ----
 /** A launched app/game exited — payload is the launch id (the tile id) we passed at launch. */
+/** An episode was watched to its end: the one after it. */
+export const onMediaNext = (cb: EventCallback<MediaItem>): Promise<UnlistenFn> => listen<MediaItem>("media-next", cb);
 export const onAppExited = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("app-exited", cb);
 /** Something about a launch the user should know (an enhanced tile that opened normally). */
 export const onLaunchNote = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("launch-note", cb);

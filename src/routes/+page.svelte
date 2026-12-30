@@ -4,7 +4,7 @@
   import { padWake } from "$lib/saver";
   import { pad, followPad } from "$lib/pad.svelte";
   import { hintIcon } from "$lib/padHints";
-  import type { App, Game, Config, Capability, MediaInfo, Settings, LiveApp } from "$lib/backend";
+  import type { App, Game, Config, Capability, MediaInfo, MediaItem, Settings, LiveApp } from "$lib/backend";
   import { clamp, railWindow } from "$lib/nav";
   import { mintLaunchId, baseId } from "$lib/launchId";
   import { HeldKeys, waited } from "$lib/heldKeys";
@@ -19,6 +19,7 @@
   import Waves from "$lib/Waves.svelte";
   import MediaModal from "$lib/MediaModal.svelte";
   import { MediaNav } from "$lib/medianav.svelte";
+  import { rowStartSecs, showLabel } from "$lib/mediarow";
   import { takeScan } from "$lib/rescan";
   import SearchModal from "$lib/SearchModal.svelte";
   import DeckSwitcher from "$lib/DeckSwitcher.svelte";
@@ -664,17 +665,30 @@
   const mediaNav = new MediaNav({
     onerror: reportError,
     holdstop: holdStop,
-    onplay: (id, name, startSecs) => {
-      status = startSecs ? `▶ ${name} (resuming)…` : `▶ ${name}…`;
-      // The backend mints the per-LAUNCH key (media-<id>#<seq>) — keying the card on the
-      // item id let a replay of the same item share a key, and the first instance's exit
-      // then cleared the card of the one still playing.
-      api.mediaPlay(id, name, startSecs)
-        .then((key) => { nowList = [{ id: key, kind: "app", name, category: "video" }, ...nowList.filter((e) => e.id !== key)].slice(0, 3); })
-        .catch((e) => reportError("Playback failed", e));
-      later(() => (status = ""), 3500);
-    },
+    onplay: playMedia,
   });
+  function playMedia(id: string, name: string, startSecs?: number) {
+    lastFilm = ++starts;
+    status = startSecs ? `▶ ${name} (resuming)…` : `▶ ${name}…`;
+    // The backend mints the per-LAUNCH key (media-<id>#<seq>) — keying the card on the
+    // item id let a replay of the same item share a key, and the first instance's exit
+    // then cleared the card of the one still playing.
+    api.mediaPlay(id, name, startSecs)
+      .then((key) => { nowList = [{ id: key, kind: "app", name, category: "video" }, ...nowList.filter((e) => e.id !== key)].slice(0, 3); })
+      .catch((e) => reportError("Playback failed", e));
+    later(() => (status = ""), 3500);
+  }
+
+  // The episode after the one that was just watched to its end: offered, never started by itself.
+  let nextUp = $state<MediaItem | null>(null);
+  // Whoever started something else since has moved on, and would find the question behind it an
+  // evening later.
+  let starts = 0, lastFilm = 0;
+  function playNext() {
+    const n = nextUp;
+    nextUp = null;
+    if (n) playMedia(n.id, n.name, rowStartSecs(n, false));
+  }
 
   // Guide hold opens the overview; tap toggles Home / last owned foreground app.
   // Home is position 0, followed by live cards in the backend's most-recent-first order.
@@ -771,7 +785,7 @@
   async function launchTile(t: Tile) {
     if (t.kind === "app" && t.app.id === "media-library") { mediaNav.openLibrary(); return; }
     if (launchBusy) return;
-    launchBusy = true;
+    starts++; launchBusy = true;
     later(() => (launchBusy = false), 1500);
     const name = t.kind === "game" ? t.game.name : t.app.name;
     // A UNIQUE per-launch id (not the tile id) — see $lib/launchId for the format contract.
@@ -1224,6 +1238,13 @@
       allowHelp: true,
     },
     {
+      // Next episode
+      open: () => !!nextUp,
+      key: (e) => { if (e.key === "Enter") playNext(); else if (e.key === "Escape") nextUp = null; },
+      pad: (c) => { if (c === "South") playNext(); else if (c === "East") nextUp = null; },
+      allowHelp: true,
+    },
+    {
       // Power confirm dialog
       open: () => !!confirmAct,
       key: (e) => { if (e.key === "Enter") doConfirm(); else if (e.key === "Escape") cancelConfirm(); },
@@ -1552,6 +1573,8 @@
     };
     api.mediaNowPlaying().then(applyMedia).catch((e) => console.debug("[omnideck] media fetch failed", e));
     api.onMediaChanged((e) => applyMedia(e.payload)).then((u) => off.push(u));
+    // Not over something the user opened meanwhile, nor behind something they started.
+    api.onMediaNext((e) => { if (!topOverlay() && starts === lastFilm) { holdStop(); nextUp = e.payload; } }).then((u) => off.push(u));
     followPad().then((u) => off.push(u));
     api.onGamepad((e) => {
       const p = e.payload;
@@ -1928,6 +1951,18 @@
         {/each}
       </div>
       <p class="phint">↑↓ select · Enter/{pad.hints.south} choose · Esc/{pad.hints.east} close</p>
+    </Modal>
+  {/if}
+
+  {#if nextUp}
+    <Modal labelledby="dlg-next" backdropLabel="Not now" showClose={false} onclose={() => (nextUp = null)}>
+      <h2 id="dlg-next">Next episode</h2>
+      <p class="wlead"><b>{nextUp.name}</b>{#if showLabel(nextUp)}<br />{showLabel(nextUp)}{/if}</p>
+      <div class="confirm-btns">
+        <button class="cbtn" onclick={() => (nextUp = null)}>Not now</button>
+        <button class="cbtn danger" onclick={playNext}>Play</button>
+      </div>
+      <p class="phint">Enter/{pad.hints.south} play · Esc/{pad.hints.east} not now</p>
     </Modal>
   {/if}
 

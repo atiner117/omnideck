@@ -293,6 +293,12 @@ client: start, the position every 10 seconds and on pause, and where you stopped
 moves Continue Watching and sets the watched mark (the server's own rule: past 90% counts as
 watched). With an API key instead of a user's token the server may not keep these reports.
 
+The server also decides which audio track and which subtitles a film starts with: the languages and
+the subtitle mode in your Jellyfin settings, or what you chose for that film the last time. This
+comes before `alang`, `slang` and the like in `mpv_args` or your own `mpv.conf`. What you change
+while watching an episode (audio, subtitles, `F2` to `F6`) holds for the other episodes of the show,
+until OmniDeck is restarted.
+
 The other sections have no settings row; edit them in the file and restart OmniDeck. The
 values shown are the defaults.
 
