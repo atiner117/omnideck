@@ -49,9 +49,14 @@ if budget > 0 and w * h * target > budget:
     target_num, target_den = int(round(target * 1000)), 1000
 
 src_fps = clip.fps.numerator / clip.fps.denominator if clip.fps.denominator else 0
+# mpv aborts when one source frame has to become about 17 or more (VapourSynth R81, mvtools 29: 15 fps
+# at 288 Hz, and film at 480 Hz). Half the rate then: still an even part of the display's.
+while src_fps and target_num / target_den > 16 * src_fps:
+    target_den *= 2
+target = target_num / target_den
 # Interpolate only when it at least DOUBLES the source rate — a capped target below that
-# buys judder, not smoothness (a 4K source on a modest CPU lands here; F4 basic still
-# offers the full display target, and native 24 looks better than starved 40).
+# buys judder, not smoothness (a 4K source on a modest CPU lands here; F4 smooth does less
+# work per picture and may still fit, and native 24 looks better than starved 40).
 if src_fps > 59 or target < 2 * src_fps:
     clip.set_output()
 else:

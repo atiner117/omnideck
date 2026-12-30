@@ -38,12 +38,29 @@ if (w, h) != (clip.width, clip.height):
 target_num, target_den = (int(round(dfps * 1000)), 1000) if dfps > 30 else (60, 1)
 
 src_fps = clip.fps.numerator / clip.fps.denominator if clip.fps.denominator else 0
-if src_fps > 59:
+# mpv aborts when one source frame has to become about 17 or more (VapourSynth R81, mvtools 29: 15 fps
+# at 288 Hz, and film at 480 Hz). Half the rate then: still an even part of the display's.
+while src_fps and target_num / target_den > 16 * src_fps:
+    target_den *= 2
+# Up to 1080p the full display rate always fits. A larger picture costs more than a CPU has (measured on
+# a 14700K: 4K to 72 Hz ran at 0.6 of real time, and the film stuttered), so it gets
+#   * less work per picture: blocks that overlap less, and at 4K whole-pixel steps. Measured against real
+#     in-between pictures that costs 1 to 2 dB; larger blocks would cost 5 dB around small moving things.
+#   * a rate that fits: half the display's, or a quarter, until the budget (cpu_threads x 38 Mpx/s, at
+#     most 800: more threads do not help there) holds. 0 = CPU thread count unknown, no limit.
+# Below twice the film's own rate it would buy judder, not smoothness: the film plays as it is.
+large = w * h > 1920 * 1200
+budget = float("{{SMOOTH_BUDGET_PX}}") if large else 0
+while budget > 0 and w * h * target_num / target_den > budget:
+    target_den *= 2
+if src_fps > 59 or (large and target_num / target_den < 2 * src_fps):
     # Already high-rate — don't double-interpolate (mpv.conf has the same guard).
     clip.set_output()
 else:
-    sup = core.mv.Super(clip, pel=2, sharp=2)
-    bv = core.mv.Analyse(sup, isb=True, delta=1, blksize=16, overlap=8, search=3, searchparam=4)
-    fv = core.mv.Analyse(sup, isb=False, delta=1, blksize=16, overlap=8, search=3, searchparam=4)
+    pel = 1 if w * h > 2560 * 1600 else 2
+    overlap = 4 if large else 8
+    sup = core.mv.Super(clip, pel=pel, sharp=2)
+    bv = core.mv.Analyse(sup, isb=True, delta=1, blksize=16, overlap=overlap, search=3, searchparam=4)
+    fv = core.mv.Analyse(sup, isb=False, delta=1, blksize=16, overlap=overlap, search=3, searchparam=4)
     core.mv.BlockFPS(clip, sup, bv, fv, num=target_num, den=target_den,
                      mode=3, thscd1=400, thscd2=130).set_output()
