@@ -49,6 +49,7 @@ mod steamgriddb;
 mod switcher;
 mod sync;
 mod testhook;
+mod tracks;
 mod update;
 mod watchdog;
 mod webview;

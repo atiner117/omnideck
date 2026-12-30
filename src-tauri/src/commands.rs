@@ -533,6 +533,7 @@ fn media_play_blocking(
     let use_mpv = has_mpv && (prefer_mpv || !has_client);
     // jellyfinmediaplayer is a Jellyfin client and reports for itself; only mpv needs us.
     let report_sock = if use_mpv { crate::media_server::mpv_ipc_path(seq) } else { None };
+    let mut film = None;
     let exec: Vec<String> = if use_mpv {
         let mut exec = vec!["mpv".to_string()];
         // Resolve the session's real refresh rate once and reuse it for both the CLI
@@ -577,13 +578,21 @@ fn media_play_blocking(
         // Resume point, pushed LATE so it wins over anything in `mpv_args`/the profile
         // include (mpv: last occurrence rules) — the position is a per-launch intent, the
         // config is only a default. Seeking here happens before the first frame renders.
-        // --no-resume-playback rides along because mpv's own watch-later state (e.g.
-        // save-position-on-quit via a shim profile include) is applied at file load,
-        // AFTER argv — without it a stale local position silently beats the server's.
-        if let Some(flag) = mpv_start_flag(start_secs) {
-            exec.push("--no-resume-playback".into());
-            exec.push(flag);
+        exec.extend(mpv_start_flag(start_secs));
+        // Always: mpv's own watch-later state (e.g. save-position-on-quit in the user's mpv.conf)
+        // is applied at file load, AFTER argv — a stale local position, track or filter would
+        // silently beat the server's.
+        exec.push("--no-resume-playback".into());
+        // The audio track, subtitles and picture options to start with. They are pushed late for
+        // the same reason as the position. A slow server costs the start no more than this; the
+        // answer is used while the film runs then.
+        let patience = std::time::Duration::from_secs(2);
+        match tauri::async_runtime::block_on(async { tokio::time::timeout(patience, srv.film(&id)).await }) {
+            Ok(Ok(f)) => film = Some(f),
+            Ok(Err(e)) => tracing::warn!("media: no answer about the tracks of {id}: {e}"),
+            Err(_) => tracing::info!("media: the server takes its time; {id} starts with mpv's own choice of tracks"),
         }
+        exec.extend(film.iter().flat_map(|f| f.flags()));
         // The login is in a private file, not in the URL or on this command line.
         exec.push(format!("--include={}", srv.mpv_login_file()?.display()));
         // The control socket the playback reporter reads the position from (Jellyfin keeps a
@@ -607,7 +616,7 @@ fn media_play_blocking(
     let player = app.clone();
     launch_command_blocking(app, exec, Some(name), Some(key.clone()))?;
     if let Some(sock) = report_sock {
-        srv.report_playback(id, sock, crate::media_server::PROGRESS_EVERY, move |next| drop(tauri::Emitter::emit(&player, "media-next", next)));
+        srv.report_playback(id, film, sock, crate::media_server::PROGRESS_EVERY, move |next| drop(tauri::Emitter::emit(&player, "media-next", next)));
     }
     Ok(key)
 }

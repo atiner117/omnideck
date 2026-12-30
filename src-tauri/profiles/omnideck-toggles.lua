@@ -196,12 +196,14 @@ end
 local function ai_gpu_active()
   return eff == AI and cur.status ~= nil and (cur.status.engine == "trt" or cur.status.engine == "ncnn")
 end
--- Machine-readable state for tests over IPC (`user-data/omnideck-toggles`; pcall: older mpv lacks
--- it). interp = the selected mode, active = the running one.
+-- The state for others over IPC (`user-data/omnideck-toggles`; pcall: older mpv lacks it): OmniDeck
+-- reads what is switched on, for the next episode (`take_over`), the tests read all of it.
+-- interp = the selected mode, active = the running one.
 local function publish()
   local st = cur.status or {}
   pcall(mp.set_property_native, "user-data/omnideck-toggles", {
-    interp = INTERP[interp].name, active = INTERP[eff].name, ud = cur.ud or "", engine = st.engine or "",
+    interp = INTERP[interp].name, denoise = denoise, stretch = stretch, upscale = UPSCALE[upscale].name,
+    deband = mp.get_property_bool("deband") or false, active = INTERP[eff].name, ud = cur.ud or "", engine = st.engine or "",
     target = st.target or 0, k = st.k or 0, cls = st.cls or "", status_reason = st.reason or "",
     reason = last_reason or "", scale = scale_eff and scale_eff.name or "", scale_note = scale_note or "",
     status_time = st.time or 0 })
@@ -676,6 +678,7 @@ end
 local function toggle_stretch()
   stretch = not stretch
   mp.set_property_number("panscan", stretch and 1.0 or 0.0)
+  publish()
   osd("Stretch to fill: " .. (stretch and "ON" or "OFF"))
 end
 
@@ -690,6 +693,7 @@ end
 local function toggle_deband()
   local v = not mp.get_property_bool("deband")
   mp.set_property_bool("deband", v)
+  publish()
   osd("Tone smoothing (deband): " .. (v and "ON" or "OFF"))
 end
 
@@ -700,6 +704,7 @@ local function reset_all()
   mp.set_property_number("panscan", 0.0)
   apply_scale(false)
   mp.set_property_bool("deband", true) -- generated mpv.conf default
+  publish()
   osd("Playback filters: reset (all off, defaults restored)")
 end
 
@@ -762,13 +767,44 @@ mp.register_event("playback-restart", function()
   seek_epoch = nil
 end)
 
+-- What was on in the episode before, from OmniDeck as script-opts (`omnideck-interp=smooth`,
+-- `omnideck-denoise=yes`, …). In an mpv.conf of your own they are what every film starts with. Once,
+-- for the first file: from then on the keys decide.
+local before = mp.get_property_native("script-opts", {})
+local function take_over()
+  local function opt(k) return type(before) == "table" and before["omnideck-" .. k] or nil end
+  local said = {}
+  for i, q in ipairs(INTERP) do
+    if i ~= OFF and q.name == opt("interp") then interp = i; said[#said + 1] = "interpolation " .. q.name end
+  end
+  if opt("denoise") == "yes" then denoise = true; said[#said + 1] = "denoise" end
+  if opt("stretch") == "yes" then
+    stretch = true; said[#said + 1] = "fill the screen"
+    mp.set_property_number("panscan", 1.0)
+  end
+  for i, s in ipairs(UPSCALE) do
+    if i ~= 1 and s.name == opt("upscale") then
+      upscale = i; said[#said + 1] = "upscaling " .. s.name
+      apply_scale(false)
+    end
+  end
+  if opt("deband") == "no" and mp.get_property_bool("deband") then
+    mp.set_property_bool("deband", false); said[#said + 1] = "no tone smoothing"
+  end
+  before = nil
+  if #said == 0 then return end
+  osd("As before: " .. table.concat(said, ", "), 3)
+  if interp ~= OFF or denoise then set_eff(interp); rebuild_vf("enter") else publish() end
+end
+
 -- A new file with ai SELECTED tries ai again, whatever the last file fell back to (the preflight
 -- and the .vpy decide afresh: class, VRAM and rate can differ). Other modes keep the vf chain mpv
 -- carries over between files.
 mp.register_event("file-loaded", function()
   steps_this_file = 0
   rate_mark = mp.get_time()
-  if interp == AI then set_eff(AI); rebuild_vf("enter") end
+  if before then take_over()
+  elseif interp == AI then set_eff(AI); rebuild_vf("enter") end
   reapply_scale()
 end)
 mp.register_event("shutdown", function()

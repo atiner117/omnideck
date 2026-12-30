@@ -604,5 +604,28 @@ scenario("the shader budget follows the output rate", function()
   check(state().scale == "FSRCNNX 16", "interpolation off restores the choice, got " .. state().scale)
 end)
 
+scenario("the next episode starts with what was on in the one before", function()
+  start({})
+  W.keys["F4"](); W.keys["F3"](); W.keys["F2"](); W.keys["F6"](); advance(1)
+  local s = state()
+  check(s.interp == "smooth" and s.denoise and s.stretch and s.deband == false and s.upscale == "high", "all of it can be read")
+  -- as OmniDeck passes it on (tracks.rs)
+  local function yes(v) return v and "yes" or "no" end
+  local opts = { ["omnideck-interp"] = s.interp, ["omnideck-denoise"] = yes(s.denoise), ["omnideck-stretch"] = yes(s.stretch),
+                 ["omnideck-upscale"] = s.upscale, ["omnideck-deband"] = yes(s.deband) }
+  start({ props = { ["script-opts"] = opts } })
+  check(chain() == "interpolate-basic" and labels():find("omnidn", 1, true) ~= nil, "interpolation and denoise run: " .. labels())
+  check(W.props.panscan == 1.0 and W.props.deband == false, "so do the other two")
+  check(table.concat(W.osd, "|"):find("As before: interpolation smooth, denoise, fill the screen, no tone smoothing", 1, true) ~= nil,
+        "and it says so: " .. table.concat(W.osd, "|"))
+  W.keys["F1"](); advance(1); fire("file-loaded"); advance(1)
+  check(chain() == "none" and state().interp == "off" and state().stretch == false, "off again stays off for the next file")
+
+  start({ props = { ["script-opts"] = { ["omnideck-interp"] = "ai" } } })
+  check(chain() == "interpolate-rife" and state().interp == "ai", "ai goes through its checks, got " .. chain())
+  start({ props = { ["script-opts"] = { ["omnideck-interp"] = "off", ["omnideck-denoise"] = "no", ["omnideck-upscale"] = "gone" } } })
+  check(chain() == "none" and #W.osd == 0, "nothing on, nothing said")
+end)
+
 print(("%d checks passed, %d failed"):format(passed, failures))
 os.exit(failures == 0 and 0 or 1)

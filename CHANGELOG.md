@@ -324,6 +324,13 @@ All notable changes to OmniDeck are documented here. Format follows
   real Steam launch/return, suspend, SDDM login (see `M2-SESSION-TEST.md` §0.5).
 
 ### Changed
+- **Films start with the audio track and the subtitles from your Jellyfin settings**, or with what you
+  chose for that film the last time. mpv's own rules decided until now, and a Japanese film with
+  English subtitles that are not marked as default had none. What you change while watching an episode
+  (audio, subtitles, and the picture options on `F2` to `F6`) holds for the other episodes of the show
+  until OmniDeck is restarted.
+- **A film started from the beginning starts there**, also with `save-position-on-quit` in your own
+  `mpv.conf`: mpv's place from the last time came first.
 - **The Waves wallpaper is a still image where the webview paints on the CPU** (NVIDIA without
   `OMNIDECK_GPU_COMPOSITING=1`, or no GPU). Drifting there cost 1-3 CPU cores for as long as the
   deck was on screen. With GPU compositing it still drifts.
