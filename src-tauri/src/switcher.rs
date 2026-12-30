@@ -1758,6 +1758,18 @@ pub(crate) fn show_if_open(id: Option<&str>, exec: &[String]) -> Open {
     Open::Start(thaw_hidden(&same.iter().map(|a| a.group).collect::<Vec<_>>()))
 }
 
+/// An app opened a link that frozen app `group` has to show (see `links`): bring it in front of
+/// that app, which stays awake behind it, because a login often reports back to it. From Home
+/// nothing comes up by itself; there it is only woken.
+pub(crate) fn wake_for_link(group: u32) {
+    let transition = deliberate();
+    let shown = with_x11(deck_is_focused) == Some(false) && if_current(transition.gen, || {
+        let mut aside = crate::aside::Aside::default();
+        show_group_body(group, true, None, &mut aside)
+    }).unwrap_or(false);
+    if !shown { thaw_hidden(&[group]); }
+}
+
 /// Let frozen groups and paused games run again, without showing them. Returns those.
 pub(crate) fn thaw_hidden(groups: &[u32]) -> Vec<u32> {
     let mut thawed = Vec::new();
@@ -1872,7 +1884,7 @@ fn show_group_locked(group: u32, gen: u64) -> bool {
         }).flatten();
         crate::pause::resume(group);
         let mut aside = crate::aside::Aside::default();
-        let shown = show_group_body(group, front, &mut aside);
+        let shown = show_group_body(group, false, front, &mut aside);
         if !shown { crate::watchdog::pause_launched_game(group); }
         if let Some(win) = front.filter(|_| shown) { raise_window(win); }
         if shown { aside.until_settled(); }
@@ -1880,7 +1892,8 @@ fn show_group_locked(group: u32, gen: u64) -> bool {
     }).unwrap_or(false)
 }
 
-fn show_group_body(group: u32, front: Option<Window>, aside: &mut crate::aside::Aside) -> bool {
+/// `over_app`: also when another of our apps is in front.
+fn show_group_body(group: u32, over_app: bool, front: Option<Window>, aside: &mut crate::aside::Aside) -> bool {
     #[cfg(test)]
     SHOW_BODY_RUNS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     if !session_ok() || !crate::watchdog::live_groups().contains(&group) { return false; }
@@ -1891,7 +1904,8 @@ fn show_group_body(group: u32, front: Option<Window>, aside: &mut crate::aside::
         wins.reverse(); // gamescope focuses the one mapped last
         let already_focused = foreground_group(conn, root, &visible) == Some(group);
         let on_deck = deck_is_focused(conn, root);
-        if !on_deck && !already_focused { return false; } // never raise over Steam/foreign focus
+        let on_app = over_app && foreground_group(conn, root, &visible).is_some();
+        if !on_deck && !already_focused && !on_app { return false; } // never raise over Steam/foreign focus
         let was_visible: Vec<Window> = visible.iter().filter(|&&(_, g)| g == group).map(|&(w, _)| w).collect();
         if on_deck && !was_visible.is_empty() {
             let resisted = set_mapped(conn, &was_visible, false);
@@ -2020,7 +2034,15 @@ fn freeze_groups(candidates: &[u32], audible: &[u32]) -> Vec<u32> {
             frozen.push(g);
         }
     }
+    drop(stopped);
+    if !frozen.is_empty() { crate::links::watch(); }
     frozen
+}
+
+/// The frozen groups with their processes.
+pub(crate) fn frozen_groups() -> Vec<(u32, Vec<u32>)> {
+    crate::sync::lock_or_recover(&STOPPED, "switcher.STOPPED").iter()
+        .map(|f| (f.group, f.members.iter().map(|&(pid, _)| pid).collect())).collect()
 }
 
 /// SIGCONT everything `freeze_groups` stopped (dead groups just fail the kill).

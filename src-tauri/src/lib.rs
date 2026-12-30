@@ -28,6 +28,7 @@ mod hotkey;
 mod http;
 mod icons;
 mod library;
+mod links;
 mod logging;
 mod lutris;
 mod media_profiles;
