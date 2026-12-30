@@ -438,6 +438,9 @@ All notable changes to OmniDeck are documented here. Format follows
 - **A Jellyfin behind an http to https redirect works**: redirects on the same host are followed
   with the login, for marking as watched as well. A redirect to another host, or from https down
   to http, is refused, so the login never goes there.
+- **A film goes on after the media server restarted.** With mpv 0.42 a server that was gone for a
+  second or two ended the film, and OmniDeck was back on Home. mpv now waits up to a minute and
+  goes on at the same place.
 - **A media library that fails to open says why**, not just "Media library".
 - **Media library browsing keeps your place**: Back returns to the row you opened (it went to the
   top), a folder that answers late no longer pulls you back into it after Back or reopens over a

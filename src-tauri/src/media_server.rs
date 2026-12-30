@@ -524,9 +524,15 @@ impl JellyfinServer {
         self.write_mpv_login(&dir.join("omnideck-mpv-login.conf"))
     }
 
+    /// mpv waits and goes on when the server restarts under a running film: about a minute, with
+    /// growing pauses. mpv 0.42 fetches with curl by default, which tries five times within a
+    /// millisecond and ends the film. An option an older mpv does not know is skipped in a file.
+    /// Not `reconnect_on_network_error`: that would also hold up the message about a dead server.
+    const MPV_RECONNECT: &'static str = "curl-enabled=no\nstream-lavf-o-append=reconnect_delay_max=31\n";
+
     fn write_mpv_login(&self, path: &Path) -> Result<PathBuf, String> {
         let auth = self.auth.to_str().map_err(|e| e.to_string())?;
-        let text = format!("http-header-fields=Authorization: {auth}\n");
+        let text = format!("{}http-header-fields=Authorization: {auth}\n", Self::MPV_RECONNECT);
         crate::config::write_atomic_with(path, text.as_bytes(), crate::config::WriteMode::Sealed)
             .map_err(|e| format!("could not write mpv's login file: {e}"))?;
         Ok(path.to_path_buf())
@@ -1089,10 +1095,9 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
         let srv = JellyfinServer::new("http://jf", "tok", None).unwrap();
         srv.write_mpv_login(&path).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            "http-header-fields=Authorization: MediaBrowser Token=\"tok\"\n"
-        );
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.lines().any(|l| l == "http-header-fields=Authorization: MediaBrowser Token=\"tok\""), "{text}");
+        assert!(text.contains("reconnect_delay_max"), "{text}");
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         assert!(!srv.stream_url("f1").contains("tok"));
         let _ = std::fs::remove_dir_all(&dir);
