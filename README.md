@@ -88,7 +88,10 @@ profiles when the hardware can handle it.
   mouse pointer** (the primary way to navigate any web UI), `A`/cross = click, dpad/left
   stick = arrow keys with console-style repeat (Jellyfin-web and every TV-style UI is
   arrow-driven), `X` = Enter, `B` = Back/Esc, `Y` = play/pause, `R2` = click-and-hold,
-  `L1`/`R1` = scroll — the PlayStation-browser experience. Needs your user in the `input` group.
+  `L1`/`R1` = scroll — the PlayStation-browser experience. Needs write access to `/dev/uinput`: the package
+  installs a udev rule for the user at the seat (Steam's steam-devices has the same one); from
+  source, copy `packaging/60-omnideck-uinput.rules` to `/etc/udev/rules.d/` and replug or reboot.
+  The `input` group alone is not enough on a stock system.
   A DualShock 4 / DualSense **touchpad** also works as a plain mouse in the session (the kernel
   exposes it as a touchpad device and gamescope drives the pointer from it directly) — handy
   for the few PWAs that need a real click where the stick pointer feels slow.
@@ -117,13 +120,17 @@ profiles when the hardware can handle it.
 ## Requirements
 
 - Linux (X11 or Wayland). A browser (Brave/Chromium/Firefox) for streaming launchers.
-- Build deps: `webkit2gtk-4.1`, `libudev` (gamepad input), Rust (1.80+), Node 20+ or Bun.
+- Build deps: `webkit2gtk-4.1`, `libudev` (gamepad input), Rust (1.89+), Bun. Node alone does not
+  work: the build runs `bun run build`, and `bun.lock` is the only lockfile (npm picks newer
+  Tauri packages than the Rust side, and `tauri build` refuses them).
 - Runtime: `gst-plugins-good` — WebKitGTK's audio output (`autoaudiosink`) lives there and
   `webkit2gtk-4.1` does not pull it in; without it the navigation sounds and ambient music
   are silent with no error anywhere. `omnideck probe` lists it under *diagnostics* if missing.
 - Optional: `gamescope` (for the 10-foot **session** — install it with
   `packaging/install-session.sh`, which runs a *plain* gamescope session; no
-  `gamescope-session-plus` required); `cage` (media-kiosk tier on GPU-less hosts);
+  `gamescope-session-plus` required; from the package it is
+  `/usr/share/omnideck/install-session.sh`); `cage` (media-kiosk tier on GPU-less hosts);
+  `vapoursynth-plugin-mvtools` (the `smooth` interpolation step of `F4` in mpv);
   `xorg-xprop` (needed inside a gamescope session). Now Playing titles come straight
   from MPRIS over D-Bus — `playerctl` is no longer needed.
 
@@ -224,6 +231,23 @@ search_provider = "https://duckduckgo.com/?q="   # web-search prefix (e.g. a Sea
 steamgriddb_key = ""                    # optional: free key from steamgriddb.com fills in box art
 fetch_remote_icons = false              # optional: fetch web-tile icons (DuckDuckGo + the site); see Privacy
 check_updates = false                   # optional: opt in to update checks (none run automatically yet); see Privacy
+theme = "omnidark"                      # omnidark | oled | light | high-contrast | crt | deck
+search_mode = "duckduckgo"              # duckduckgo | google | brave | bing | searxng | custom
+                                        # (searxng and custom use search_provider)
+sound_volume = 0.5                      # navigation sound volume, 0.0–1.0
+recents_show = "both"                   # what the Home recents row holds: both | games | apps
+background_default = "color"            # color | image
+background_color = "#05070b"            # used with background_default = "color"
+background_image = ""                   # an image file, used with background_default = "image"
+game_backgrounds = true                 # the focused game's art behind the deck
+app_backgrounds = true                  # a color wash from the focused app's icon
+live_wallpaper = "waves"                # waves | waves-plain (only where nothing else is shown) | off
+ambient = false                         # quiet generated background music
+ambient_volume = 0.35                   # 0.0–1.0
+overscan_pct = 0.0                      # TV safe area per edge, percent (0–10)
+
+[appearance]
+layout = "rail"                         # rail | grid | grid-compact | list
 
 [[apps]]                                # reorder / remove / add your own tiles
 id = "big-picture"                      # unique; made from the name when left out
@@ -265,6 +289,37 @@ gets the film instead of mpv. When mpv plays, OmniDeck reports to the server lik
 client: start, the position every 10 seconds and on pause, and where you stopped. That is what
 moves Continue Watching and sets the watched mark (the server's own rule: past 90% counts as
 watched). With an API key instead of a user's token the server may not keep these reports.
+
+The other sections have no settings row; edit them in the file and restart OmniDeck. The
+values shown are the defaults.
+
+```toml
+[screensaver]                           # OLED burn-in protection; any input wakes it
+enabled = true
+idle_dim_secs = 60                      # dim the screen
+ken_burns_secs = 180                    # near-black with a slow drift
+blank_secs = 600                        # black with a small clock that moves
+power_save = true                       # from blank_secs on, pause animations (and VRR) until input
+
+[display]
+vrr_games_only = true                   # adaptive sync only while a game is in front
+
+[input]
+guide_hold_ms = 800                     # hold Guide this long for the task overview (200–5000)
+session_hotkeys = true                  # Ctrl+Alt+Home / Insert / End in the session
+
+[media_server]
+art_cache_mb = 0                        # poster cache size on disk; 0 = 200 MB
+mpv_args = []                           # your own mpv flags; set, they replace the generated profiles
+
+[remote]                                # phone remote, off by default; see the 0.2.0 notes
+enabled = false                         # on the next start a token is written here, then open
+port = 8765                             # http://<this machine>:8765/#<token> on the phone
+
+[launch_overrides."<tile id>"]          # custom launchers and catalog apps (not Steam games)
+env = { MANGOHUD = "1" }
+args = ["--verbose"]
+```
 
 Debug helpers (headless, no window): `omnideck probe`, `scan`, `config`,
 `catalog`, `gridart <appid>`, `media`, `mediasrv`, `watched <id> [--un]`, `mpvprofiles`,

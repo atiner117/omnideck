@@ -118,14 +118,16 @@ fn probe_uncached() -> Capability {
         // readiness keys on `gamescope` — NOT gamescope-session-plus, which OmniDeck never invokes.
         if gamescope {
             diagnostics.push(
-                "Tier-1 ready: run packaging/install-session.sh, then pick \"OmniDeck\" at your \
-                 display manager (plain gamescope — gamescope-session-plus is not required)."
+                "Tier-1 ready: run install-session.sh (/usr/share/omnideck/ from the package, \
+                 packaging/ in a checkout), then pick \"OmniDeck\" at your display manager \
+                 (plain gamescope — gamescope-session-plus is not required)."
                     .into(),
             );
         } else {
             diagnostics.push(
                 "Tier-1 capable, but gamescope is not installed — install `gamescope`, then run \
-                 packaging/install-session.sh to add the session."
+                 install-session.sh (/usr/share/omnideck/ from the package, packaging/ in a \
+                 checkout) to add the session."
                     .into(),
             );
         }
