@@ -21,6 +21,8 @@ mod cli;
 mod commands;
 mod config;
 mod config_edit;
+#[cfg(test)]
+mod docs_check;
 mod gamepad;
 mod gpu;
 mod heroic;
@@ -28,6 +30,7 @@ mod hotkey;
 mod http;
 mod icons;
 mod library;
+mod links;
 mod logging;
 mod lutris;
 mod media_profiles;

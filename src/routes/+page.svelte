@@ -5,7 +5,7 @@
   import type { App, Game, Config, Capability, MediaInfo, Settings, LiveApp } from "$lib/backend";
   import { clamp, railWindow } from "$lib/nav";
   import { mintLaunchId, baseId } from "$lib/launchId";
-  import { HeldKeys } from "$lib/heldKeys";
+  import { HeldKeys, waited } from "$lib/heldKeys";
   import { artUrl } from "$lib/art";
   import { cardActions, nowPlayingCards, overlayCard, type NowCard, type NpAction } from "$lib/npActions";
   import Modal from "$lib/Modal.svelte";
@@ -1319,6 +1319,7 @@
     // Allow hold-to-repeat for arrows (throttled by navGate); ignore auto-repeat for
     // action keys so holding Enter can't launch a dozen times.
     if (repeat && !arrow) return;
+    if (repeat && waited(e)) return; // a repeat that piled up behind a slow paint (see $lib/heldKeys)
     if (arrow && !navGate(repeat)) return;
     const ov = topOverlay();
     // "?" opens Help even on top of the list modals (which type their own charsets and never
@@ -2101,7 +2102,7 @@
      in $lib/LauncherForm.svelte. */
 
   /* wizard styles live in $lib/Wizard.svelte; .wlead stays — the confirm modal uses it too */
-  .wlead { margin: 0; color: #aab6c9; font-size: clamp(15px, 1.7vw, 21px); max-width: 34em; line-height: 1.5; }
+  .wlead { margin: 0; color: #aab6c9; font-size: calc(max(15px, min(1.94vh, 1.09vw)) * var(--scale, 1.6) / 1.6); max-width: 34em; line-height: 1.5; }
 
   footer { height: 9vh; min-height: 42px; font-size: max(13px, 2.15vh); color: var(--text-soft); gap: 1em; }
   .position, .fhints, .fhints button { display: flex; align-items: center; }

@@ -68,7 +68,8 @@ Steam the first time (slow) and *may* not stamp the window. For a clean test, ei
 - If stuck: `Ctrl+Alt+F3` → log in on the TTY → `loginctl terminate-user $USER` or `sudo systemctl restart sddm`.
 - Uninstall the session entirely (matches what install-session.sh creates):
   ```bash
-  sudo rm /usr/local/share/wayland-sessions/omnideck.desktop /usr/local/bin/omnideck-session
+  sudo rm /usr/local/share/wayland-sessions/omnideck.desktop /usr/local/bin/omnideck-session \
+    /usr/local/bin/omnideck-session-child
   ```
   plus the symlink in SDDM's session dir if the installer made one (its `To remove:` line
   lists it; see `packaging/README.md` → SDDM's `SessionDir`).

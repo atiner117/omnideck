@@ -57,4 +57,10 @@
   .wsw.sel { border-color: #fff; transform: scale(1.12); }
   .wnav { margin-top: calc(14 * var(--u)); color: var(--text-muted); font-size: calc(22 * var(--u)); }
   .wnav b { color: var(--accent); }
+  /* The colours above are light-on-dark; the theme shim in themes.css does not reach this
+     component, so on Light the values and every key name were white on white. */
+  :global(:root[data-theme="light"]) .wizard { background: radial-gradient(1200px 800px at 50% 30%, var(--surface) 0%, var(--surface-deep) 70%); }
+  :global(:root[data-theme="light"]) .wlead { color: var(--text-muted); }
+  :global(:root[data-theme="light"]) .wfacts b { color: #0c1320; }
+  :global(:root[data-theme="light"]) .wsw.sel { border-color: #16202e; }
 </style>
