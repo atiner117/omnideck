@@ -30,6 +30,7 @@ mod heroic;
 mod hotkey;
 mod http;
 mod icons;
+mod keyboard;
 mod library;
 mod links;
 mod logging;
@@ -164,10 +165,12 @@ pub fn run() {
             commands::cancel_sleep_timer,
             commands::get_sleep_timer,
             remote::remote_status,
-            remote::set_remote_enabled
+            remote::set_remote_enabled,
+            keyboard::keyboard_pictures
         ])
         .setup(|app| {
             warm_steam_if_session();
+            keyboard::init(app.handle().clone());
             let handle = app.handle().clone();
             std::thread::spawn(move || proc::keep_running("gamepad", || gamepad::gamepad_loop(handle.clone())));
             // Event-driven Now Playing: one session-bus watcher pushes `media-changed` events.
@@ -202,10 +205,16 @@ pub fn run() {
             // However the process ends (Quit button, window close, session teardown):
             // switcher-frozen app groups must not outlive us — SIGTERM can't wake a
             // SIGSTOPped process, so exiting without a CONT strands them stopped forever.
-            if let tauri::RunEvent::Exit = event {
-                switcher::resume_stopped_groups();
-                // Hand VRR back if we turned it off (a no-op otherwise).
-                power_save::restore_on_exit();
+            match event {
+                tauri::RunEvent::Exit => {
+                    switcher::resume_stopped_groups();
+                    // Hand VRR back if we turned it off (a no-op otherwise).
+                    power_save::restore_on_exit();
+                }
+                tauri::RunEvent::WindowEvent { event: tauri::WindowEvent::Focused(focused), .. } => {
+                    switcher::note_focus(focused);
+                }
+                _ => {}
             }
         })
 }

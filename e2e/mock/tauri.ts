@@ -24,7 +24,7 @@ export type MockHandle = {
   unmocked: string[];
   /** Every command name invoked, in order. */
   calls: string[];
-  /** The live fake machine: a test may change it (an app exits) between two backend calls. */
+  /** What the handlers answer from; a test can change it while the page runs. */
   backend: Backend;
 };
 
@@ -103,6 +103,7 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       // --- MPRIS / now playing ---
       media_now_playing: () => be.nowPlaying,
       media_control: accept,
+      keyboard_pictures: (a: { plain: string; lit: string }) => { be.keyboard = [a.plain, a.lit]; return null; },
 
       // --- media server ---
       media_available: () => be.mediaAvailable,

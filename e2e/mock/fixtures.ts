@@ -56,6 +56,8 @@ export type Backend = {
   /** `app_icon` responses (data URLs), keyed by site URL. Empty = built-in fallback. */
   appIcons: Record<string, string>;
   inSession: boolean;
+  /** The pictures the page last drew for the on-screen keyboard. */
+  keyboard?: string[];
   cef?: boolean;
   /** Commands that fail, with the error the backend would give. */
   failing?: Record<string, string>;

@@ -59,7 +59,8 @@ tokio = { version = "1", default-features = false, features = ["time", "macros",
 # global Ctrl+Alt+Home grab inside the gamescope session (keyboard path back to OmniDeck
 # while a launched app holds focus — the keyboard twin of the gamepad Guide button)
 # "res": the X server's own answer to "whose window is this" (switcher.rs, window_pid)
-x11rb = { version = "0.13", features = ["randr", "res"] }
+# "xtest", "shape": the on-screen keyboard types, and lets the pointer through (keyboard.rs)
+x11rb = { version = "0.13", features = ["randr", "res", "xtest", "shape"] }
 # structured logging: stderr + a rotating file under XDG_STATE_HOME, so a broken gamescope
 # session can be debugged after logging back into the desktop (RUST_LOG filters both)
 tracing = "0.1"

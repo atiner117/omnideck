@@ -16,6 +16,13 @@ All notable changes to OmniDeck are documented here. Format follows
 - **Waves on a plain background only** (`live_wallpaper = "waves-plain"`, Settings → Live
   wallpaper): the wave fades out and stops wherever a custom background image, game art or an
   app's color background is shown. "Waves" still hides it behind game art only.
+- **On-screen keyboard inside apps** (`keyboard.rs`): L3 opens it over the app in front, for a search
+  field or a login on a web page. D-pad and ✕ type, □ deletes, △ is space, L2 a capital letter,
+  R2 Enter, L1/R1 move the text cursor, ◯ or L3 closes it, and the right stick keeps moving the
+  pointer. It opens in the half of the screen without the pointer, and R3 moves it to the other
+  half. The field keeps its focus, because gamescope draws the keyboard as an overlay. Only in
+  the gamescope session, and not in games: Steam has its own, and in a cloud game (a web page in
+  the Games row, like GeForce NOW) L3 is the game's button.
 - **SteamGridDB art for imported games** (`steamgriddb::box_art_by_name`): a Lutris or Heroic
   game with no local art gets a 600x900 box from SteamGridDB by title — taken only when a
   search hit's normalised title (letters + digits, lowercase) equals the game's, never the top
@@ -424,6 +431,15 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **The controller while an app is in front**: leaving an app with the right stick held no longer
+  makes the pointer drift by itself in the next app; a controller that disconnects mid-press no
+  longer leaves arrow presses, a mouse button or the pointer running; and a press on the phone
+  remote no longer starts the tile on the dashboard hidden behind the app. The phone says why
+  instead.
+- **The phone remote's light goes red within seconds when the TV is off**; it stayed green for as
+  long as the browser waited.
+- **On a normal desktop a game's button presses no longer operate OmniDeck behind it.** As a
+  desktop window OmniDeck listens to the controller only while it has the focus.
 - **`[launch_overrides]` works for app tiles.** Extra arguments and environment were only applied to
   imported games. The key is the tile's `id`, as in `[launch_overrides.retroarch]`.
 - **A typo on a token line of `config.toml`** no longer writes the token to the log.

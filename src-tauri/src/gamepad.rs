@@ -456,7 +456,16 @@ pub fn gamepad_loop(handle: tauri::AppHandle) {
             }
             let name = gilrs.gamepad(id).name().to_string();
             match &event {
+                // On a desktop the button belongs to what has the focus, a game or Steam. In the
+                // session it is the way Home from everywhere.
+                gilrs::EventType::ButtonPressed(gilrs::Button::Mode, _)
+                    if !crate::switcher::session_ok() && !crate::switcher::omnideck_in_front() =>
+                {
+                    saw_input = true;
+                    continue;
+                }
                 gilrs::EventType::ButtonPressed(gilrs::Button::Mode, _) => {
+                    crate::keyboard::close(); // it belongs to the app that is about to go
                     guide.press(id, Instant::now());
                     saw_input = true;
                     continue;
@@ -556,6 +565,7 @@ pub fn gamepad_loop(handle: tauri::AppHandle) {
         }
         // Bridge housekeeping each tick: arrow auto-repeat, right-stick pointer motion,
         // and releasing anything held if the app vanished mid-press.
+        crate::keyboard::tick();
         if let Some(np) = navpad.as_mut() {
             np.tick();
         }

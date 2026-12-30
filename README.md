@@ -87,7 +87,8 @@ profiles when the hardware can handle it.
   mouse pointer** (the primary way to navigate any web UI), `A`/cross = click, dpad/left
   stick = arrow keys with console-style repeat (Jellyfin-web and every TV-style UI is
   arrow-driven), `X` = Enter, `B` = Back/Esc, `Y` = play/pause, `R2` = click-and-hold,
-  `L1`/`R1` = scroll — the PlayStation-browser experience. Needs write access to `/dev/uinput`: the package
+  `L1`/`R1` = scroll, `L3` = on-screen keyboard (`R3` moves it out of the way) — the
+  PlayStation-browser experience. Needs write access to `/dev/uinput`: the package
   installs a udev rule for the user at the seat (Steam's steam-devices has the same one); from
   source, copy `packaging/60-omnideck-uinput.rules` to `/etc/udev/rules.d/` and replug or reboot.
   The `input` group alone is not enough on a stock system.

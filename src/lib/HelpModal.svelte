@@ -27,6 +27,7 @@
     ["Home ⇄ last app", "Ctrl+Alt+Home", `${pad.hints.guide} tap`],
     ["Recent apps / task overview", "Ctrl+Alt+Insert", `${pad.hints.guide} hold`],
     ["Close apps (explicit shortcut)", "Ctrl+Alt+End", `Overview: ${pad.hints.select}`],
+    ["On-screen keyboard", "—", `${pad.hints.l3} (${pad.hints.r3} moves it)`],
   ]);
 </script>
 
