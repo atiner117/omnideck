@@ -11,7 +11,7 @@
 //   tap | hold         what a Guide tap or hold does, without a pad or a key grab
 //   close              what Ctrl+Alt+End does
 //   keyboard <what>    the on-screen keyboard: open | close | up | down | left | right | select |
-//                      shift | symbols | erase | enter
+//                      shift | symbols | erase | enter | flip
 //   quit               exit OmniDeck (same as the power-menu Exit).
 //
 // Same-user trust domain only: the harness creates the FIFO 0600 in $XDG_RUNTIME_DIR and
@@ -61,6 +61,7 @@ pub fn spawn_if_enabled(app: tauri::AppHandle) {
                         "symbols" => keyboard::press(Press::Do(Act::Symbols)),
                         "erase" => keyboard::press(Press::Do(Act::Erase)),
                         "enter" => keyboard::press(Press::Do(Act::Enter)),
+                        "flip" => keyboard::press(Press::Flip),
                         other => tracing::warn!("testhook: keyboard {other:?}?"),
                     }
                 }

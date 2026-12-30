@@ -4,6 +4,9 @@ import type { KeyboardPicture } from "./bindings/KeyboardPicture";
 
 export type Look = { accent: string; font: string };
 
+/** What the buttons are called, by their place on the pad. */
+const PAD: Record<string, string> = { north: "△", west: "□", l1: "L1", r1: "R1", l2: "L2", r2: "R2" };
+
 /** A PNG data URL with every key plain, or every key lit. */
 export function drawKeyboard(p: KeyboardPicture, lit: boolean, look: Look): string {
   const canvas = document.createElement("canvas");
@@ -27,7 +30,7 @@ export function drawKeyboard(p: KeyboardPicture, lit: boolean, look: Look): stri
     if (k.pad) {
       g.globalAlpha = 0.75;
       g.font = `650 ${Math.round(kh * 0.21)}px ${look.font}`;
-      g.fillText(k.pad, x + w / 2, y + kh * 0.3, w - 4 * gap);
+      g.fillText(PAD[k.pad] ?? k.pad, x + w / 2, y + kh * 0.3, w - 4 * gap);
       g.globalAlpha = 1;
     }
   }

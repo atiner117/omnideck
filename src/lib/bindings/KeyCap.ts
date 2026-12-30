@@ -5,7 +5,7 @@
  */
 export type KeyCap = { label: string, 
 /**
- * The pad button that does the same from anywhere, or "".
+ * The pad button that does the same from anywhere, by its place ("north", "l2"), or "".
  */
 pad: string, row: number, col: number, 
 /**

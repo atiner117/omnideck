@@ -529,6 +529,7 @@ pub fn gamepad_loop(handle: tauri::AppHandle) {
         }
         // Bridge housekeeping each tick: arrow auto-repeat, right-stick pointer motion,
         // and releasing anything held if the app vanished mid-press.
+        crate::keyboard::tick();
         if let Some(np) = navpad.as_mut() {
             np.tick();
         }

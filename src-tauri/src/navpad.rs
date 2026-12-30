@@ -269,6 +269,7 @@ impl NavPad {
             B::RightTrigger => Press::Do(Act::CaretRight),
             B::LeftTrigger2 => Press::Do(Act::Shift),
             B::RightTrigger2 => Press::Do(Act::Enter),
+            B::RightThumb => Press::Flip,
             B::East if down => return close(),
             _ => return,
         };
@@ -490,7 +491,7 @@ mod tests {
         // gilrs makes its event codes itself, so buttons go in below `handle`.
         let (mut pad, sent) = bridge();
         PRESSED.set(Some(Vec::new()));
-        for b in [B::South, B::North, B::LeftTrigger2, B::RightTrigger2, B::West] {
+        for b in [B::RightThumb, B::South, B::North, B::LeftTrigger2, B::RightTrigger2, B::West] {
             pad.keyboard_button(b, true);
         }
         pad.again = pad.again.map(|(what, _)| (what, Instant::now())); // the held delete key is due
@@ -500,7 +501,7 @@ mod tests {
         pad.let_go();
         run(&mut pad, &sent);
         let erase = Press::Do(Act::Erase);
-        let want = [Press::Select, Press::Do(Act::Char(' ')), Press::Do(Act::Shift), Press::Do(Act::Enter), erase, erase, Press::Down];
+        let want = [Press::Flip, Press::Select, Press::Do(Act::Char(' ')), Press::Do(Act::Shift), Press::Do(Act::Enter), erase, erase, Press::Down];
         assert_eq!(PRESSED.with_borrow(Clone::clone).unwrap(), want);
         assert_eq!(*sent.lock().unwrap(), []);
         pad.ptr_x = 1.0;

@@ -261,7 +261,7 @@ test("a double press on Power does not exit", async ({ page }) => {
 test("the page draws the on-screen keyboard at the size it is asked for", async ({ page }) => {
   await boot(page);
   const cap = (label: string, col: number, span: number, pad = "") => ({ label, pad, row: 0, col, span });
-  await emit(page, "keyboard-draw", { layer: 0, width: 400, height: 50, columns: 4, rows: 1, keys: [cap("ß", 0, 1), cap("Space", 1, 3, "△")] });
+  await emit(page, "keyboard-draw", { layer: 0, width: 400, height: 50, columns: 4, rows: 1, keys: [cap("ß", 0, 1), cap("Space", 1, 3, "north")] });
   await expect.poll(() => page.evaluate(() => window.__omnideckMock.backend.keyboard?.length)).toBe(2);
   // The middle of the space bar's upper left part has no letters on it: plain and lit differ there.
   const at = (i: number) => page.evaluate(async (i) => {

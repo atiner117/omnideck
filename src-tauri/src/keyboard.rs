@@ -7,7 +7,8 @@
 //
 // The page draws the pictures (fonts and colors are there), two per layer: every key plain, and
 // every key lit. From then on the page is not involved, it is hidden and WebKit slows it down:
-// a move only copies two keys from one picture or the other.
+// a move only copies two keys from one picture or the other. What is typed is always what can be
+// seen: nothing before the first picture is there, and the old layer until the new one is.
 //
 // Text goes in through XTEST, to whatever has the focus. A character that is not on a key of its
 // own is put on an unused keycode first. That is most of them: a Shift pressed through XTEST does
@@ -34,6 +35,8 @@ pub enum Press {
     /// The key under the highlight.
     Select,
     Do(Act),
+    /// To the other half of the screen: it covers what is being typed.
+    Flip,
 }
 
 /// What a key does.
@@ -53,7 +56,7 @@ pub enum Act {
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct KeyCap {
     pub label: String,
-    /// The pad button that does the same from anywhere, or "".
+    /// The pad button that does the same from anywhere, by its place ("north", "l2"), or "".
     pub pad: String,
     pub row: u16,
     pub col: u16,
@@ -90,13 +93,13 @@ fn keys(layer: usize) -> Vec<(KeyCap, Act)> {
     }
     let symbols = layer == 2;
     out.extend([
-        (cap(if layer == 1 { "abc" } else { "ABC" }, "L2", 4, 0, 1), Act::Shift),
+        (cap(if layer == 1 { "abc" } else { "ABC" }, "l2", 4, 0, 1), Act::Shift),
         (cap(if symbols { "abc" } else { "!?#" }, "", 4, 1, 1), Act::Symbols),
-        (cap("←", "L1", 4, 2, 1), Act::CaretLeft),
-        (cap("Space", "△", 4, 3, 4), Act::Char(' ')),
-        (cap("→", "R1", 4, 7, 1), Act::CaretRight),
-        (cap("Delete", "□", 4, 8, 1), Act::Erase),
-        (cap("Enter", "R2", 4, 9, 1), Act::Enter),
+        (cap("←", "l1", 4, 2, 1), Act::CaretLeft),
+        (cap("Space", "north", 4, 3, 4), Act::Char(' ')),
+        (cap("→", "r1", 4, 7, 1), Act::CaretRight),
+        (cap("Delete", "west", 4, 8, 1), Act::Erase),
+        (cap("Enter", "r2", 4, 9, 1), Act::Enter),
     ]);
     out
 }
@@ -125,7 +128,7 @@ impl Cursor {
             Press::Down => self.row = (self.row + 1) % ROWS,
             Press::Left => self.col = (key.col + COLUMNS - 1) % COLUMNS,
             Press::Right => self.col = (key.col + key.span) % COLUMNS,
-            Press::Select | Press::Do(_) => {}
+            Press::Select | Press::Do(_) | Press::Flip => {}
         }
         self
     }
@@ -143,13 +146,31 @@ impl Cursor {
     }
 }
 
-/// Size and place of the keyboard on a screen of `w` x `h`: lower part, centered, clear of the
-/// edge a TV may cut off. Whole pixels per key, so a key's place needs no rounding.
-fn place(w: u16, h: u16) -> (i16, i16, u16, u16) {
-    let key_w = (u32::from(w) * 70 / 100 / u32::from(COLUMNS)) as u16;
-    let key_h = (u32::from(h) * 42 / 100 / u32::from(ROWS)) as u16;
-    let (kw, kh) = (key_w * COLUMNS, key_h * ROWS);
-    (((w - kw) / 2) as i16, (h - kh - h / 20) as i16, kw, kh)
+/// Where the keyboard is on a screen of `w` x `h`: centered, clear of the edge a TV may cut off.
+/// Whole pixels per key, so a key's place needs no rounding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Place {
+    x: i16,
+    /// In the lower half, where it opens, and in the upper half.
+    low: i16,
+    high: i16,
+    w: u16,
+    h: u16,
+}
+
+impl Place {
+    fn on(w: u16, h: u16) -> Place {
+        let key_w = (u32::from(w) * 70 / 100 / u32::from(COLUMNS)) as u16;
+        let key_h = (u32::from(h) * 42 / 100 / u32::from(ROWS)) as u16;
+        let (kw, kh) = (key_w * COLUMNS, key_h * ROWS);
+        Place { x: ((w - kw) / 2) as i16, low: (h - kh - h / 20) as i16, high: (h / 20) as i16, w: kw, h: kh }
+    }
+
+    /// Which half to open in. The field was most likely clicked with the pointer, which is still
+    /// on it: then not over it.
+    fn away_from(&self, pointer_y: i16) -> i16 {
+        if pointer_y >= self.low { self.high } else { self.low }
+    }
 }
 
 /// A decoded picture, as the X server wants it (blue first, color multiplied by alpha).
@@ -178,15 +199,17 @@ type Res<T> = Result<T, Box<dyn std::error::Error>>;
 struct Panel {
     conn: RustConnection,
     root: Window,
-    x: i16,
+    place: Place,
     y: i16,
-    w: u16,
-    h: u16,
     screen: (u16, u16),
+    /// None until the first picture is there.
     win: Option<(Window, Pixmap, Gcontext)>,
+    opened: std::time::Instant,
     /// Plain and lit, per layer.
     pictures: [Option<[Pixels; 2]>; 3],
     cursor: Cursor,
+    /// The layer to change to as soon as its picture is there.
+    next_layer: Option<usize>,
     typist: Typist,
 }
 
@@ -196,15 +219,17 @@ impl Panel {
         let root = conn.setup().roots[screen_num].root;
         // Not the size in the setup: gamescope changes the root's size after the server started.
         let size = conn.get_geometry(root)?.reply()?;
-        let (x, y, w, h) = place(size.width, size.height);
+        let place = Place::on(size.width, size.height);
+        let y = place.away_from(conn.query_pointer(root)?.reply()?.root_y);
         let typist = Typist::new(&conn)?;
-        let screen = (size.width, size.height);
-        Ok(Panel { conn, root, x, y, w, h, screen, win: None, pictures: [None, None, None], cursor: Cursor::START, typist })
+        let (opened, screen) = (std::time::Instant::now(), (size.width, size.height));
+        let pictures = [None, None, None];
+        Ok(Panel { conn, root, place, y, screen, win: None, opened, pictures, cursor: Cursor::START, next_layer: None, typist })
     }
 
     fn wanted(&self, layer: usize) -> KeyboardPicture {
         let keys = keys(layer).into_iter().map(|(cap, _)| cap).collect();
-        KeyboardPicture { layer: layer as u16, width: self.w, height: self.h, columns: COLUMNS, rows: ROWS, keys }
+        KeyboardPicture { layer: layer as u16, width: self.place.w, height: self.place.h, columns: COLUMNS, rows: ROWS, keys }
     }
 
     /// Copy part of a picture to the screen. It goes to the window's background first, which the
@@ -217,19 +242,19 @@ impl Panel {
             let lines = at_once.min(h - top);
             let mut part = Vec::with_capacity(line * usize::from(lines));
             for l in y + top..y + top + lines {
-                let start = (usize::from(l) * usize::from(self.w) + usize::from(x)) * 4;
+                let start = (usize::from(l) * usize::from(self.place.w) + usize::from(x)) * 4;
                 part.extend_from_slice(&picture.0[start..start + line]);
             }
-            let to = (self.x + x as i16, self.y + (y + top) as i16);
+            let to = (self.place.x + x as i16, self.y + (y + top) as i16);
             self.conn.put_image(ImageFormat::Z_PIXMAP, pixmap, gc, w, lines, to.0, to.1, 0, 32, &part)?;
         }
-        self.conn.clear_area(false, win, self.x + x as i16, self.y + y as i16, w, h)?;
+        self.conn.clear_area(false, win, self.place.x + x as i16, self.y + y as i16, w, h)?;
         Ok(())
     }
 
     fn put_key(&self, cursor: Cursor, lit: bool) -> Res<()> {
         let Some(pictures) = &self.pictures[cursor.layer] else { return Ok(()) };
-        let (kw, kh) = (self.w / COLUMNS, self.h / ROWS);
+        let (kw, kh) = (self.place.w / COLUMNS, self.place.h / ROWS);
         let (key, _) = cursor.key();
         self.put(&pictures[usize::from(lit)], key.col * kw, key.row * kh, key.span * kw, kh)
     }
@@ -241,7 +266,7 @@ impl Panel {
         if new {
             self.win = Some(self.create()?);
         }
-        self.put(&pictures[0], 0, 0, self.w, self.h)?;
+        self.put(&pictures[0], 0, 0, self.place.w, self.place.h)?;
         self.put_key(self.cursor, true)?;
         if let Some((win, ..)) = self.win.filter(|_| new) {
             self.conn.map_window(win)?;
@@ -280,8 +305,33 @@ impl Panel {
         self.typist.clear(&self.conn);
     }
 
-    /// Returns the layer the page has to draw first, if that is one we have no picture of.
-    fn press(&mut self, press: Press) -> Res<Option<usize>> {
+    /// To the other half of the screen.
+    fn flip(&mut self) -> Res<()> {
+        let Some((win, pixmap, gc)) = self.win else { return Ok(()) };
+        let Place { x, w: width, h: height, .. } = self.place;
+        self.conn.poly_fill_rectangle(pixmap, gc, &[Rectangle { x, y: self.y, width, height }])?;
+        self.conn.clear_area(false, win, x, self.y, width, height)?;
+        self.y = if self.y == self.place.low { self.place.high } else { self.place.low };
+        self.show()
+    }
+
+    /// The page drew `layer`: show it if it is waited for.
+    fn drawn(&mut self, layer: usize, pictures: [Pixels; 2]) -> Res<()> {
+        self.pictures[layer] = Some(pictures);
+        let wanted = self.next_layer.take_if(|l| *l == layer);
+        if let Some(layer) = wanted {
+            self.cursor.layer = layer;
+        }
+        if wanted.is_some() || self.win.is_none() { self.show() } else { Ok(()) }
+    }
+
+    fn press(&mut self, press: Press) -> Res<()> {
+        if self.win.is_none() {
+            return Ok(()); // nobody can see what this would type
+        }
+        if press == Press::Flip {
+            return self.flip();
+        }
         let before = self.cursor;
         let act = match press {
             Press::Select => Some(before.key().1),
@@ -293,17 +343,20 @@ impl Panel {
             self.typist.act(&self.conn, self.root, act)?;
             self.cursor = self.cursor.after(act);
         }
+        if self.pictures[self.cursor.layer].is_none() {
+            // The page is still drawing it.
+            self.next_layer = Some(self.cursor.layer);
+            self.cursor.layer = before.layer;
+        }
         if self.cursor.layer != before.layer {
-            if self.pictures[self.cursor.layer].is_none() {
-                return Ok(Some(self.cursor.layer));
-            }
+            self.next_layer = None;
             self.show()?;
         } else if self.cursor != before {
             self.put_key(before, false)?;
             self.put_key(self.cursor, true)?;
             self.conn.flush()?;
         }
-        Ok(None)
+        Ok(())
     }
 }
 
@@ -433,6 +486,19 @@ pub fn open() {
     }
 }
 
+/// How long the page may take for the first picture. It hangs or is being loaded again after that,
+/// and the pad would drive a keyboard that nobody sees.
+const FIRST_PICTURE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Called all the time by the pad thread.
+pub fn tick() {
+    let mut open = panel();
+    if open.as_ref().is_some_and(|p| p.win.is_none() && p.opened.elapsed() > FIRST_PICTURE) {
+        tracing::warn!("keyboard: closed: the page did not draw it");
+        *open = None;
+    }
+}
+
 pub fn close() {
     #[cfg(test)]
     PRESSED.set(None);
@@ -446,29 +512,29 @@ pub fn press(press: Press) {
     PRESSED.with_borrow_mut(|p| p.iter_mut().for_each(|p| p.push(press)));
     let mut open = panel();
     let Some(p) = open.as_mut() else { return };
-    match p.press(press) {
-        Ok(None) => {}
-        Ok(Some(layer)) => ask(p, layer),
-        // The X server is gone, or never let us type: better no keyboard than a dead one.
-        Err(e) => {
-            tracing::warn!("keyboard: closed: {e}");
-            p.hide();
-            *open = None;
-        }
+    // The X server is gone, or never let us type: better no keyboard than a dead one.
+    if let Err(e) = p.press(press) {
+        tracing::warn!("keyboard: closed: {e}");
+        p.hide();
+        *open = None;
     }
 }
 
 /// The page drew a layer (PNG data URLs, every key plain and every key lit).
 #[tauri::command(async)]
 pub fn keyboard_pictures(layer: usize, plain: String, lit: String) -> Result<(), String> {
-    let (w, h) = panel().as_ref().map(|p| (p.w, p.h)).ok_or("the keyboard was closed meanwhile")?;
+    let (w, h) = panel().as_ref().map(|p| (p.place.w, p.place.h)).ok_or("the keyboard was closed meanwhile")?;
+    if layer >= LAYERS.len() {
+        return Err("no such layer".into());
+    }
     let pictures = [decode(&plain, w, h)?, decode(&lit, w, h)?];
     let mut open = panel();
     // Closed and opened again while these were read, maybe on a screen of another size.
-    let Some(p) = open.as_mut().filter(|p| (p.w, p.h) == (w, h)) else { return Ok(()) };
-    *p.pictures.get_mut(layer).ok_or("no such layer")? = Some(pictures);
-    if p.cursor.layer == layer {
-        p.show().map_err(|e| e.to_string())?;
+    let Some(p) = open.as_mut().filter(|p| (p.place.w, p.place.h) == (w, h)) else { return Ok(()) };
+    p.drawn(layer, pictures).map_err(|e| e.to_string())?;
+    // The other layers right after, so that the first capital does not have to wait.
+    if let Some(missing) = p.pictures.iter().position(Option::is_none) {
+        ask(p, missing);
     }
     Ok(())
 }
@@ -520,9 +586,17 @@ mod tests {
     #[test]
     fn it_fits_on_every_screen() {
         for (w, h) in [(1280, 720), (1280, 800), (1920, 1080), (3440, 1440), (3840, 2160)] {
-            let (x, y, kw, kh) = place(w, h);
-            assert!(x > 0 && y as u16 > h / 2 && y as u16 + kh < h - h / 25 && x as u16 + kw < w, "{w}x{h}");
+            let p = Place::on(w, h);
+            assert!(p.x > 0 && p.x as u16 + p.w < w, "{w}x{h}");
+            assert!(p.low as u16 > h / 2 && p.low as u16 + p.h < h - h / 25, "{w}x{h}");
+            assert!(p.high as u16 > h / 25 && p.high as u16 + p.h < h / 2, "{w}x{h}");
         }
+    }
+
+    #[test]
+    fn it_opens_in_the_half_without_the_pointer() {
+        let p = Place::on(1920, 1080);
+        assert_eq!([10, 540, 1000].map(|y| p.away_from(y)), [p.low, p.low, p.high]);
     }
 
     #[test]
