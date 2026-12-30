@@ -3,6 +3,7 @@
 // Module map:
 //   commands   — the #[tauri::command] IPC surface (mirrored by src/lib/backend.ts)
 //   gamepad    — gilrs input thread (evdev → typed Tauri events)
+//   pad_style  — whose button names the on-screen hints use
 //   watchdog   — launch/exit tracking + gamescope focus return (STEAM_GAME atom)
 //   gpu        — NVIDIA/WebKitGTK env re-exec (session-specific workarounds)
 //   cli        — headless debug subcommands (probe/scan/config/gridart/catalog/media)
@@ -22,19 +23,24 @@ mod commands;
 mod config;
 mod config_edit;
 mod enhance;
+#[cfg(test)]
+mod docs_check;
 mod gamepad;
 mod gpu;
 mod heroic;
 mod hotkey;
 mod http;
 mod icons;
+mod keyboard;
 mod library;
+mod links;
 mod logging;
 mod lutris;
 mod media_profiles;
 mod media_server;
 mod mpris;
 mod navpad;
+mod pad_style;
 mod pause;
 mod pin;
 mod power_save;
@@ -75,13 +81,13 @@ fn warm_steam_if_session() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Logging before anything that can warn (config parse errors surface in CLI runs too):
-    // stderr + a rotating file under XDG_STATE_HOME — see logging.rs.
-    logging::init();
-
     // Headless subcommands (parsed before the GPU re-exec); no subcommand = launch the GUI.
-    if cli::handle() {
-        return;
+    let command = cli::parse();
+    // Logging before anything that can warn: stderr, and for the GUI a rotating file under
+    // XDG_STATE_HOME — see logging.rs.
+    logging::init(command.is_none());
+    if let Some(command) = command {
+        return cli::run(command);
     }
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "OmniDeck starting");
 
@@ -151,6 +157,7 @@ pub fn run() {
             audio::audio_outputs,
             audio::audio_set_output,
             gamepad::notify_activity,
+            pad_style::pad_style,
             pin::set_pin,
             pin::verify_pin,
             pin::set_locked_categories,
@@ -161,10 +168,12 @@ pub fn run() {
             commands::cancel_sleep_timer,
             commands::get_sleep_timer,
             remote::remote_status,
-            remote::set_remote_enabled
+            remote::set_remote_enabled,
+            keyboard::keyboard_pictures
         ])
         .setup(|app| {
             warm_steam_if_session();
+            keyboard::init(app.handle().clone());
             let handle = app.handle().clone();
             std::thread::spawn(move || proc::keep_running("gamepad", || gamepad::gamepad_loop(handle.clone())));
             // Event-driven Now Playing: one session-bus watcher pushes `media-changed` events.
@@ -199,10 +208,16 @@ pub fn run() {
             // However the process ends (Quit button, window close, session teardown):
             // switcher-frozen app groups must not outlive us — SIGTERM can't wake a
             // SIGSTOPped process, so exiting without a CONT strands them stopped forever.
-            if let tauri::RunEvent::Exit = event {
-                switcher::resume_stopped_groups();
-                // Hand VRR back if we turned it off (a no-op otherwise).
-                power_save::restore_on_exit();
+            match event {
+                tauri::RunEvent::Exit => {
+                    switcher::resume_stopped_groups();
+                    // Hand VRR back if we turned it off (a no-op otherwise).
+                    power_save::restore_on_exit();
+                }
+                tauri::RunEvent::WindowEvent { event: tauri::WindowEvent::Focused(focused), .. } => {
+                    switcher::note_focus(focused);
+                }
+                _ => {}
             }
         })
 }

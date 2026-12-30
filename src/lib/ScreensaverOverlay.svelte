@@ -224,7 +224,10 @@
       color-mix(in srgb, var(--sv-accent) 14%, transparent),
       transparent 70%
     );
-    animation: sv-drift 48s linear infinite alternate;
+    /* One step a second, not a frame per vblank: the deck paints in software, and a smooth
+       drift repainted this full-screen wash 60 times a second (a whole core at 4K) for the
+       entire art stage. On a wash this soft and dark a 1 s step looks the same. */
+    animation: sv-drift 48s steps(48) infinite alternate;
   }
   .reduced.s-art::after {
     animation: none; /* prefers-reduced-motion: static wash, still covers the pixels */

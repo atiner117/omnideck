@@ -18,6 +18,7 @@ import type { LiveApp } from "../../src/lib/bindings/LiveApp";
 import type { MediaInfo } from "../../src/lib/bindings/MediaInfo";
 import type { MediaItem } from "../../src/lib/bindings/MediaItem";
 import type { MediaSections } from "../../src/lib/bindings/MediaSections";
+import type { PadStyle } from "../../src/lib/bindings/PadStyle";
 import type { UpdateInfo } from "../../src/lib/bindings/UpdateInfo";
 
 /** A binding type as it arrives over IPC: ts-rs `bigint` fields are JSON numbers on the wire. */
@@ -49,12 +50,16 @@ export type Backend = {
   switchResult: SwitchResult;
   /** Why an enhanced web tile would open normally (`enhancement_blocker`); null = it would not. */
   enhancementBlocker: string | null;
+  /** Whose button names the hints use (`pad_style`); null = no pad seen yet. */
+  padStyle: PadStyle | null;
   update: Wire<UpdateInfo>;
   /** `get_art` responses (data URLs), keyed by the on-disk path the UI asks for. */
   art: Record<string, string>;
   /** `app_icon` responses (data URLs), keyed by site URL. Empty = built-in fallback. */
   appIcons: Record<string, string>;
   inSession: boolean;
+  /** The pictures the page last drew for the on-screen keyboard. */
+  keyboard?: string[];
   cef?: boolean;
   /** Commands that fail, with the error the backend would give. */
   failing?: Record<string, string>;
@@ -325,6 +330,7 @@ export function defaultBackend(): Backend {
     sessionEnd: { after: 0, error: null },
     switchResult: "app",
     enhancementBlocker: null,
+    padStyle: null,
     update: { current: "0.2.0", latest: "0.2.0", update_available: false, url: "", notes: "" },
     art: {},
     // No favicons: `app_icon` returns data URLs the backend fetched from the network, which

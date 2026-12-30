@@ -2,10 +2,12 @@
   import { onMount, untrack } from "svelte";
   import * as api from "$lib/backend";
   import { padWake } from "$lib/saver";
+  import { pad, followPad } from "$lib/pad.svelte";
+  import { hintIcon } from "$lib/padHints";
   import type { App, Game, Config, Capability, MediaInfo, Settings, LiveApp } from "$lib/backend";
   import { clamp, railWindow } from "$lib/nav";
   import { mintLaunchId, baseId } from "$lib/launchId";
-  import { HeldKeys } from "$lib/heldKeys";
+  import { HeldKeys, waited } from "$lib/heldKeys";
   import { artUrl } from "$lib/art";
   import { cardActions, nowPlayingCards, overlayCard, type NowCard, type NpAction } from "$lib/npActions";
   import Modal from "$lib/Modal.svelte";
@@ -27,6 +29,7 @@
   import OverscanCalibration from "$lib/components/OverscanCalibration.svelte";
   import { ambientApply, ambientStop } from "$lib/ambient";
   import { OSK_ROWS, OSK_FLAT, OSK_COLS } from "$lib/osk";
+  import { drawKeyboard } from "$lib/keyboardPicture";
   import { splitArgv } from "$lib/argv";
   import { gameSourceLabel, type Tile } from "$lib/tiles";
   import { SETTING_DEFS, ACCENTS, normalizeNum, wavesConcealed, type SettingDef, type CycleDef, type NumDef, type TextDef } from "$lib/settings-defs";
@@ -291,7 +294,7 @@
       ),
   );
   function catOf(a: App): string {
-    if (a.category) return a.category;
+    if (a.category && Object.hasOwn(CATORDER, a.category)) return a.category; // a misspelled one would hide the tile
     const m = catalog.find((c) => c.id === a.id);
     if (m?.category) return m.category;
     if (a.id === "steam-bpm" || a.id === "heroic") return "games";
@@ -1356,6 +1359,7 @@
     // Allow hold-to-repeat for arrows (throttled by navGate); ignore auto-repeat for
     // action keys so holding Enter can't launch a dozen times.
     if (repeat && !arrow) return;
+    if (repeat && waited(e)) return; // a repeat that piled up behind a slow paint (see $lib/heldKeys)
     if (arrow && !navGate(repeat)) return;
     const ov = topOverlay();
     // "?" opens Help even on top of the list modals (which type their own charsets and never
@@ -1533,6 +1537,12 @@
       }).catch((e) => reportError("Couldn't switch app", e));
     }).then((u) => off.push(u));
     api.onGuideHold(() => { if (overviewCovered()) deckOpen = false; openDeck(); }).then((u) => off.push(u));
+    // The on-screen keyboard over an app: only its pictures come from here (keyboard.rs).
+    api.onKeyboardDraw((e) => {
+      const look = { accent, font: getComputedStyle(document.querySelector("main")!).fontFamily };
+      const draw = (lit: boolean) => drawKeyboard(e.payload, lit, look, pad.hints);
+      api.keyboardPictures(e.payload.layer, draw(false), draw(true)).catch((err) => console.warn("[omnideck] keyboard", err));
+    }).then((u) => off.push(u));
     // MPRIS Now Playing is event-driven (backend zbus watcher). One initial fetch covers the
     // window between mount and the listener attaching; after that, `media-changed` pushes
     // every track/status change in ms (works for native players + browser PWAs).
@@ -1542,6 +1552,7 @@
     };
     api.mediaNowPlaying().then(applyMedia).catch((e) => console.debug("[omnideck] media fetch failed", e));
     api.onMediaChanged((e) => applyMedia(e.payload)).then((u) => off.push(u));
+    followPad().then((u) => off.push(u));
     api.onGamepad((e) => {
       const p = e.payload;
       // A press on a blanked screen only wakes it; it must not launch the tile underneath.
@@ -1659,6 +1670,11 @@
   });
 </script>
 
+{#snippet face(hint: string)}
+  {@const icon = hintIcon(hint)}
+  {#if icon}<Icon name={icon} />{:else}<span class="letter">{hint}</span>{/if}
+{/snippet}
+
 <main class:overscan={overscanPct > 0} style="--accent:{accent}; --scale:{scaleNum}; --overscan:{overscanPct}; --bg-blur:{cfg?.settings?.bg_blur ?? 0}px; --bg-bright:{cfg?.settings?.bg_brightness ?? 0.82}; background-color:{pageBg}">
 
   {#if baseImageShown}<div class="xbg base has" style="background-image:url({bgImageUrl})"></div>{/if}
@@ -1673,7 +1689,7 @@
     <div class="brand"><Icon name="mark" size="1.55em" />OMNIDECK</div>
     <div class="meta">
       <button class="badge gear" onclick={openSearch} title="Search (/)" aria-label="Search"><Icon name="search" /></button>
-      <button class="badge gear" onclick={toggleCatalog} title="Add apps (A / Triangle)" aria-label="Add apps"><Icon name="plus" /></button>
+      <button class="badge gear" onclick={toggleCatalog} title="Add apps (A key / {pad.hints.north})" aria-label="Add apps"><Icon name="plus" /></button>
       <button class="badge gear" onclick={gotoSettings} title="Settings (P)" aria-label="Settings"><Icon name="settings" /></button>
       <button class="badge gear" onclick={openPower} title="Power" aria-label="Power menu"><Icon name="power" /></button>
       <button class="clock" title="Toggle frame diagnostics (F3)" aria-pressed={diagnostics} onclick={() => diagnostics = !diagnostics}>{clock}</button>
@@ -1728,9 +1744,9 @@
         </div>
       {:else if !items.length}
         <div class="xempty">
-          {#if catId === "dashboard"}Nothing pinned — press <b>□ / F</b> on a tile to add it here.
+          {#if catId === "dashboard"}Nothing pinned — press <b>{pad.hints.west} / F</b> on a tile to add it here.
           {:else if catId === "games"}No games found.
-          {:else}Empty — press <b>△ / A</b> to add apps & media.{/if}
+          {:else}Empty — press <b>{pad.hints.north} / A key</b> to add apps & media.{/if}
         </div>
       {:else if layout === "list"}
         <ListView {items} {focus} {art} {appIcons} {iconBg} {favorites}
@@ -1842,7 +1858,7 @@
             onclick={() => { npSel = a.label; a.run(); }} onmouseenter={() => (npSel = a.label)}><Icon name={a.icon} /></button>
         {/each}
       </div>
-      <p class="np-t-hint">{#if npActions.length}{npActions[npFocus]?.label ?? ""} · A activate · {/if}{#if nowCards.length > 1}↑↓ other card · {/if}B close</p>
+      <p class="np-t-hint">{#if npActions.length}{npActions[npFocus]?.label ?? ""} · {pad.hints.south} activate · {/if}{#if nowCards.length > 1}↑↓ other card · {/if}{pad.hints.east} close</p>
     </section>
   {/if}
 
@@ -1869,9 +1885,9 @@
           {/if}
         </div>
         {#if steam}
-          <p class="phint">Steam properties opens Steam (for launch options / verify). ←→ select · ✕ choose · ◯ close</p>
+          <p class="phint">Steam properties opens Steam (for launch options / verify). ←→ select · {pad.hints.south} choose · {pad.hints.east} close</p>
         {:else}
-          <p class="phint">✕ launch · ◯ close</p>
+          <p class="phint">{pad.hints.south} launch · {pad.hints.east} close</p>
         {/if}
       {:else}
         <h2 id="dlg-info">{infoTile.app.name}</h2>
@@ -1895,7 +1911,7 @@
             <p class="phint">Upscales a 1080p window to your display. Uses its own browser profile, so the first launch needs a new sign-in.</p>
           {/if}
         {/if}
-        <p class="phint">{infoButtons > 1 ? "←→ select · ✕ choose" : "✕ launch"} · ◯ close</p>
+        <p class="phint">{infoButtons > 1 ? "←→ select · " : ""}{pad.hints.south} {infoButtons > 1 ? "choose" : "launch"} · {pad.hints.east} close</p>
       {/if}
     </Modal>
   {/if}
@@ -1911,7 +1927,7 @@
           </button>
         {/each}
       </div>
-      <p class="phint">↑↓ select · Enter/✕ choose · Esc/◯ close</p>
+      <p class="phint">↑↓ select · Enter/{pad.hints.south} choose · Esc/{pad.hints.east} close</p>
     </Modal>
   {/if}
 
@@ -1932,7 +1948,7 @@
         <button class="cbtn" onclick={cancelConfirm}>Cancel</button>
         <button class="cbtn danger" onclick={doConfirm}>{confirmAct.label}</button>
       </div>
-      <p class="phint">Enter/✕ confirm · Esc/◯ cancel</p>
+      <p class="phint">Enter/{pad.hints.south} confirm · Esc/{pad.hints.east} cancel</p>
       {/if}
     </Modal>
   {/if}
@@ -1966,7 +1982,7 @@
       <ul>
         {#each Object.entries(bootErrors) as [key, msg] (key)}<li>{msg}</li>{/each}
       </ul>
-      <button class="boot-retry" onclick={retryBoot}>Retry (Start / F5)</button>
+      <button class="boot-retry" onclick={retryBoot}>Retry ({pad.hints.start} / F5)</button>
     </div>
   {/if}
 
@@ -1978,10 +1994,10 @@
     {/if}
     <div class="fhints">
       {#if itemCount}
-        <button title="Enter" onclick={activate}><b><Icon name="cross" /></b>{catId === "settings" ? "Select" : "Open"}</button>
+        <button title="Enter" onclick={activate}><b>{@render face(pad.hints.south)}</b>{catId === "settings" ? "Select" : "Open"}</button>
         {#if catId !== "settings" && !diagnostics}
-          <button title="F" onclick={favCurrent}><b><Icon name="square" /></b>{isFav(items[focus].id) ? "Unfavorite" : "Favorite"}</button>
-          <button title="I" onclick={showInfo}><b class="shoulder">R1</b>Info</button>
+          <button title="F" onclick={favCurrent}><b>{@render face(pad.hints.west)}</b>{isFav(items[focus].id) ? "Unfavorite" : "Favorite"}</button>
+          <button title="I" onclick={showInfo}><b class="shoulder">{pad.hints.r1}</b>Info</button>
         {/if}
       {/if}
       <button title="F1" onclick={() => { holdStop(); helpOpen = true; }}><b>?</b>Controls</button>
@@ -2151,7 +2167,7 @@
      in $lib/LauncherForm.svelte. */
 
   /* wizard styles live in $lib/Wizard.svelte; .wlead stays — the confirm modal uses it too */
-  .wlead { margin: 0; color: #aab6c9; font-size: clamp(15px, 1.7vw, 21px); max-width: 34em; line-height: 1.5; }
+  .wlead { margin: 0; color: #aab6c9; font-size: calc(max(15px, min(1.94vh, 1.09vw)) * var(--scale, 1.6) / 1.6); max-width: 34em; line-height: 1.5; }
 
   footer { height: 9vh; min-height: 42px; font-size: max(13px, 2.15vh); color: var(--text-soft); gap: 1em; }
   .position, .fhints, .fhints button { display: flex; align-items: center; }
@@ -2161,6 +2177,7 @@
   .fhints { margin-left: auto; gap: 2vw; }
   .fhints button { padding: .25em 0; gap: .58em; border: 0; background: none; cursor: pointer; color: inherit; font: inherit; font-weight: 550; }
   .fhints b { display: grid; place-items: center; border: .085em solid; border-radius: 50%; width: 1.32em; height: 1.32em; }
+  .fhints .letter { font-size: .8em; font-weight: 700; line-height: 1; }
   .fhints .shoulder { font-size: .85em; width: 1.9em; border-radius: .45em; }
   .fhints button:hover, .clock:hover { color: var(--accent); }
   @media (max-aspect-ratio: 5/4) {

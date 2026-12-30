@@ -205,14 +205,34 @@ fn one_per_id(games: &mut Vec<Game>) {
 /// `lutris:<N>` launchers predate the importer and use the same id scheme on purpose), or when
 /// any of its argv is one of the game's launcher URIs (`lutris:rungameid/<N>`), whatever the
 /// tile's own id. The hand-made tile wins: it may carry custom art or launch overrides.
-/// Steam games are never dropped — their ids and behaviour are unchanged.
+/// A Steam game has no aliases, so only a tile with its very id replaces it.
 pub fn dedupe_against_apps(games: &mut Vec<Game>, apps: &[crate::apps::App]) {
     games.retain(|g| {
-        g.source == GameSource::Steam
-            || !apps.iter().any(|a| {
-                a.id == g.id || a.exec.iter().any(|arg| g.aliases.iter().any(|al| al == arg))
-            })
+        !apps.iter().any(|a| a.id == g.id || a.exec.iter().any(|arg| g.aliases.contains(arg)))
     });
+}
+
+/// The mark on the processes of the game that a hand-made tile starts, if one of its arguments is
+/// the Lutris or Heroic address of an installed game.
+pub fn marker_of(exec: &[String]) -> Option<crate::watchdog::GameMarker> {
+    let has = |scheme: &str| exec.iter().any(|a| a.starts_with(scheme));
+    let games = if has("lutris:") {
+        crate::lutris::scan().games
+    } else if has("heroic://") {
+        crate::heroic::scan()
+    } else {
+        return None;
+    };
+    marker_among(games, exec)
+}
+
+fn marker_among(games: Vec<Game>, exec: &[String]) -> Option<crate::watchdog::GameMarker> {
+    let flatpak = |argv: &[String]| argv.first().is_some_and(|cmd| cmd.rsplit('/').next() == Some("flatpak"));
+    games.into_iter().find_map(|g| match g.launch {
+        LaunchSpec::Command { argv, marker }
+            if flatpak(&argv) == flatpak(exec) && g.aliases.iter().any(|a| exec.contains(a)) => marker,
+        _ => None,
+    })
 }
 
 fn scan_steam() -> Library {
@@ -537,6 +557,29 @@ mod tests {
 
     /// Favorites and recents have stored `steam:<appid>` for a long time — the generic id
     /// must produce exactly that.
+    /// A tile the user made for a game the import knows starts, follows and finds the same game.
+    #[test]
+    fn a_hand_made_tile_has_the_mark_of_its_game() {
+        let mark = |v: &str| crate::watchdog::GameMarker::new(&["lutris"], vec![("GAME_NAME".into(), Some(v.into()))]);
+        let game = |argv: &[&str], uri: &str, name: &str| {
+            let mut g = steam("1");
+            g.launch = LaunchSpec::Command { argv: argv.iter().map(|a| a.to_string()).collect(), marker: Some(mark(name)) };
+            g.aliases = vec![uri.into()];
+            g
+        };
+        let of = |exec: &[&str]| {
+            let games = vec![
+                game(&["lutris"], "lutris:rungameid/5", "native"),
+                game(&["flatpak", "run"], "lutris:rungameid/5", "flatpak"),
+            ];
+            marker_among(games, &exec.iter().map(|a| a.to_string()).collect::<Vec<_>>())
+        };
+        assert_eq!(of(&["/usr/bin/lutris", "lutris:rungameid/5"]), Some(mark("native")));
+        assert_eq!(of(&["flatpak", "run", "net.lutris.Lutris", "lutris:rungameid/5"]), Some(mark("flatpak")));
+        assert_eq!(of(&["lutris", "lutris:rungameid/50"]), None);
+        assert_eq!(marker_of(&["brave".into(), "https://example.org".into()]), None);
+    }
+
     #[test]
     fn steam_tile_ids_are_unchanged() {
         assert_eq!(tile_id(GameSource::Steam, "1245620"), "steam:1245620");
@@ -618,12 +661,13 @@ mod tests {
             app("my-dw3", &["lutris", "lutris:rungameid/6"]),            // other id, same game
             app("cod", &["lutris", "lutris:rungame/game-7"]),            // by slug
             app("lutris:99", &["something-else"]),                       // id only
-            app("steam:570", &["steam", "steam://rungameid/570"]),       // never drops Steam
+            app("steam:570", &["steam", "steam://rungameid/570"]),       // same id
+            app("my-440", &["steam", "steam://rungameid/440"]),          // other id: both stay
         ];
-        let mut games = vec![lutris(5), lutris(6), lutris(7), lutris(8), lutris(99), steam("570")];
+        let mut games = vec![lutris(5), lutris(6), lutris(7), lutris(8), lutris(99), steam("570"), steam("440")];
         dedupe_against_apps(&mut games, &apps);
         let ids: Vec<&str> = games.iter().map(|g| g.id.as_str()).collect();
-        assert_eq!(ids, ["lutris:8", "steam:570"]);
+        assert_eq!(ids, ["lutris:8", "steam:440"]);
         // `lutris:rungameid/5` must not swallow `lutris:rungameid/50`
         let mut games = vec![lutris(50)];
         dedupe_against_apps(&mut games, &[app("x", &["lutris", "lutris:rungameid/5"])]);

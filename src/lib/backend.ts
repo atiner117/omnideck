@@ -15,6 +15,7 @@ import type { Enhancement } from "./bindings/Enhancement";
 import type { Game } from "./bindings/Game";
 import type { GamepadEvent } from "./bindings/GamepadEvent";
 import type { Gpu } from "./bindings/Gpu";
+import type { KeyboardPicture } from "./bindings/KeyboardPicture";
 import type { Library } from "./bindings/Library";
 import type { LibrarySummary } from "./bindings/LibrarySummary";
 import type { LiveApp } from "./bindings/LiveApp";
@@ -22,11 +23,12 @@ import type { MediaInfo } from "./bindings/MediaInfo";
 import type { MediaItem } from "./bindings/MediaItem";
 import type { MediaLibrary } from "./bindings/MediaLibrary";
 import type { MediaSections } from "./bindings/MediaSections";
+import type { PadStyle } from "./bindings/PadStyle";
 import type { Settings } from "./bindings/Settings";
 import type { SleepTimerStatus } from "./bindings/SleepTimerStatus";
 import type { Tier } from "./bindings/Tier";
 import type { UpdateInfo } from "./bindings/UpdateInfo";
-export type { App, Appearance, Capability, Config, Enhancement, Game, GamepadEvent, Gpu, Library, LibrarySummary, LiveApp, MediaInfo, MediaItem, MediaLibrary, MediaSections, Settings, SleepTimerStatus, Tier, UpdateInfo };
+export type { App, Appearance, Capability, Config, Enhancement, Game, GamepadEvent, Gpu, Library, LibrarySummary, LiveApp, MediaInfo, MediaItem, MediaLibrary, MediaSections, PadStyle, Settings, SleepTimerStatus, Tier, UpdateInfo };
 
 // ---- command wrappers (typed returns; reject on backend Err — callers decide UX) ----
 export const getCapability = () => invoke<Capability>("get_capability");
@@ -153,6 +155,9 @@ export const onAppExited = (cb: EventCallback<string>): Promise<UnlistenFn> => l
 export const onLaunchNote = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("launch-note", cb);
 export const onGamepad = (cb: EventCallback<GamepadEvent>): Promise<UnlistenFn> =>
   listen<GamepadEvent>("gamepad-event", cb);
+/** Whose button names the hints use; null until a pad has been seen. Read it through $lib/pad.svelte. */
+export const padStyle = () => invoke<PadStyle | null>("pad_style");
+export const onPadStyle = (cb: EventCallback<PadStyle>): Promise<UnlistenFn> => listen<PadStyle>("pad-style", cb);
 /** MPRIS state changed (track/status/player) — pushed by the backend watcher, no polling. */
 export const onMediaChanged = (cb: EventCallback<MediaInfo | null>): Promise<UnlistenFn> =>
   listen<MediaInfo | null>("media-changed", cb);
@@ -160,6 +165,8 @@ export const onMediaChanged = (cb: EventCallback<MediaInfo | null>): Promise<Unl
 export const onGuideTap = (cb: EventCallback<null>): Promise<UnlistenFn> => listen<null>("guide-tap", cb);
 /** Guide held past threshold (or overview shortcut) — open the task overview. */
 export const onGuideHold = (cb: EventCallback<null>): Promise<UnlistenFn> => listen<null>("guide-hold", cb);
+export const onKeyboardDraw = (cb: EventCallback<KeyboardPicture>): Promise<UnlistenFn> => listen<KeyboardPicture>("keyboard-draw", cb);
+export const keyboardPictures = (layer: number, plain: string, lit: string) => invoke<void>("keyboard_pictures", { layer, plain, lit });
 /** Sleep timer countdown: remaining seconds, emitted once a second over the final minute. */
 export const onSleepTimerTick = (cb: EventCallback<number>): Promise<UnlistenFn> =>
   listen<number>("sleep-timer-tick", cb);

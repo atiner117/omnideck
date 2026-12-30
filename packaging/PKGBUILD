@@ -20,12 +20,13 @@ options=('!lto' '!debug')
 # lives — without it WebKitGTK plays no audio, so the nav sounds/ambient pad are silent with
 # no error anywhere (couch box 2026-09-23). `omnideck probe` reports it under diagnostics.
 depends=('webkit2gtk-4.1' 'gst-plugins-good' 'hicolor-icon-theme')
-optdepends=('gamescope: 10-foot gamescope session mode (run packaging/install-session.sh)'
+optdepends=('gamescope: 10-foot gamescope session mode (run /usr/share/omnideck/install-session.sh)'
             'steam: Steam library scanning + launching'
             'mpv: direct-play for the Jellyfin media library (4K hardware decode)'
+            'vapoursynth-plugin-mvtools: smooth motion interpolation (F4) in mpv playback'
             'xorg-xprop: STEAM_GAME atom handling inside the gamescope session'
             'cage: media-kiosk tier on hosts without a usable GPU')
-makedepends=('rust' 'cargo' 'bun-bin' 'pkgconf')
+makedepends=('rust' 'cargo' 'bun' 'pkgconf')
 install="$pkgname.install"
 source=("$pkgname-$pkgver.tar.gz::https://github.com/atiner117/omnideck/archive/refs/tags/v$pkgver.tar.gz")
 # SKIP is a deliberate pre-release placeholder, NOT laziness: v$pkgver's tarball does not
@@ -61,6 +62,9 @@ package() {
   install -Dm755 "packaging/omnideck-session-child.sh" "$pkgdir/usr/share/omnideck/omnideck-session-child.sh"
 
   install -Dm644 "LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+
+  # /dev/uinput for the user at the seat: the controller drives launched apps through it.
+  install -Dm644 "packaging/60-omnideck-uinput.rules" "$pkgdir/usr/lib/udev/rules.d/60-omnideck-uinput.rules"
 
   # Regular desktop-menu launcher. The 10-foot gamescope *session* is opt-in (install-session.sh).
   # X-Gamescope-Session/DesktopNames deliberately NOT set here — those belong only on the session
