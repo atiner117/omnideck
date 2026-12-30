@@ -473,6 +473,9 @@ fn ask(p: &Panel, layer: usize) {
 }
 
 pub fn open() {
+    if crate::switcher::cloud_game_in_front() {
+        return;
+    }
     let mut open = panel();
     if open.is_some() {
         return;

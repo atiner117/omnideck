@@ -12,7 +12,8 @@ All notable changes to OmniDeck are documented here. Format follows
   R2 Enter, L1/R1 move the text cursor, ◯ or L3 closes it, and the right stick keeps moving the
   pointer. It opens in the half of the screen without the pointer, and R3 moves it to the other
   half. The field keeps its focus, because gamescope draws the keyboard as an overlay. Only in
-  the gamescope session, and not in Steam games (Steam has its own).
+  the gamescope session, and not in games: Steam has its own, and in a cloud game (a web page in
+  the Games row, like GeForce NOW) L3 is the game's button.
 - **Waves on a plain background only** (`live_wallpaper = "waves-plain"`, Settings → Live
   wallpaper): the wave fades out and stops wherever a custom background image, game art or an
   app's color background is shown. "Waves" still hides it behind game art only.

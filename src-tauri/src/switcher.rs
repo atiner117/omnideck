@@ -1694,6 +1694,20 @@ pub(crate) fn wm_instance(conn: &RustConnection, win: Window) -> Option<String> 
     Some(String::from_utf8_lossy(prop.value.split(|&b| b == 0).next()?).into_owned())
 }
 
+/// The window in front shows the page of a Games tile: cloud gaming, where L3 is the game's own
+/// (sprinting, mostly). Asked by page, because all web tiles share one browser. Firefox gives
+/// its windows no such name, and the cloud gaming sites do not support it on Linux.
+pub(crate) fn cloud_game_in_front() -> bool {
+    let name = with_x11(|conn, root| wm_instance(conn, gamescope_focused_window(conn, root)?)).flatten();
+    name.is_some_and(|n| is_games_page(&crate::config::load_or_create().apps, &n))
+}
+
+fn is_games_page(apps: &[crate::apps::App], window: &str) -> bool {
+    apps.iter()
+        .filter(|a| crate::apps::is_game_tile(a, crate::apps::catalog))
+        .any(|a| page_of(&a.exec).and_then(web_app_instance).as_deref() == Some(window))
+}
+
 /// Menus, tooltips and notices: windows an app places itself, outside the window manager.
 fn is_popup(conn: &RustConnection, win: Window) -> bool {
     conn.get_window_attributes(win).ok().and_then(|c| c.reply().ok()).is_some_and(|a| a.override_redirect)
@@ -2450,6 +2464,15 @@ mod tests {
         assert_eq!(super::page_url("--app=https://a.b/c"), Some("https://a.b/c"));
         assert_eq!(super::page_url("https://a.b/c"), Some("https://a.b/c"));
         assert_eq!(super::page_url("--kiosk"), None);
+    }
+
+    /// L3 opens the on-screen keyboard, but in a cloud game it is the game's button.
+    #[test]
+    fn the_page_of_a_games_tile_is_a_cloud_game() {
+        let apps = crate::apps::catalog();
+        let cloud = |window: &str| super::is_games_page(&apps, window);
+        assert!(cloud("play.geforcenow.com") && cloud("www.xbox.com__play"));
+        assert!(!cloud("www.youtube.com__tv") && !cloud("brave-browser") && !cloud("moonlight") && !cloud(""));
     }
 
     fn argv(args: &[&str]) -> Vec<String> { args.iter().map(|a| a.to_string()).collect() }
