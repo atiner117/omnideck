@@ -77,13 +77,13 @@ fn warm_steam_if_session() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Logging before anything that can warn (config parse errors surface in CLI runs too):
-    // stderr + a rotating file under XDG_STATE_HOME — see logging.rs.
-    logging::init();
-
     // Headless subcommands (parsed before the GPU re-exec); no subcommand = launch the GUI.
-    if cli::handle() {
-        return;
+    let command = cli::parse();
+    // Logging before anything that can warn: stderr, and for the GUI a rotating file under
+    // XDG_STATE_HOME — see logging.rs.
+    logging::init(command.is_none());
+    if let Some(command) = command {
+        return cli::run(command);
     }
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "OmniDeck starting");
 

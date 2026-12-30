@@ -12,6 +12,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
+/// The search engines with a fixed address (SEARCH_MODES in settings-defs.ts has the same).
+const SEARCH_ENGINES: [(&str, &str); 4] = [
+    ("duckduckgo", "https://duckduckgo.com/?q="),
+    ("google", "https://www.google.com/search?q="),
+    ("brave", "https://search.brave.com/search?q="),
+    ("bing", "https://www.bing.com/search?q="),
+];
+
 #[derive(Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(default)]
@@ -227,11 +235,16 @@ impl Settings {
         if !matches!(self.sort.as_str(), "alpha" | "recent") {
             self.sort = "alpha".into();
         }
-        if !matches!(
-            self.search_mode.as_str(),
-            "duckduckgo" | "google" | "brave" | "bing" | "searxng" | "custom"
-        ) {
-            self.search_mode = "duckduckgo".into();
+        // Only the address is used for a search, so the two have to agree. DuckDuckGo is what a file
+        // has that says nothing (0.1.0 had no mode, later versions saved it next to an own address),
+        // so there the address decides. Any other engine was chosen.
+        if !matches!(self.search_mode.as_str(), "google" | "brave" | "bing" | "searxng" | "custom") {
+            let known = SEARCH_ENGINES.iter().find(|(_, url)| *url == self.search_provider);
+            let unknown = if self.search_provider.is_empty() { "duckduckgo" } else { "custom" };
+            self.search_mode = known.map_or(unknown, |(mode, _)| mode).into();
+        }
+        if let Some((_, url)) = SEARCH_ENGINES.iter().find(|(mode, _)| *mode == self.search_mode) {
+            self.search_provider = (*url).into();
         }
         if !matches!(self.recents_show.as_str(), "both" | "games" | "apps") {
             self.recents_show = "both".into();
@@ -251,10 +264,13 @@ impl Settings {
 /// "per-game launch options"), hand-editable ("config is king"):
 ///
 /// ```toml
-/// [launch_overrides."app:retroarch"]
+/// [launch_overrides.retroarch]
 /// env = { MANGOHUD = "1" }
 /// args = ["--verbose"]
 /// ```
+///
+/// The key is the tile's `id` in `[[apps]]`; an imported game's has its store in front and
+/// needs quotes (`"lutris:12"`).
 ///
 /// `env` is applied to the spawned process, `args` are appended to the tile's argv —
 /// custom launchers and catalog apps only (launch_command). Steam titles don't go through
@@ -271,6 +287,33 @@ pub struct LaunchOverride {
     pub env: std::collections::BTreeMap<String, String>,
     /// Extra argv appended after the tile's own exec args.
     pub args: Vec<String>,
+}
+
+impl Config {
+    /// Defend against what a hand-edited file can hold: values out of range, and entries that are
+    /// there twice. The dashboard's lists need every tile once and stop drawing otherwise.
+    fn normalize(&mut self) {
+        self.settings.normalize();
+        self.appearance.normalize();
+        self.media_server.normalize();
+        self.screensaver.normalize();
+        self.remote.normalize();
+        for ov in self.launch_overrides.values_mut() {
+            ov.normalize();
+        }
+        self.input.normalize();
+        apps::normalize(&mut self.apps);
+        for list in [&mut self.favorites, &mut self.recent_apps] {
+            let mut seen = std::collections::HashSet::new();
+            list.retain(|id| seen.insert(id.clone()));
+        }
+    }
+
+    /// The `[launch_overrides]` entry for a tile. `id` may be a per-launch key
+    /// (`<tile id>#<seq>`, src/lib/launchId.ts).
+    pub fn launch_override(&self, id: &str) -> Option<&LaunchOverride> {
+        self.launch_overrides.get(id.split('#').next().unwrap_or(id))
+    }
 }
 
 impl LaunchOverride {
@@ -456,22 +499,35 @@ pub fn load_or_create() -> Config {
     }
 }
 
+/// "TOML parse error at line N, column M", and why. Never the error's own text: it quotes the
+/// line, which can be the one with a token, and the log is what goes into a bug report.
+fn parse_problem(e: &toml::de::Error) -> String {
+    let text = e.to_string();
+    let mut why = e.message().replace('\n', ", ");
+    // "invalid type: integer `987654`, expected a string": the value can be the token as well.
+    if let (true, Some(from), Some(to)) = (why.starts_with("invalid "), why.find(['`', '"']), why.rfind(", expected ")) {
+        if from < to { why.replace_range(from..to, "(not shown)"); }
+    }
+    format!("{}: {why}", text.lines().next().unwrap_or("parse error"))
+}
+
 /// The config in `path` and the text it was read from (empty if it could not be read).
 fn load_from(path: &Path) -> (Config, String) {
     let path_str = path.to_string_lossy().into_owned();
 
-    if path.exists() {
+    // A link whose target is missing (a dotfiles folder that is not mounted yet) is not a first
+    // run: the defaults would replace the link, and the real file would never be read again.
+    if fs::symlink_metadata(path).is_ok() {
         let read = fs::read_to_string(path);
         let mut cfg = match &read {
             Ok(text) => match toml::from_str::<Config>(text) {
                 Ok(c) => c,
                 Err(e) => {
                     // Don't clobber the user's file; report the error so the UI can warn instead
-                    // of looking like it ignored their edit. Full detail to the log, first line
-                    // (TOML's "parse error at line N, column M") to the toast.
-                    tracing::warn!("config.toml parse error — using defaults:\n{e}");
-                    let first = e.to_string().lines().next().unwrap_or("parse error").to_string();
-                    error_defaults(format!("config.toml: {first} — using defaults until fixed"))
+                    // of looking like it ignored their edit.
+                    let problem = parse_problem(&e);
+                    tracing::warn!("config.toml: {problem} — using defaults");
+                    error_defaults(format!("config.toml: {problem} — using defaults until fixed"))
                 }
             },
             Err(e) => {
@@ -479,16 +535,7 @@ fn load_from(path: &Path) -> (Config, String) {
                 error_defaults(format!("Couldn't read config.toml ({e}) — using defaults"))
             }
         };
-        cfg.settings.normalize(); // defend against out-of-range values in a hand-edited config
-        cfg.appearance.normalize();
-        cfg.media_server.normalize();
-        cfg.screensaver.normalize();
-        cfg.remote.normalize();
-        for ov in cfg.launch_overrides.values_mut() {
-            ov.normalize();
-        }
-        cfg.input.normalize();
-        apps::fill_missing_ids(&mut cfg.apps);
+        cfg.normalize();
         cfg.config_path = path_str;
         return (cfg, read.unwrap_or_default());
     }
@@ -870,15 +917,8 @@ fn read_no_follow(src: &Path) -> std::io::Result<String> {
 /// hand-edited config.toml, so restore is exactly as safe as editing the file by hand.
 fn parse_backup(text: &str) -> Result<Config, String> {
     let mut cfg: Config =
-        toml::from_str(text).map_err(|e| {
-            let first = e.to_string().lines().next().unwrap_or("parse error").to_string();
-            format!("not a valid OmniDeck backup: {first}")
-        })?;
-    cfg.settings.normalize();
-    cfg.appearance.normalize();
-    cfg.media_server.normalize();
-    cfg.remote.normalize();
-    apps::fill_missing_ids(&mut cfg.apps);
+        toml::from_str(text).map_err(|e| format!("not a valid OmniDeck backup: {}", parse_problem(&e)))?;
+    cfg.normalize();
     cfg.config_path = String::new();
     cfg.config_error = None;
     Ok(cfg)
@@ -960,7 +1000,7 @@ pub fn report(cfg: &Config) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{create_temp_private, defaults, load_from, patch_settings, push_app, save_to, parse_backup, read_no_follow, sanitize_for_backup, write_atomic, write_atomic_with, Appearance, Config, InputConfig, LaunchOverride, ScreensaverConfig, Settings, WriteMode, CONFIG_VERSION, THEME_IDS};
+    use super::{create_temp_private, defaults, load_from, patch_settings, push_app, save_to, parse_backup, read_no_follow, sanitize_for_backup, write_atomic, write_atomic_with, Appearance, Config, InputConfig, LaunchOverride, ScreensaverConfig, Settings, WriteMode, CONFIG_VERSION, SEARCH_ENGINES, THEME_IDS};
     use std::os::unix::fs::PermissionsExt as _;
 
     /// A fresh scratch directory per test — cargo runs these in parallel THREADS, so a name
@@ -1029,6 +1069,60 @@ accent = "#e50914"
         let second = std::fs::read_to_string(&path).unwrap();
         assert_eq!(second, first.replace("grid_columns = 9 ", "grid_columns = 7 "));
         assert_eq!(mode_of(&path), 0o600);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_typo_on_the_token_line_keeps_the_token_out_of_the_log() {
+        for line in ["\"0123abcdSECRET", "0123abcdSECRET", "SECRET", "'SECRET\"", "\"SECRET\" x"] {
+            let text = format!("[media_server]\ntoken = {line}\n");
+            let problem = super::parse_problem(&toml::from_str::<Config>(&text).err().expect(line));
+            assert!(problem.contains("line 2") && !problem.contains("SECRET"), "{problem}");
+        }
+        // A value of the wrong kind is quoted by the error itself.
+        for line in ["token = 7654321", "token = 7654321.5", "display_fps = \"7654321\"", "display_fps = \"a, expected 7654321\""] {
+            let text = format!("[media_server]\n{line}\n");
+            let problem = super::parse_problem(&toml::from_str::<Config>(&text).err().expect(line));
+            assert!(problem.contains("line 2") && problem.contains("expected") && !problem.contains("7654321"), "{problem}");
+        }
+    }
+
+    #[test]
+    fn entries_that_are_there_twice_are_told_apart_or_dropped() {
+        let mut cfg: Config = toml::from_str(
+            r#"
+favorites = ["one", "steam:1", "one"]
+recent_apps = ["two", "two", "one"]
+[[apps]]
+id = "one"
+name = "First"
+exec = ["a"]
+category = "Games "
+[[apps]]
+id = "one"
+name = "Second"
+exec = ["b"]
+"#,
+        )
+        .unwrap();
+        cfg.normalize();
+        assert_eq!((cfg.favorites, cfg.recent_apps), (vec!["one".into(), "steam:1".into()], vec!["two".to_string(), "one".into()]));
+        assert_eq!(cfg.apps.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["one", "one-2"]);
+        assert_eq!(cfg.apps[0].category, "games");
+    }
+
+    /// The folder a linked config lives in is not mounted yet when the session starts.
+    #[test]
+    fn a_link_to_a_missing_config_is_reported_and_kept() {
+        let dir = scratch("dangling-link");
+        let (path, real) = (dir.join("config.toml"), dir.join("dotfiles.toml"));
+        std::os::unix::fs::symlink(&real, &path).unwrap();
+        let cfg = load_from(&path).0;
+        assert!(cfg.config_error.is_some() && cfg.settings.onboarded, "no first-run wizard");
+        assert!(!real.exists() && std::fs::symlink_metadata(&path).unwrap().file_type().is_symlink());
+
+        std::fs::write(&real, HAND_MADE).unwrap();
+        assert!(load_from(&path).0.config_error.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1252,12 +1346,13 @@ accent = "#e50914"
     #[test]
     fn launch_overrides_parse_from_toml() {
         let text = r#"
-[launch_overrides."app:retroarch"]
+[launch_overrides.retroarch]
 env = { MANGOHUD = "1" }
 args = ["--verbose"]
 "#;
         let cfg: super::Config = toml::from_str(text).unwrap();
-        let ov = cfg.launch_overrides.get("app:retroarch").expect("override parsed");
+        assert!(cfg.launch_override("retroarch").is_some() && cfg.launch_override("retro#1").is_none());
+        let ov = cfg.launch_override("retroarch#7").expect("found by the id of one launch");
         assert_eq!(ov.env.get("MANGOHUD").map(String::as_str), Some("1"));
         assert_eq!(ov.args, vec!["--verbose".to_string()]);
         // Empty map stays out of the serialized default config (opt-in table).
@@ -1313,7 +1408,7 @@ grid_columns = 0
 "##;
         let cfg = parse_backup(text).unwrap();
         assert_eq!(cfg.settings.accent, "#4cc2ff");
-        assert_eq!(cfg.settings.search_provider, "");
+        assert_eq!(cfg.settings.search_provider, "https://duckduckgo.com/?q=");
         assert_eq!(cfg.settings.ui_scale_custom, 3.5);
         assert_eq!(cfg.settings.grid_columns, 1);
     }
@@ -1496,6 +1591,29 @@ grid_columns = 0
         }
     }
 
+    /// `search_mode = "google"` alone searched with DuckDuckGo, and an own address from 0.1.0,
+    /// which had no mode, was called DuckDuckGo in Settings and lost with the next press there.
+    #[test]
+    fn search_mode_and_address_agree() {
+        let read = |lines: &str| {
+            let mut s = toml::from_str::<Config>(&format!("[settings]\n{lines}")).unwrap().settings;
+            s.normalize();
+            (s.search_mode, s.search_provider)
+        };
+        let pair = |mode: &str, url: &str| (mode.to_string(), url.to_string());
+        let (ddg, google, own) = ("https://duckduckgo.com/?q=", "https://www.google.com/search?q=", "https://searx.example/search?q=");
+        assert_eq!(read(""), pair("duckduckgo", ddg));
+        assert_eq!(read("search_mode = \"google\""), pair("google", google));
+        assert_eq!(read(&format!("search_provider = \"{google}\"")), pair("google", google));
+        assert_eq!(read(&format!("search_provider = \"{own}\"")), pair("custom", own));
+        assert_eq!(read(&format!("search_mode = \"duckduckgo\"\nsearch_provider = \"{own}\"")), pair("custom", own));
+        assert_eq!(read(&format!("search_mode = \"searxng\"\nsearch_provider = \"{own}\"")), pair("searxng", own));
+        let ts = include_str!("../../src/lib/settings-defs.ts");
+        for (mode, url) in SEARCH_ENGINES {
+            assert!(ts.contains(&format!("mode: \"{mode}\"")) && ts.contains(&format!("url: \"{url}\"")), "{mode}");
+        }
+    }
+
     #[test]
     fn normalize_clamps_out_of_range() {
         let mut s = Settings {
@@ -1534,7 +1652,7 @@ grid_columns = 0
         assert_eq!(s.accent, "#4cc2ff");
         assert_eq!(s.theme, "omnidark");
         assert_eq!(s.background_color, "#05070b");
-        assert_eq!(s.search_provider, ""); // cleared -> UI falls back to DuckDuckGo
+        assert_eq!(s.search_provider, "https://duckduckgo.com/?q=");
         assert_eq!(s.sort, "alpha");
         assert_eq!(s.search_mode, "duckduckgo");
         assert_eq!(s.recents_show, "both");

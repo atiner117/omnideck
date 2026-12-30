@@ -418,6 +418,20 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **`[launch_overrides]` works for app tiles.** Extra arguments and environment were only applied to
+  imported games. The key is the tile's `id`, as in `[launch_overrides.retroarch]`.
+- **A typo on a token line of `config.toml`** no longer writes the token to the log.
+- **Search engine and search address agree.** `search_mode = "google"` alone in `config.toml` still
+  searched with DuckDuckGo, and an own `search_provider` without a mode (as 0.1.0 wrote it) was
+  shown as DuckDuckGo in Settings.
+- **A linked `config.toml` whose target is missing** (a dotfiles folder that is not mounted yet) is
+  reported, and no longer replaced by a new default file.
+- **Small mistakes in `config.toml` no longer break the dashboard.** Two tiles with the same `id`
+  left it at "Loading…" for good; a tile with the id of a Steam game, or a favorite listed twice,
+  froze a row; a tile with a misspelled category was nowhere to be found. `icon` and `accent` can
+  be left out, and the message about an unreadable file says what is wrong with it.
+- **`omnideck logs` after midnight** shows the last log of the app again, not an empty file that the
+  command itself had just started. Subcommands no longer write to the log files.
 - **The screensaver's art stage no longer keeps a core busy.** Its slow accent drift was a
   full-screen gradient repainted every frame; where the deck paints in software (the default on
   NVIDIA) that cost a whole core at 4K for the whole stage (3 to 10 minutes of every idle
