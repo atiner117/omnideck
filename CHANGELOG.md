@@ -408,6 +408,11 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **The screensaver's art stage no longer keeps a core busy.** Its slow accent drift was a
+  full-screen gradient repainted every frame; where the deck paints in software (the default on
+  NVIDIA) that cost a whole core at 4K for the whole stage (3 to 10 minutes of every idle
+  spell). It now moves in one-second steps along the same path: about 4 % of a core instead
+  of 100 %.
 - **Imported games and films are no longer at risk of being killed about nine seconds after they
   start.** They were started from a worker thread that ends when idle, and Linux then ends every
   program that asked to go down with its parent (gamescope's launch helper does). Everything the
