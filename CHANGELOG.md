@@ -412,7 +412,8 @@ All notable changes to OmniDeck are documented here. Format follows
   full-screen gradient repainted every frame; where the deck paints in software (the default on
   NVIDIA) that cost a whole core at 4K for the whole stage (3 to 10 minutes of every idle
   spell). It now moves in one-second steps along the same path: about 4 % of a core instead
-  of 100 %.
+  of 100 %. The Now Playing card's equalizer bars, which cost ~20 % of a core for as long as
+  music played, now move in three steps per beat.
 - **Imported games and films are no longer at risk of being killed about nine seconds after they
   start.** They were started from a worker thread that ends when idle, and Linux then ends every
   program that asked to go down with its parent (gamescope's launch helper does). Everything the
