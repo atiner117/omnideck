@@ -462,6 +462,40 @@ test.describe("media library", () => {
   });
 });
 
+test("the next episode is offered after one has ended, and plays only when asked for", async ({ page }) => {
+  await boot(page);
+  const next = { ...defaultBackend().mediaSections.next_up[0] };
+  const dialog = page.locator("[aria-labelledby=dlg-next]");
+  const plays = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c === "media_play").length);
+  const press = async (code: string) => {
+    await emit(page, "gamepad-event", { kind: "button_pressed", code });
+    await emit(page, "gamepad-event", { kind: "button_released", code });
+  };
+  await emit(page, "media-next", next);
+  await expect(dialog).toContainText(next.name);
+  await expect(dialog).toContainText("Severance · S2 E3");
+  await press("East");
+  await expect(dialog).toHaveCount(0);
+  expect(await plays()).toBe(0);
+  await emit(page, "media-next", next);
+  await press("South");
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(plays).toBe(1);
+  // Never over something that was opened meanwhile.
+  await page.keyboard.press("/");
+  await emit(page, "media-next", next);
+  await expect(dialog).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await emit(page, "media-next", next);
+  await expect(dialog).toHaveCount(1);
+  await press("East");
+  // Nor behind something that was started after the film.
+  await press("South");
+  await emit(page, "media-next", next);
+  await page.waitForTimeout(200);
+  await expect(dialog).toHaveCount(0);
+});
+
 test("the Media Library tile can be pinned to Home and opened from there (XF-15)", async ({ page }) => {
   await boot(page);
   await page.keyboard.press("h");
