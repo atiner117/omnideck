@@ -887,6 +887,9 @@ fn spawn_new(
             command.env("QT_QPA_PLATFORMTHEME", "kde");
         }
     }
+    if let Some(real) = crate::gpu::vsscript_for(cmd) {
+        command.env("VSSCRIPT_PATH", real);
+    }
     // Per-tile env AFTER the session defaults above, so an override can also retarget
     // XDG_CURRENT_DESKTOP/QT_QPA_PLATFORMTHEME for a stubborn app.
     if let Some(ov) = overrides {
