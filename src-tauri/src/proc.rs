@@ -135,7 +135,15 @@ mod tests {
         std::os::unix::fs::symlink("/bin/sleep", &program).unwrap();
         let mut child = Command::new(&program).arg("20").process_group(0).spawn().unwrap();
         let pid = child.id();
-        let raw = std::fs::read(format!("/proc/{pid}/stat")).unwrap();
+        // The name follows a moment after `spawn` returns: exec lets the parent go on first.
+        let mut raw = Vec::new();
+        for _ in 0..200 {
+            raw = std::fs::read(format!("/proc/{pid}/stat")).unwrap();
+            if std::str::from_utf8(&raw).is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let (group, started) = (crate::switcher::pgid_of(pid), crate::watchdog::proc_start_time(pid));
         let _ = child.kill();
         let _ = child.wait();
