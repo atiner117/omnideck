@@ -141,7 +141,7 @@ impl NavPad {
             Err(e) => {
                 tracing::warn!(
                     "navpad: /dev/uinput unavailable ({e}) — controller won't drive launched \
-                     apps (add your user to the `input` group)"
+                     apps (the package's 60-omnideck-uinput.rules grants it to the user at the seat)"
                 );
                 None
             }

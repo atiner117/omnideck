@@ -5,8 +5,8 @@ Svelte 5 frontend, Rust backend in `src-tauri/`), gamepad-driven, targeting an O
 gamescope session. Package manager is **Bun**. Repo mirrors to GitHub `atiner117/omnideck` (public,
 GPL-3.0); Forgejo copy is read-only.
 
-> **New here? Read `VISION.md` (the compass) and `NOTES-DEEPDIVE-ROADMAP.md` (the backlog) before
-> choosing work.** This file is the always-on operating manual: how to run, how to verify, and the
+> **New here? Read `VISION.md` (the compass) and, where you have it, `NOTES-DEEPDIVE-ROADMAP.md`
+> (the backlog; maintainer-local, not in a clone) before choosing work.** This file is the always-on operating manual: how to run, how to verify, and the
 > rules that keep the tree green.
 
 ## Golden rules (these bite if ignored)
@@ -101,17 +101,18 @@ someone is using.
 The switcher / hotkey / watchdog / gamepad logic has a real test harness — this is the "couch test"
 made automatable:
 ```bash
-# Virtual Xbox pad over /dev/uinput (gilrs sees it as real hardware; needs `input` group):
+# Virtual Xbox pad over /dev/uinput (gilrs sees it as real hardware; needs /dev/uinput write access):
 cargo run --example virtual-pad -- guide-short          # Guide press < hold threshold
-cargo run --example virtual-pad -- guide-hold 1000      # Guide hold (close-all)
+cargo run --example virtual-pad -- guide-hold 1000      # Guide hold (opens the app overview)
 cargo run --example virtual-pad -- stick-up 300         # left stick nav
 
-# Full nested-gamescope pre-flight (7 real tests: boot paints non-black, Ctrl+Alt+Home
+# Full nested-gamescope pre-flight (boot paints non-black, Ctrl+Alt+Home
 # hide/show, Ctrl+Alt+End close, pad deck/pick/close). Needs a desktop + nested-capable gamescope:
 ./packaging/test-session.sh
 ```
 The FIFO control channel behind the harness lives in `src-tauri/src/testhook.rs`
-(`OMNIDECK_TEST_CONTROL`, test builds only — never set in a real session).
+(`OMNIDECK_TEST_CONTROL`: compiled into every build, inert unless that variable is set; never set
+it in a real session).
 
 ### 5. What still needs a human on the couch (can't be automated)
 Feel/latency, overscan + refresh-rate on the actual TV, controller ergonomics, and 10-foot visual
@@ -137,18 +138,23 @@ run `bun run check:e2e` locally.
 
 **Rust** (`src-tauri/src/`):
 - *Input & session:* `gamepad.rs`, `hotkey.rs`, `navpad.rs` (uinput kbd/mouse), `switcher.rs`,
-  `session.rs`, `watchdog.rs`, `proc.rs`, `testhook.rs`.
+  `session.rs`, `watchdog.rs`, `proc.rs`, `signals.rs` (thaw frozen apps on exit),
+  `power_save.rs` (VRR, idle power save), `sleep_timer.rs`, `pin.rs` (parental PIN),
+  `remote.rs` (phone remote), `testhook.rs`.
 - *Launch & library:* `apps.rs`, `commands.rs` (Tauri IPC), `library.rs` (Steam VDF/ACF scan),
-  `capability.rs`, `gpu.rs`.
-- *Media:* `mpris.rs` (zbus Now Playing), `media_server.rs`, `media_profiles.rs`, `http.rs`.
-- *Art & assets:* `asset.rs`, `icons.rs`, `steamgriddb.rs`, `background.rs`.
-- *Core:* `config.rs` (`~/.config/omnideck/config.toml`), `cli.rs`, `logging.rs`, `sync.rs`
-  (ts-rs export), `lib.rs`, `main.rs`.
+  `lutris.rs`, `heroic.rs`, `capability.rs`, `gpu.rs`.
+- *Media:* `mpris.rs` (zbus Now Playing), `media_server.rs`, `media_profiles.rs`, `http.rs`,
+  `audio.rs` (output switching).
+- *Art & assets:* `asset.rs`, `icons.rs`, `steamgriddb.rs`, `background.rs`, `artwork_cache.rs`.
+- *Core:* `config.rs` (`~/.config/omnideck/config.toml`), `config_edit.rs` (edits keep the rest of
+  the file), `cli.rs`, `logging.rs`, `sync.rs` (mutex recovery), `update.rs`, `lib.rs`, `main.rs`.
+  The ts-rs export is the `#[ts(export)]` structs' `export_bindings` tests.
 
 ## Workflow & where to look
 - `VISION.md` — north star (Andrew curates; the loop only reads it).
-- `NOTES-DEEPDIVE-ROADMAP.md` — primary backlog; `NOTES-DEEPDIVE-{FRONTEND-SPLIT,MEDIA-SERVER}.md` —
-  in-flight architecture tracks; `NOTES-ARCHITECTURE.md`/`NOTES.md` — orientation.
+- `docs/ARCHITECTURE.md` — orientation (in the repo). Maintainer-local, not in a clone:
+  `NOTES-DEEPDIVE-ROADMAP.md` (primary backlog), `NOTES-DEEPDIVE-{FRONTEND-SPLIT,MEDIA-SERVER}.md`
+  (architecture tracks), `NOTES-ARCHITECTURE.md`/`NOTES.md`.
 - `artifacts/`, `.claude/` (except `settings.json`), `.agents/` and the night log are local and
   ignored: **this repo is public**. Never `git add -f` them, and keep personal details, host names,
   home paths and private URLs out of tracked files, commit messages and PR text.

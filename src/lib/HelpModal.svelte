@@ -2,49 +2,50 @@
      Purely presentational; the page routes input (Esc/◯ close) and owns the open state. -->
 <script lang="ts">
   import Modal from "./Modal.svelte";
+  import { pad } from "./pad.svelte";
 
   let { inSession, onclose }: { inSession: boolean; onclose: () => void } = $props();
 
-  const rows: Array<[string, string, string]> = [
+  const rows: Array<[string, string, string]> = $derived([
     ["Navigate", "← → ↑ ↓", "D-pad / left stick"],
-    ["Select / launch", "Enter", "✕"],
-    ["Back / close", "Esc", "◯"],
-    ["Favorite", "F", "□"],
-    ["Watched ⇄ unwatched (media library)", "W", "□"],
-    ["Add apps & media", "A", "△"],
-    ["Search", "/", "Select"],
-    ["Item info", "I", "R1"],
-    ["Now Playing controls", "N", "L1"],
-    ["Home", "H", "Start"],
+    ["Select / launch", "Enter", pad.hints.south],
+    ["Back / close", "Esc", pad.hints.east],
+    ["Favorite", "F", pad.hints.west],
+    ["Watched ⇄ unwatched (media library)", "W", pad.hints.west],
+    ["Add apps & media", "A", pad.hints.north],
+    ["Search", "/", pad.hints.select],
+    ["Item info", "I", pad.hints.r1],
+    ["Now Playing controls", "N", pad.hints.l1],
+    ["Home", "H", pad.hints.start],
     ["Settings", "P", "—"],
     ["Frame diagnostics", "F3", "—"],
     ["Help", "? / F1", "Settings → System"],
     ["Power (sleep, restart, exit)", "—", "Settings → System"],
-    ["Retry after a load error", "F5", "Start"],
-  ];
-  const sessionRows: Array<[string, string, string]> = [
-    ["Home ⇄ last app", "Ctrl+Alt+Home", "Guide tap"],
-    ["Recent apps / task overview", "Ctrl+Alt+Insert", "Guide hold"],
-    ["Close apps (explicit shortcut)", "Ctrl+Alt+End", "Overview: Select"],
-    ["On-screen keyboard", "—", "L3 (R3 moves it)"],
-  ];
+    ["Retry after a load error", "F5", pad.hints.start],
+  ]);
+  const sessionRows: Array<[string, string, string]> = $derived([
+    ["Home ⇄ last app", "Ctrl+Alt+Home", `${pad.hints.guide} tap`],
+    ["Recent apps / task overview", "Ctrl+Alt+Insert", `${pad.hints.guide} hold`],
+    ["Close apps (explicit shortcut)", "Ctrl+Alt+End", `Overview: ${pad.hints.select}`],
+    ["On-screen keyboard", "—", `${pad.hints.l3} (${pad.hints.r3} moves it)`],
+  ]);
 </script>
 
 <Modal labelledby="dlg-help" backdropLabel="Close help" closeLabel="Close help" {onclose}>
   <h2 id="dlg-help">Controls</h2>
   <div class="helpgrid">
     <span class="hhead"></span><span class="hhead">Keyboard</span><span class="hhead">Controller</span>
-    {#each rows as [action, kbd, pad] (action)}
-      <span class="haction">{action}</span><span class="hkey">{kbd}</span><span class="hkey">{pad}</span>
+    {#each rows as [action, kbd, button] (action)}
+      <span class="haction">{action}</span><span class="hkey">{kbd}</span><span class="hkey">{button}</span>
     {/each}
     {#if inSession}
       <span class="hsect">While an app is running</span>
-      {#each sessionRows as [action, kbd, pad] (action)}
-        <span class="haction">{action}</span><span class="hkey">{kbd}</span><span class="hkey">{pad}</span>
+      {#each sessionRows as [action, kbd, button] (action)}
+        <span class="haction">{action}</span><span class="hkey">{kbd}</span><span class="hkey">{button}</span>
       {/each}
     {/if}
   </div>
-  <p class="phint">Esc/◯ close</p>
+  <p class="phint">Esc/{pad.hints.east} close</p>
 </Modal>
 
 <style>

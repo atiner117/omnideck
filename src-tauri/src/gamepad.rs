@@ -1,6 +1,7 @@
 // OmniDeck — controller input (the *real* input path we ship, proven in M0 inside gamescope
 // on NVIDIA): gilrs reads evdev on a dedicated std thread (gilrs is !Send, so it cannot live
 // in a tokio task) and forwards typed events to the webview via Tauri events.
+use crate::pad_style::{self, PadStyle, PadStyles};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -168,7 +169,7 @@ fn pad_is_virtual(
 /// tap is two `guide-tap`s, i.e. the deck opening and closing again. A virtual pad that is
 /// the ONLY pad (InputPlumber on a handheld hides the real device behind one) still works,
 /// and `OMNIDECK_ALLOW_VIRTUAL_PADS=1` keeps them all.
-fn ignore_virtual_pad(is_virtual: bool, any_physical: bool, allow_virtual: bool) -> bool {
+pub fn ignore_virtual_pad(is_virtual: bool, any_physical: bool, allow_virtual: bool) -> bool {
     is_virtual && any_physical && !allow_virtual
 }
 
@@ -332,6 +333,15 @@ fn classify_pad(gilrs: &gilrs::Gilrs, id: gilrs::GamepadId) -> bool {
     virt
 }
 
+/// How far a stick must go to count as someone using that pad: the page's own threshold for
+/// moving the cursor, so a worn stick on the table cannot claim the hints.
+const STICK_USED: f32 = 0.6;
+
+fn style_of(gilrs: &gilrs::Gilrs, id: gilrs::GamepadId) -> PadStyle {
+    let pad = gilrs.gamepad(id);
+    PadStyle::of(pad.vendor_id(), &format!("{} {}", pad.os_name(), pad.name()))
+}
+
 pub fn gamepad_loop(handle: tauri::AppHandle) {
     let mut gilrs = match gilrs::Gilrs::new() {
         Ok(g) => g,
@@ -357,8 +367,12 @@ pub fn gamepad_loop(handle: tauri::AppHandle) {
     // PadFilter also carries each pad's held controls across an eligibility change.
     let allow_virtual = std::env::var(ALLOW_VIRTUAL_PADS_ENV).is_ok_and(|v| v == "1");
     let mut pad_filter = PadFilter::<gilrs::GamepadId>::new(allow_virtual);
+    // Whose button names the on-screen hints use (pad_style.rs).
+    let mut pad_styles = PadStyles::<gilrs::GamepadId>::new(allow_virtual);
     for (id, _) in gilrs.gamepads() {
-        pad_filter.connect(id, classify_pad(&gilrs, id));
+        let is_virtual = classify_pad(&gilrs, id);
+        pad_filter.connect(id, is_virtual);
+        pad_style::show(&handle, pad_styles.connect(id, style_of(&gilrs, id), is_virtual));
     }
 
     // Coalesce noisy AxisChanged: a jittery resting stick streams ~125 events/s/axis; the
@@ -417,14 +431,28 @@ pub fn gamepad_loop(handle: tauri::AppHandle) {
             // FIRST, before Guide handling: a duplicated Guide press would toggle twice.
             let deliver = match &event {
                 gilrs::EventType::Connected => {
-                    pad_filter.connect(id, classify_pad(&gilrs, id));
+                    let is_virtual = classify_pad(&gilrs, id);
+                    pad_filter.connect(id, is_virtual);
+                    pad_style::show(&handle, pad_styles.connect(id, style_of(&gilrs, id), is_virtual));
                     pad_filter.accept(&id, PadInput::Other)
                 }
-                gilrs::EventType::Disconnected => pad_filter.disconnect(&id),
+                gilrs::EventType::Disconnected => {
+                    pad_style::show(&handle, pad_styles.disconnect(id));
+                    pad_filter.disconnect(&id)
+                }
                 ev => pad_filter.accept(&id, PadInput::of(ev)),
             };
             if !deliver {
                 continue;
+            }
+            // Before Guide and the app in front take their share: a pad used there is in use too.
+            let in_use = match &event {
+                gilrs::EventType::ButtonPressed(..) => true,
+                gilrs::EventType::AxisChanged(_, v, _) => v.abs() >= STICK_USED,
+                _ => false,
+            };
+            if in_use {
+                pad_style::show(&handle, pad_styles.used(id));
             }
             let name = gilrs.gamepad(id).name().to_string();
             match &event {

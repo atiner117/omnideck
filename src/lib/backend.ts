@@ -22,11 +22,12 @@ import type { MediaInfo } from "./bindings/MediaInfo";
 import type { MediaItem } from "./bindings/MediaItem";
 import type { MediaLibrary } from "./bindings/MediaLibrary";
 import type { MediaSections } from "./bindings/MediaSections";
+import type { PadStyle } from "./bindings/PadStyle";
 import type { Settings } from "./bindings/Settings";
 import type { SleepTimerStatus } from "./bindings/SleepTimerStatus";
 import type { Tier } from "./bindings/Tier";
 import type { UpdateInfo } from "./bindings/UpdateInfo";
-export type { App, Appearance, Capability, Config, Game, GamepadEvent, Gpu, Library, LibrarySummary, LiveApp, MediaInfo, MediaItem, MediaLibrary, MediaSections, Settings, SleepTimerStatus, Tier, UpdateInfo };
+export type { App, Appearance, Capability, Config, Game, GamepadEvent, Gpu, Library, LibrarySummary, LiveApp, MediaInfo, MediaItem, MediaLibrary, MediaSections, PadStyle, Settings, SleepTimerStatus, Tier, UpdateInfo };
 
 // ---- command wrappers (typed returns; reject on backend Err — callers decide UX) ----
 export const getCapability = () => invoke<Capability>("get_capability");
@@ -146,6 +147,9 @@ export const pageError = (message: string) => invoke<void>("page_error", { messa
 export const onAppExited = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("app-exited", cb);
 export const onGamepad = (cb: EventCallback<GamepadEvent>): Promise<UnlistenFn> =>
   listen<GamepadEvent>("gamepad-event", cb);
+/** Whose button names the hints use; null until a pad has been seen. Read it through $lib/pad.svelte. */
+export const padStyle = () => invoke<PadStyle | null>("pad_style");
+export const onPadStyle = (cb: EventCallback<PadStyle>): Promise<UnlistenFn> => listen<PadStyle>("pad-style", cb);
 /** MPRIS state changed (track/status/player) — pushed by the backend watcher, no polling. */
 export const onMediaChanged = (cb: EventCallback<MediaInfo | null>): Promise<UnlistenFn> =>
   listen<MediaInfo | null>("media-changed", cb);

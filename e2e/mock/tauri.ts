@@ -69,6 +69,8 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       check_update: () => be.update,
       page_error: accept,
 
+      pad_style: () => be.padStyle,
+
       // --- art & icons (see the header note on omnideck:// and favicons) ---
       get_art: (a: { path: string }) => be.art[a.path] ?? null,
       bg_image: () => null,
