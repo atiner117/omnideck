@@ -69,8 +69,22 @@ pub fn ensure_gpu_env() {
             cmd.env("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
         }
     }
+    if let (None, Some(real)) = (std::env::var_os(VSSCRIPT), vsscript_behind_link("/usr/lib")) {
+        cmd.env(VSSCRIPT, real); // for every mpv started from here
+    }
     use std::os::unix::process::CommandExt;
     let _ = cmd.exec(); // replaces this process; returns only on failure
+}
+
+/// mpv 0.42 loads VapourSynth's `libvsscript.so` from here if it is set.
+const VSSCRIPT: &str = "VSSCRIPT_PATH";
+
+/// The real file, where `libvsscript.so` is a link into a Python folder, as on Arch. VapourSynth
+/// looks itself up in its settings under the path it was loaded by, and those name the real file:
+/// through the link nothing starts, and mpv has neither interpolation (F4) nor denoise (F3).
+fn vsscript_behind_link(dir: &str) -> Option<std::path::PathBuf> {
+    let link = std::path::Path::new(dir).join("libvsscript.so");
+    std::fs::canonicalize(&link).ok().filter(|real| *real != link)
 }
 
 #[cfg(not(unix))]
@@ -135,4 +149,25 @@ fn query_display_modes() -> Result<Vec<DisplayMode>, Box<dyn std::error::Error>>
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn vapoursynth_is_named_by_its_real_file() {
+        let dir = std::env::temp_dir().join(format!("omnideck-vsscript-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("python")).unwrap();
+        let dir = dir.canonicalize().unwrap(); // the folder itself may be behind a link
+        let find = || super::vsscript_behind_link(dir.to_str().unwrap());
+        assert_eq!(find(), None, "not installed");
+        std::fs::write(dir.join("python/libvsscript.so"), "").unwrap();
+        // As Arch has it: a link to a link to the file.
+        std::os::unix::fs::symlink("python/libvsscript.so", dir.join("libvapoursynth-script.so.0")).unwrap();
+        std::os::unix::fs::symlink("libvapoursynth-script.so.0", dir.join("libvsscript.so")).unwrap();
+        assert_eq!(find(), Some(dir.join("python/libvsscript.so")));
+        std::fs::remove_file(dir.join("libvsscript.so")).unwrap();
+        std::fs::write(dir.join("libvsscript.so"), "").unwrap();
+        assert_eq!(find(), None, "the file itself");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
