@@ -1523,6 +1523,8 @@ impl HideOps for XHide {
     fn snapshot(&mut self, hidden_now: Vec<Window>, frozen_front: Vec<u32>, front: Option<u32>) {
         deck_home(); // forget what an earlier overview was opened on top of
         *crate::sync::lock_or_recover(&LAST_HIDE, "switcher.LAST_HIDE") = (hidden_now, frozen_front, front);
+        // Its card comes first, also when it was started from a tile and never left before.
+        if let Some(group) = front { remember_group(group); }
     }
 
     fn arm(&mut self, gen: u64) {
@@ -1578,14 +1580,12 @@ fn deck_cancel_body(aside: &mut crate::aside::Aside) -> bool {
         let owned = windows_of_group(conn, root, group);
         let restore: Vec<Window> = wins.into_iter().filter(|w| owned.contains(w)).collect();
         if restore.is_empty() {
-            // A failed X query and an exited app look identical here. Only discard the
-            // snapshot after the tracked group AND any frozen/leaderless survivors are gone.
-            let tracked = crate::watchdog::live_groups().contains(&group)
-                || crate::sync::lock_or_recover(&STOPPED, "switcher.STOPPED").iter().any(|f| f.group == group)
-                || crate::sync::lock_or_recover(&LEADERLESS, "switcher.LEADERLESS").iter().any(|f| f.group == group);
-            if tracked { return false; }
+            // Its windows are gone, closed on its card for instance, though a Windows game needs
+            // seconds until its last process is: Home is where we are then. Unless X failed,
+            // which looks the same here and leaves the snapshot for another try.
+            if !conn.get_input_focus().is_ok_and(|c| c.reply().is_ok()) { return false; }
             deck_home();
-            return true; // verified exit while overview was open
+            return true;
         }
         if let Some(&last) = restore.last() { aside.make_room(conn, root, last, &restore); }
         let failed = set_mapped(conn, &restore, true);
@@ -2657,6 +2657,19 @@ mod tests {
         assert_eq!(get(), Some((false, false)));
         super::forget_recent(u32::MAX);
         *crate::sync::lock_or_recover(&super::FOREIGN, "test") = None;
+    }
+
+    /// The overview's first card is preselected, and Close acts on it: it must be the app that the
+    /// overview was opened from, also right after its start.
+    #[test]
+    fn the_overview_starts_with_the_app_it_was_opened_from() {
+        let _serial = crate::sync::lock_or_recover(&GUARD_TESTS, "switcher.tests.GUARD_TESTS");
+        super::remember_group(u32::MAX - 1);
+        super::HideOps::snapshot(&mut super::XHide, Vec::new(), Vec::new(), Some(u32::MAX - 2));
+        let recent = crate::sync::lock_or_recover(&super::RECENT, "test").clone();
+        super::deck_home();
+        for g in [u32::MAX - 1, u32::MAX - 2] { super::forget_recent(g); }
+        assert_eq!(recent[..2], [u32::MAX - 2, u32::MAX - 1]);
     }
 
     /// A fake window/process side for the REAL `hide_flow`. Each `on_*` hook runs inside that
