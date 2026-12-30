@@ -721,7 +721,7 @@ impl JellyfinServer {
             .collect())
     }
 
-    fn report_blocking(&self, id: &str, sock: &Path, every: std::time::Duration) -> Result<(), String> {
+    fn report_blocking(self: &Arc<Self>, id: &str, sock: &Path, every: std::time::Duration) -> Result<(), String> {
         use std::io::{BufRead, BufReader, Write};
         use std::time::{Duration, Instant};
         // mpv makes the socket while it starts; a slow first start (cold cache, a big profile
@@ -746,10 +746,10 @@ impl JellyfinServer {
                 tracing::warn!("media: {path} for {id} failed: {e}");
             }
         };
-        let subtitles = tauri::async_runtime::block_on(self.subtitle_commands(id)).unwrap_or_else(|e| {
-            tracing::warn!("media: no answer about subtitle files for {id}: {e}");
-            String::new()
-        });
+        // Asked on the side: a server that takes its time must not hold up the reports.
+        let (tell, subtitles) = std::sync::mpsc::channel();
+        let (srv, item) = (self.clone(), id.to_string());
+        tauri::async_runtime::spawn(async move { tell.send(srv.subtitle_commands(&item).await) });
         let mut reader = BufReader::new(stream);
         let (mut pos, mut paused, mut started) = (None::<f64>, false, false);
         let mut last = Instant::now();
@@ -784,11 +784,16 @@ impl JellyfinServer {
                 MpvEvent::Refused(e) => tracing::warn!("media: mpv could not load a subtitle file of {id}: {e}"),
                 _ => {}
             }
+            // mpv takes them only once the film runs. If it is gone, the next read says so.
+            if pos.is_some() {
+                match subtitles.try_recv() {
+                    Ok(Ok(commands)) => drop(reader.get_mut().write_all(commands.as_bytes())),
+                    Ok(Err(e)) => tracing::warn!("media: no answer about subtitle files for {id}: {e}"),
+                    Err(_) => {} // not yet, or done
+                }
+            }
             // Start is reported once the file is really playing (the first real position).
             if let (false, Some(p)) = (started, pos) {
-                if reader.get_mut().write_all(subtitles.as_bytes()).is_err() {
-                    break; // mpv is gone already
-                }
                 post("/Sessions/Playing", p, paused);
                 started = true;
                 last = Instant::now();
