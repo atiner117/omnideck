@@ -602,16 +602,64 @@ fn report_body(id: &str, session: &str, pos_secs: f64, paused: bool) -> serde_js
     })
 }
 
-/// What one line from mpv's IPC socket changes: a new position, a pause state, or nothing.
+/// A subtitle file beside the film. The stream does not contain it, so mpv has to be told.
+#[derive(Debug, PartialEq)]
+struct SubtitleFile {
+    /// Below the server's address.
+    path: String,
+    title: String,
+    lang: String,
+    /// The server would show it to this user (their languages, their subtitle setting).
+    wanted: bool,
+}
+
+/// The subtitle files of a film, from its full item. Text only: the picture formats (`.sup`,
+/// `.sub`) are not served as files.
+fn subtitle_files(id: &str, item: &serde_json::Value) -> Vec<SubtitleFile> {
+    let list = |v: &serde_json::Value| v.as_array().cloned().unwrap_or_default();
+    // Without a choice the server streams the version with the item's own id, else the first one.
+    let versions = list(&item["MediaSources"]);
+    let Some(src) = versions.iter().find(|s| s["Id"] == id).or(versions.first()) else { return Vec::new() };
+    let Some(src_id) = src["Id"].as_str().filter(|i| valid_id(i)) else { return Vec::new() };
+    let text = |v: &serde_json::Value| v.as_str().unwrap_or("").to_string();
+    list(&src["MediaStreams"])
+        .iter()
+        .filter(|m| m["Type"] == "Subtitle" && m["IsExternal"] == true)
+        .filter_map(|m| {
+            let format = match m["Codec"].as_str()?.to_ascii_lowercase().as_str() {
+                "subrip" | "srt" => "srt",
+                "ass" => "ass",
+                "ssa" => "ssa",
+                "webvtt" | "vtt" => "vtt",
+                _ => return None,
+            };
+            let index = m["Index"].as_u64()?;
+            let title = text(&m["Title"]);
+            Some(SubtitleFile {
+                path: format!("/Videos/{id}/{src_id}/Subtitles/{index}/0/Stream.{format}"),
+                title: if title.is_empty() { text(&m["DisplayTitle"]) } else { title },
+                lang: text(&m["Language"]),
+                wanted: src["DefaultSubtitleStreamIndex"].as_u64() == Some(index),
+            })
+        })
+        .collect()
+}
+
+/// What one line from mpv's IPC socket changes: a new position, a pause state, a refused
+/// command, or nothing.
 #[derive(Debug, PartialEq)]
 enum MpvEvent {
     Pos(f64),
     Paused(bool),
+    Refused(String),
     Other,
 }
 
 fn mpv_event(line: &str) -> MpvEvent {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { return MpvEvent::Other };
+    if let Some(e) = v["error"].as_str().filter(|e| *e != "success") {
+        return MpvEvent::Refused(e.into());
+    }
     if v["event"] != "property-change" {
         return MpvEvent::Other;
     }
@@ -654,7 +702,26 @@ impl JellyfinServer {
         }
     }
 
-    fn report_blocking(&self, id: &str, sock: &Path, every: std::time::Duration) -> Result<(), String> {
+    /// The commands that give mpv the film's subtitle files, one per line. Over the socket and
+    /// not on the command line, where mpv would switch the first one on for everybody and call
+    /// it "Stream.srt".
+    async fn subtitle_commands(&self, id: &str) -> Result<String, String> {
+        let user = self.user().await?;
+        let item = self.get(&format!("/Users/{user}/Items/{id}")).await?;
+        let base = self.direct_base.get().unwrap_or(&self.base);
+        Ok(subtitle_files(id, &item)
+            .into_iter()
+            .map(|f| {
+                let how = if f.wanted { "select" } else { "auto" };
+                let cmd = serde_json::json!({
+                    "command": ["sub-add", format!("{base}{}", f.path), how, f.title, f.lang],
+                });
+                format!("{cmd}\n")
+            })
+            .collect())
+    }
+
+    fn report_blocking(self: &Arc<Self>, id: &str, sock: &Path, every: std::time::Duration) -> Result<(), String> {
         use std::io::{BufRead, BufReader, Write};
         use std::time::{Duration, Instant};
         // mpv makes the socket while it starts; a slow first start (cold cache, a big profile
@@ -679,6 +746,10 @@ impl JellyfinServer {
                 tracing::warn!("media: {path} for {id} failed: {e}");
             }
         };
+        // Asked on the side: a server that takes its time must not hold up the reports.
+        let (tell, subtitles) = std::sync::mpsc::channel();
+        let (srv, item) = (self.clone(), id.to_string());
+        tauri::async_runtime::spawn(async move { tell.send(srv.subtitle_commands(&item).await) });
         let mut reader = BufReader::new(stream);
         let (mut pos, mut paused, mut started) = (None::<f64>, false, false);
         let mut last = Instant::now();
@@ -710,7 +781,16 @@ impl JellyfinServer {
                         last = Instant::now();
                     }
                 }
+                MpvEvent::Refused(e) => tracing::warn!("media: mpv could not load a subtitle file of {id}: {e}"),
                 _ => {}
+            }
+            // mpv takes them only once the film runs. If it is gone, the next read says so.
+            if pos.is_some() {
+                match subtitles.try_recv() {
+                    Ok(Ok(commands)) => drop(reader.get_mut().write_all(commands.as_bytes())),
+                    Ok(Err(e)) => tracing::warn!("media: no answer about subtitle files for {id}: {e}"),
+                    Err(_) => {} // not yet, or done
+                }
             }
             // Start is reported once the file is really playing (the first real position).
             if let (false, Some(p)) = (started, pos) {
@@ -952,6 +1032,7 @@ mod tests {
         assert_eq!(ev(r#"{"event":"property-change","id":1,"name":"time-pos","data":-3}"#), MpvEvent::Other);
         assert_eq!(ev(r#"{"data":null,"request_id":0,"error":"success"}"#), MpvEvent::Other);
         assert_eq!(ev(r#"{"event":"end-file","reason":"eof"}"#), MpvEvent::Other);
+        assert_eq!(ev(r#"{"request_id":0,"error":"error running command"}"#), MpvEvent::Refused("error running command".into()));
         assert_eq!(ev("not json"), MpvEvent::Other);
     }
 
@@ -967,6 +1048,39 @@ mod tests {
     /// The whole loop against a stand-in mpv socket and a server that keeps request bodies:
     /// start once the file plays, a progress report on pause, one on the interval, and the last
     /// position when mpv goes away.
+    /// Two versions; the one that plays has the item's id. Its streams: one inside the file, four beside it.
+    fn film_with_subtitles() -> serde_json::Value {
+        serde_json::json!({ "Id": "f1", "MediaSources": [
+            { "Id": "f1-4k", "MediaStreams": [{ "Type": "Subtitle", "Index": 9, "Codec": "subrip", "IsExternal": true }] },
+            { "Id": "f1", "DefaultSubtitleStreamIndex": 3, "MediaStreams": [
+                { "Type": "Video", "Index": 0, "Codec": "hevc", "IsExternal": false },
+                { "Type": "Subtitle", "Index": 2, "Codec": "subrip", "IsExternal": false, "Language": "fre" },
+                { "Type": "Subtitle", "Index": 3, "Codec": "subrip", "IsExternal": true, "Language": "eng", "DisplayTitle": "English - SUBRIP - External" },
+                { "Type": "Subtitle", "Index": 4, "Codec": "ass", "IsExternal": true, "Language": "ger", "Title": "Signs", "DisplayTitle": "Signs - German - ASS - External" },
+                { "Type": "Subtitle", "Index": 5, "Codec": "PGSSUB", "IsExternal": true, "Language": "eng" },
+                { "Type": "Subtitle", "Index": 6, "Codec": "webvtt", "IsExternal": true },
+            ] },
+        ] })
+    }
+
+    #[test]
+    fn subtitle_files_beside_the_film_are_found() {
+        use super::subtitle_files;
+        let got: Vec<(String, String, String, bool)> =
+            subtitle_files("f1", &film_with_subtitles()).into_iter().map(|f| (f.path, f.title, f.lang, f.wanted)).collect();
+        let file = |n: &str, title: &str, lang: &str, wanted| (format!("/Videos/f1/f1/Subtitles/{n}"), title.into(), lang.into(), wanted);
+        assert_eq!(got, [
+            file("3/0/Stream.srt", "English - SUBRIP - External", "eng", true),
+            file("4/0/Stream.ass", "Signs", "ger", false),
+            file("6/0/Stream.vtt", "", "", false),
+        ]);
+        // A version with another id is taken when none has the item's; a strange id or no answer gives nothing.
+        assert_eq!(subtitle_files("other", &film_with_subtitles())[0].path, "/Videos/other/f1-4k/Subtitles/9/0/Stream.srt");
+        for odd in [serde_json::json!({}), serde_json::json!({ "MediaSources": [{ "Id": "a/../b", "MediaStreams": [{ "Type": "Subtitle", "Index": 1, "Codec": "srt", "IsExternal": true }] }] })] {
+            assert_eq!(subtitle_files("f1", &odd), []);
+        }
+    }
+
     #[test]
     fn a_playback_is_reported_from_start_to_stop() {
         use std::io::{BufRead, BufReader, Read, Write};
@@ -986,6 +1100,11 @@ mod tests {
                 }
                 let mut body = vec![0; len];
                 let _ = r.read_exact(&mut body);
+                if head == "/Users/u1/Items/f1" {
+                    let item = film_with_subtitles().to_string();
+                    let _ = write!(r.get_mut(), "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{item}", item.len());
+                    continue;
+                }
                 log.lock().unwrap().push((head, serde_json::from_slice(&body).unwrap_or_default()));
                 let _ = r.get_mut().write_all(b"HTTP/1.1 204 No Content\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
             }
@@ -998,13 +1117,18 @@ mod tests {
         let srv = Arc::new(JellyfinServer::new(&base, "tok", Some("u1".into())).unwrap());
         srv.report_playback("f1".into(), sock.clone(), std::time::Duration::from_millis(300));
         let (mut c, _) = mpv.accept().unwrap();
-        let mut asked = String::new();
-        BufReader::new(c.try_clone().unwrap()).read_line(&mut asked).unwrap();
+        let mut orders = BufReader::new(c.try_clone().unwrap()).lines().map_while(Result::ok);
+        let asked = orders.next().unwrap();
         assert!(asked.contains("observe_property") && asked.contains("time-pos"), "{asked}");
+        assert!(orders.next().unwrap().contains("pause"));
         let say = |c: &mut std::os::unix::net::UnixStream, s: &str| { c.write_all(s.as_bytes()).unwrap(); c.flush().unwrap(); };
         say(&mut c, "{\"event\":\"property-change\",\"id\":1,\"name\":\"time-pos\",\"data\":null}\n");
         say(&mut c, "{\"event\":\"property-change\",\"id\":2,\"name\":\"pause\",\"data\":false}\n");
         say(&mut c, "{\"event\":\"property-change\",\"id\":1,\"name\":\"time-pos\",\"data\":1200.0}\n");
+        // The film runs: now it gets its subtitle files.
+        let sub: serde_json::Value = serde_json::from_str(&orders.next().unwrap()).unwrap();
+        let url = format!("{base}/Videos/f1/f1/Subtitles/3/0/Stream.srt");
+        assert_eq!(sub["command"], serde_json::json!(["sub-add", url, "select", "English - SUBRIP - External", "eng"]));
         std::thread::sleep(std::time::Duration::from_millis(150));
         // Half a line, a pause in the middle of it, then the rest: must still parse.
         say(&mut c, "{\"event\":\"property-change\",\"id\":1,\"name\":");
@@ -1014,7 +1138,7 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(400));
         say(&mut c, "{\"event\":\"property-change\",\"id\":1,\"name\":\"time-pos\",\"data\":1261.0}\n");
         std::thread::sleep(std::time::Duration::from_millis(1300)); // paused: the interval still fires
-        drop(c); // mpv quits
+        drop((c, orders)); // mpv quits
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while !got.lock().unwrap().iter().any(|(p, _)| p.ends_with("/Stopped")) && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(50));
