@@ -139,7 +139,7 @@ impl Dispatch for AppDispatch {
         // move, or Select starts whatever tile it is on.
         if !crate::switcher::omnideck_in_front() {
             crate::gamepad::notify_activity();
-            return Err("OmniDeck is not in front".into());
+            return Err("OmniDeck is not in front. The arrows, OK and Back only work there.".into());
         }
         crate::gamepad::emit_synthetic_button(&self.app, code);
         Ok(())

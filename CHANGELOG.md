@@ -417,8 +417,10 @@ All notable changes to OmniDeck are documented here. Format follows
 - **The controller while an app is in front**: leaving an app with the right stick held no longer
   makes the pointer drift by itself in the next app; a controller that disconnects mid-press no
   longer leaves arrow presses, a mouse button or the pointer running; and a press on the phone
-  remote no longer starts the tile on the dashboard hidden behind the app. The phone gets an
-  error for it instead.
+  remote no longer starts the tile on the dashboard hidden behind the app. The phone says why
+  instead.
+- **The phone remote's light goes red within seconds when the TV is off**; it stayed green for as
+  long as the browser waited.
 - **On a normal desktop a game's button presses no longer operate OmniDeck behind it.** As a
   desktop window OmniDeck listens to the controller only while it has the focus.
 - **Imported games and films are no longer at risk of being killed about nine seconds after they

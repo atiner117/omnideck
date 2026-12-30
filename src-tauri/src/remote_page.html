@@ -107,13 +107,23 @@ OmniDeck's settings (it carries the access token).</div>
     dot.className = ok === null ? '' : ok ? 'ok' : 'bad';
   }
 
+  // Why OmniDeck refused a press ("OmniDeck is not in front…"), in the place of the title.
+  let noteUntil = 0;
+  function note(text) { noteUntil = Date.now() + 3500; np.textContent = text; }
+
   async function api(path, method) {
+    // A TV that is off does not answer at all, and a browser waits a minute or more for it.
+    const limit = new AbortController();
+    const timer = setTimeout(() => limit.abort(), 5000);
     try {
-      const r = await fetch(path, { method, headers: { 'X-Remote-Token': token } });
+      const r = await fetch(path, { method, headers: { 'X-Remote-Token': token }, signal: limit.signal });
       if (r.status === 401) { pair.style.display = 'block'; setState(false); return null; }
-      setState(r.ok);
-      return r.ok ? r.json() : null;
-    } catch (_) { setState(false); return null; }
+      const body = await r.json();
+      setState(true); // it answered: a refused press is not a lost connection
+      if (r.ok) return body;
+      note(body.error);
+      return null;
+    } catch (_) { setState(false); return null; } finally { clearTimeout(timer); }
   }
 
   for (const b of document.querySelectorAll('button[data-api]')) {
@@ -125,6 +135,7 @@ OmniDeck's settings (it carries the access token).</div>
 
   async function refresh() {
     const s = await api('/api/status', 'GET');
+    if (Date.now() < noteUntil) return;
     if (!s) { np.innerHTML = '&nbsp;'; return; }
     const m = s.now_playing;
     np.innerHTML = m
