@@ -62,5 +62,10 @@ else:
     sup = core.mv.Super(clip, pel=pel, sharp=2)
     bv = core.mv.Analyse(sup, isb=True, delta=1, blksize=16, overlap=overlap, search=3, searchparam=4)
     fv = core.mv.Analyse(sup, isb=False, delta=1, blksize=16, overlap=overlap, search=3, searchparam=4)
-    core.mv.BlockFPS(clip, sup, bv, fv, num=target_num, den=target_den,
-                     mode=3, thscd1=400, thscd2=130).set_output()
+    out = core.mv.BlockFPS(clip, sup, bv, fv, num=target_num, den=target_den,
+                           mode=3, thscd1=400, thscd2=130)
+    # The MVTools filters fetch pictures 0 and 1 while they are created. mpv has none yet and hands out
+    # black ones, VapourSynth keeps them, and they flashed after every skip. Forget them.
+    if hasattr(core, "clear_cache"):
+        core.clear_cache()
+    out.set_output()
