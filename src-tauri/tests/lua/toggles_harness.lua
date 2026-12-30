@@ -344,33 +344,32 @@ scenario("watchdog: too slow at k=2 -> smooth (CPU script), F4 -> ultra", functi
   check(state().interp == "ultra", "then ultra")
 end)
 
-scenario("two quick seeks ~1 s apart in smooth are both healed (finding 3)", function()
-  start()
+scenario("a seek leaves the filter alone, and the decoder skips no pictures while one is there", function()
+  start({ props = { ["hr-seek-framedrop"] = "yes" } })
+  local function drop() return W.props["hr-seek-framedrop"] end
+  for _, want in ipairs({ "smooth", "ai", "ultra" }) do
+    key("F4")
+    check(state().active == want and drop() == "no", want .. ": every picture, got " .. tostring(drop()))
+    advance(3); W.ops = {}
+    user_seek(10); advance(0.3); user_seek(10); advance(3)
+    set_pause(true); user_seek(-20); advance(1); set_pause(false); advance(3)
+    check(#W.ops == 0, want .. ": no vf change after seeks, got " .. table.concat(W.ops, " | "))
+    check(drop() == "no", want .. ": still every picture after seeks")
+  end
   key("F4")
-  check(chain() == "interpolate-basic", "smooth")
-  advance(3); W.ops = {}
-  user_seek(10); advance(0.8)
-  local after1 = count_ops("append @omniinterp")
-  check(after1 == 1, "seek 1 healed once, appends = " .. after1)
-  user_seek(10); advance(0.8)
-  local after2 = count_ops("append @omniinterp")
-  check(after2 == 2, "seek 2 (1 s after the heal) healed too, appends = " .. after2)
-  advance(5)
-  check(count_ops("append @omniinterp") == 2, "no extra heals from refresh seeks: " .. count_ops("append @omniinterp"))
+  check(state().active == "off" and drop() == "yes", "off: as before, got " .. tostring(drop()))
 end)
 
-scenario("paused: our own refresh seeks never loop; a paused user seek heals on unpause", function()
-  start()
-  set_pause(true)
+scenario("the user's own hr-seek-framedrop comes back, also when the filter failed", function()
+  start({ props = { ["hr-seek-framedrop"] = "no" } })
+  key("F4"); key("F1")
+  check(W.props["hr-seek-framedrop"] == "no", "their no stays no")
+  start({ props = { ["hr-seek-framedrop"] = "yes" } })
   key("F4")
-  advance(5)
-  local n = #W.ops
-  advance(5)
-  check(#W.ops == n, "no vf ops while paused and idle (loop), ops grew " .. n .. " -> " .. #W.ops)
-  user_seek(-20); advance(1)
-  check(#W.ops == n, "paused user seek defers the heal")
-  set_pause(false); advance(1)
-  check(count_ops("append @omniinterp") >= 2 and #W.ops > n, "healed on unpause")
+  fire("log-message", { prefix = "vapoursynth", level = "error", text = "Script evaluation failed" })
+  advance(1)
+  check(chain() == "none" and W.props["hr-seek-framedrop"] == "yes", "failed filter: back to yes, got " ..
+        chain() .. " " .. tostring(W.props["hr-seek-framedrop"]))
 end)
 
 scenario("user-data rejected: retried without it, the option error is not an ai fault (finding 8)", function()

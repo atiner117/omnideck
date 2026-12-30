@@ -58,15 +58,14 @@ profiles when the hardware can handle it.
   panel's real refresh rate** (read from the session's display, e.g. 165 Hz — not a
   hardcoded 60). During playback the controls are independent **toggles**, one key per
   dimension (they compose — no preset combo-profiles): `F4` interpolation
-  off → smooth (CPU, full display rate) → ai (RIFE on the GPU, if its VapourSynth plugins
+  off → smooth (CPU, full display rate up to 1080p) → ai (RIFE on the GPU, if its VapourSynth plugins
   are installed; otherwise it says why and runs smooth) → ultra (optical flow; deliberately
   display/2 above 100 Hz + a per-CPU pixel-rate budget — full-rate optical flow starves even
   fast CPUs and desyncs, and a 4K source can max a modest CPU even at 60 Hz, so ultra
   declines those rather than drift) · `F5` upscaling high/regular/off, plus FSRCNNX and
   ravu shaders if they are installed · `F6` tone smoothing
   (deband, the 8→10-bit gradient reconstruction) · `F3` denoise · `F2` stretch-to-fill ·
-  `F1` reset · `F9` status. Seeking while interpolating **self-heals** (the filter is
-  rebuilt after every seek — no more audio drift after skipping around on ultra).
+  `F1` reset · `F9` status. Picture and sound stay together when you skip around while interpolating.
   Opt out with `[media_server] auto_profiles = false`, or set `mpv_args` to use
   your own set; `omnideck mpvprofiles` renders + reports what was detected, and deleting
   the `# omnideck-generated` header line in any rendered file makes it yours to edit. For

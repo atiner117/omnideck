@@ -6,7 +6,7 @@
 --   F1  reset       everything off / back to defaults
 --   F2  stretch     fill the screen (panscan) on/off
 --   F3  denoise     KNLMeansCL on/off (composes with interpolation)
---   F4  interpolate off -> smooth (CPU, full display rate) -> ai (GPU RIFE) -> ultra (CPU optical
+--   F4  interpolate off -> smooth (CPU, full display rate up to 1080p) -> ai (GPU RIFE) -> ultra (CPU optical
 --                   flow) -> off. Playback starts with interpolation off; ai is opt-in.
 --   F5  upscaling   high (ewa_lanczossharp) -> [GPU shaders, if installed] -> regular (spline36)
 --                   -> off (bilinear)
@@ -26,9 +26,8 @@
 --     a file with no judder-free RIFE target (that file runs on the CPU anyway).
 --   * a filter error or GPU fault text in mpv's log -> CPU smooth, with the reason on the OSD;
 --     any other filter failure, including that CPU smooth failing too -> native video.
---   * every CPU fallback is for sources up to 1080p only: interpolate-basic.vpy has no size guard,
---     so a larger source falls back to native video instead (as interpolate-rife.vpy passes
---     qhd/uhd through).
+--   * every CPU fallback is for sources up to 1080p only: a larger source takes most of the CPU, so
+--     it falls back to native video instead (as interpolate-rife.vpy passes qhd/uhd through).
 --   * NVIDIA Xid poll of the kernel journal (only when journalctl and nvidia-smi exist): an ncnn
 --     device loss keeps returning frames without an error, so the log alone cannot see it.
 --   * watchdog: frame drops above 1 % of output frames over 10 s -> a lower target, then smooth.
@@ -43,13 +42,15 @@
 -- the F5 cycle. Each one is skipped for a cheaper one when it would exceed the GPU budget at the
 -- current output frame rate; that is re-checked whenever the rate changes (F4, a fallback, a file).
 --
--- Seek self-heal (2026-07-10 couch find): seeking flushes the CPU optical-flow filter's timing
--- state and it can come back misaligned WITHOUT the A-V counter noticing. After a seek in smooth
--- or ultra the interpolation entry is re-applied once playback restarts. Not for ai: mpv already
--- re-creates the VapourSynth script on every seek (this script re-reads its status instead), and a
--- heal would pay the RIFE init twice. The refresh seek mpv makes after one of OUR filter changes
--- (same position, within 1.5 s) is ignored, so healing never loops while paused; every seek that
--- moves the position heals. A seek made while paused heals on unpause.
+-- Seeks: mpv starts the VapourSynth script anew on every seek. An interpolation script counts pictures
+-- at a fixed rate, so it must get every one of them. In an exact seek (a click on the seek bar, a
+-- chapter) mpv lets the decoder skip pictures before the target, and from then on the picture was
+-- seconds ahead of the sound (measured: 1.7 to 3.4 s). So hr-seek-framedrop is off while an
+-- interpolation entry is in the chain. The price: an exact seek works through every picture since the
+-- last keyframe, about a second at 1080p, up to several at 4K. Until 2026-12 the script rebuilt the
+-- filter after every seek instead: in sync as well, but the picture stood still for up to 4 s (9 s at
+-- 4K) after a plain skip, because removing the filter lost the pictures it held and mpv went back a
+-- keyframe to get them again.
 
 local mp = require "mp"
 local utils = require "mp.utils"
@@ -121,13 +122,8 @@ local xid_since, xid_tick = nil, 0
 local recovering, guard_held = false, false
 local ignore_option_errors_until = 0
 local swap_marker, swap_marker_until, swap_count = nil, 0, 0 -- see remove_failed
--- Our last vf change (time and playback position): the refresh seek it causes lands on the same
--- position, a user's seek does not.
-local self_mark = { t = -1e9, pos = nil }
 local seek_epoch = nil
--- Seek heal: heal_pending is set by a seek in smooth/ultra and consumed on 'playback-restart';
--- heal_on_unpause by a seek made while paused. Any rebuild cancels both.
-local heal_pending, heal_on_unpause, heal_timer = false, false, nil
+local framedrop_before = nil   -- the user's hr-seek-framedrop while ours is set (see Seeks above)
 local vram_cache, status_shown_at = nil, -1e9
 
 -- Optional host tools, looked up once on PATH; every use is skipped cleanly when absent.
@@ -164,21 +160,21 @@ do
 end
 
 local function osd(msg, secs) mp.osd_message(msg, secs or 1.6) end
-local function mark_self()
-  self_mark.t, self_mark.pos = mp.get_time(), mp.get_property_number("time-pos")
-  rate_mark = self_mark.t
-end
--- Was this seek the refresh seek of our own vf change? Same position (+-0.5 s) within 1.5 s.
-local function is_refresh_seek()
-  if mp.get_time() - self_mark.t > 1.5 then return false end
-  local pos = mp.get_property_number("time-pos")
-  if not pos or not self_mark.pos then return true end
-  return math.abs(pos - self_mark.pos) < 0.5
+local function mark_rate() rate_mark = mp.get_time() end
+local function keep_every_frame(on)
+  if on and not framedrop_before then
+    framedrop_before = mp.get_property("hr-seek-framedrop") or "yes"
+    mp.set_property("hr-seek-framedrop", "no")
+  elseif not on and framedrop_before then
+    mp.set_property("hr-seek-framedrop", framedrop_before)
+    framedrop_before = nil
+  end
 end
 -- Remove a labeled vf entry only when it is present (a failed filter may already be gone).
 local function remove(label)
+  if label == "omniinterp" then keep_every_frame(false) end
   for _, vf in ipairs(mp.get_property_native("vf", {})) do
-    if vf.label == label then mark_self(); mp.commandv("vf", "remove", "@" .. label); return end
+    if vf.label == label then mark_rate(); mp.commandv("vf", "remove", "@" .. label); return end
   end
 end
 
@@ -306,8 +302,7 @@ local function gpu_target_possible()
   end
   return false
 end
--- The CPU fallback for this file: SMOOTH (interpolate-basic.vpy, full source size, no size guard)
--- only up to 1080p; above that native video, like interpolate-rife.vpy's passthrough for qhd/uhd.
+-- The CPU fallback for this file: SMOOTH (interpolate-basic.vpy, full source size) only up to 1080p; above that native video, like interpolate-rife.vpy's passthrough for qhd/uhd.
 local function cpu_fallback()
   local w, h = source_size()
   if w > 1920 or h > 1088 then return OFF, string.format(" (%dx%d source: native video)", w, h) end
@@ -355,7 +350,7 @@ local function measured_fps()
   local f = mp.get_property_number("estimated-vf-fps", 0)
   return f > 1 and f or nil
 end
--- The rate the running mode aims for (interpolate-basic/-ultra.vpy; ultra may end up lower).
+-- The rate the running mode aims for (interpolate-basic/-ultra.vpy; a large source may end up lower).
 local function expected_fps()
   local src = mp.get_property_number("container-fps", 24) or 24
   if src > 59 or (eff ~= SMOOTH and eff ~= ULTRA) then return src end
@@ -383,7 +378,7 @@ end
 -- From the 2 s tick: catches every rate change the mode alone does not tell (a file with another
 -- rate, ultra's pixel budget, a filter that passes the source through).
 local function recheck_scale()
-  if heal_pending or mp.get_property_bool("pause") or mp.get_property_bool("seeking") then return end
+  if mp.get_property_bool("pause") or mp.get_property_bool("seeking") then return end
   local fps = measured_fps()
   if fps and math.abs(fps - checked_fps) > 0.05 * checked_fps then reapply_scale() end
 end
@@ -439,10 +434,6 @@ end
 -- ---- vf chain -------------------------------------------------------------
 -- Labeled entries so each dimension owns its slot; rebuild keeps a fixed order
 -- (denoise feeds interpolation — denoising retimed frames would cost 2-7x more).
-local function cancel_heal()
-  heal_pending, heal_on_unpause = false, false
-  if heal_timer then heal_timer:kill(); heal_timer = nil end
-end
 
 local rebuild_vf
 -- A failed filter is being replaced. Its own error lines may still be queued for us, and its
@@ -520,7 +511,8 @@ local function start_status_poll(epoch, announce)
 end
 
 local function append_interp_entry(file, ud)
-  mark_self()
+  mark_rate()
+  keep_every_frame(true)
   local entry = "@omniinterp:vapoursynth=file=" .. file
   -- user-data is a newer vf_vapoursynth option; an mpv without it fails the append, so retry (the
   -- .vpy then just skips the display-size downscale and the engine/target hints). The rejected
@@ -543,7 +535,7 @@ local function append_interp_entry(file, ud)
 end
 
 -- ctx: "enter" (F4 / new file: run the preflight), "step" (watchdog: keep the engine),
--- "heal", "fallback". Appends the entry for the RUNNING mode (eff).
+-- "fallback". Appends the entry for the RUNNING mode (eff).
 local function append_interp(ctx)
   local q = INTERP[eff]
   if not q.file then cur.ud, cur.status = nil, nil; publish(); return end
@@ -575,10 +567,9 @@ local function append_interp(ctx)
 end
 
 function rebuild_vf(ctx)
-  cancel_heal()
   remove("omnidn")
   remove("omniinterp")
-  mark_self()
+  mark_rate()
   if denoise then
     mp.commandv("vf", "append", "@omnidn:vapoursynth=" .. VPY .. "/denoise.vpy")
   end
@@ -670,8 +661,8 @@ local function set_interp(i)
   if i == AI then steps_this_file = 0 end
   set_eff(i)
   rebuild_vf("enter")
-  local extra = ({ [2] = " (full display rate)", [3] = " (GPU RIFE; checking...)",
-                   [4] = " (display/2 — seek-safe)" })[i] or ""
+  local extra = ({ [2] = " (CPU)", [3] = " (GPU RIFE; checking...)",
+                   [4] = " (CPU optical flow)" })[i] or ""
   if eff == i then
     osd("Interpolation: " .. (i == AI and "AI" or INTERP[i].name:upper()) .. extra .. scale_warning())
   end -- else the preflight already showed why ai is running as smooth
@@ -757,16 +748,12 @@ local function show_status()
 end
 
 -- ---- seek handling ------------------------------------------------------------------
--- smooth/ultra: self-heal (see the header). ai: mpv re-creates the script on every seek, so the
--- status is re-read once playback restarts (the engine or target can differ from before).
-local function drop_interp() remove("omniinterp") end
+-- ai: mpv re-creates the script on every seek, so the status is re-read once playback restarts (the
+-- engine or target can differ from before).
 mp.register_event("seek", function()
   wd.start, wd.samples = mp.get_time(), {}
-  if eff == AI then seek_epoch = seek_epoch or os.time(); return end
-  if not INTERP[eff].file then return end
-  if is_refresh_seek() then return end   -- our own vf change's refresh seek
-  if mp.get_property_bool("pause") then heal_on_unpause = true; return end
-  if not heal_pending then heal_pending = true; drop_interp() end
+  mark_rate()
+  if eff == AI then seek_epoch = seek_epoch or os.time() end
 end)
 mp.register_event("playback-restart", function()
   wd.start, wd.samples = mp.get_time(), {}
@@ -776,25 +763,8 @@ mp.register_event("playback-restart", function()
     if (seek_epoch or not cur.status) and not cur.poll then
       start_status_poll(seek_epoch or cur.epoch, not cur.status)
     end
-    seek_epoch = nil
-    return
   end
   seek_epoch = nil
-  if not heal_pending then return end
-  -- rapid seeks re-append once, 0.4 s after the last restart
-  if heal_timer then heal_timer:kill() end
-  heal_timer = mp.add_timeout(0.4, function()
-    heal_timer = nil
-    if heal_pending and INTERP[eff].file and eff ~= AI then
-      heal_pending = false
-      append_interp("heal")
-    end
-  end)
-end)
-mp.observe_property("pause", "bool", function(_, paused)
-  if paused ~= false or not heal_on_unpause then return end
-  heal_on_unpause = false
-  if INTERP[eff].file and eff ~= AI then drop_interp(); append_interp("heal") end
 end)
 
 -- A new file with ai SELECTED tries ai again, whatever the last file fell back to (the preflight
@@ -856,7 +826,6 @@ mp.register_event("log-message", function(e)
   else interp = OFF end
   denoise = false
   set_eff(OFF)
-  cancel_heal()
   remove("omniinterp")
   remove("omnidn")
   cur.ud, cur.status = nil, nil
