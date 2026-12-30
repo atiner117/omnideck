@@ -69,15 +69,17 @@ pub fn ensure_gpu_env() {
             cmd.env("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
         }
     }
-    if let (None, Some(real)) = (std::env::var_os(VSSCRIPT), vsscript_behind_link("/usr/lib")) {
-        cmd.env(VSSCRIPT, real); // for every mpv started from here
-    }
     use std::os::unix::process::CommandExt;
     let _ = cmd.exec(); // replaces this process; returns only on failure
 }
 
-/// mpv 0.42 loads VapourSynth's `libvsscript.so` from here if it is set.
-const VSSCRIPT: &str = "VSSCRIPT_PATH";
+/// What `program` needs in `VSSCRIPT_PATH`, from where mpv 0.42 loads VapourSynth: nothing unless it
+/// is an mpv of this system (a Flatpak has a VapourSynth of its own, and mpv does not look further if
+/// the file is missing), or if the user has set it.
+pub fn vsscript_for(program: &str) -> Option<std::path::PathBuf> {
+    let mpv = std::path::Path::new(program).file_name()?.to_str()?.contains("mpv");
+    if mpv && std::env::var_os("VSSCRIPT_PATH").is_none() { vsscript_behind_link("/usr/lib") } else { None }
+}
 
 /// The real file, where `libvsscript.so` is a link into a Python folder, as on Arch. VapourSynth
 /// looks itself up in its settings under the path it was loaded by, and those name the real file:
@@ -169,5 +171,8 @@ mod tests {
         std::fs::write(dir.join("libvsscript.so"), "").unwrap();
         assert_eq!(find(), None, "the file itself");
         let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(super::vsscript_for("flatpak"), None);
+        assert_eq!(super::vsscript_for("/usr/bin/brave"), None);
+        assert_eq!(super::vsscript_for("/usr/bin/jellyfin-mpv-shim"), super::vsscript_for("mpv"));
     }
 }

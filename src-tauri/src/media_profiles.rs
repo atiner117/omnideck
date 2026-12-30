@@ -471,7 +471,8 @@ def run(src, w, h, fps, hz):
     def analyse(s, **k): seen["overlap"] = k["overlap"]
     def sup(c, pel, sharp): seen["pel"] = pel
     ns = types.SimpleNamespace
-    core = ns(clear_cache=lambda: seen.update(cleared="hz" in seen), std=ns(AssumeFPS=assume), resize=ns(Bicubic=lambda c, width, height: Clip(width, height)),
+    core = ns(clear_cache=lambda: seen.update(cleared="hz" in seen), std=ns(AssumeFPS=assume),
+              resize=ns(Bicubic=lambda c, width, height: Clip(width, height)),
               mv=ns(Super=sup, Analyse=analyse, BlockFPS=rate, FlowFPS=rate))
     sys.modules["vapoursynth"] = ns(core=core)
     exec(src, {"video_in": Clip(w, h), "container_fps": fps, "display_fps": hz})

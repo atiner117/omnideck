@@ -42,8 +42,8 @@ src_fps = clip.fps.numerator / clip.fps.denominator if clip.fps.denominator else
 # at 288 Hz, and film at 480 Hz). Half the rate then: still an even part of the display's.
 while src_fps and target_num / target_den > 16 * src_fps:
     target_den *= 2
-# Up to 1080p the full display rate always fits. A larger picture costs more than a CPU has (measured on
-# a 14700K: 4K to 72 Hz ran at 0.6 of real time, and the film stuttered), so it gets
+# Up to 1080p the display's full rate is kept. A larger picture costs more than a CPU has (measured on a
+# 14700K: 4K to 72 Hz ran at 0.6 of real time, and the film stuttered), so it gets
 #   * less work per picture: blocks that overlap less, and at 4K whole-pixel steps. Measured against real
 #     in-between pictures that costs 1 to 2 dB; larger blocks would cost 5 dB around small moving things.
 #   * a rate that fits: half the display's, or a quarter, until the budget (cpu_threads x 38 Mpx/s, at

@@ -6,8 +6,8 @@
 --   F1  reset       everything off / back to defaults
 --   F2  stretch     fill the screen (panscan) on/off
 --   F3  denoise     KNLMeansCL on/off (composes with interpolation)
---   F4  interpolate off -> smooth (CPU, full display rate up to 1080p) -> ai (GPU RIFE) -> ultra (CPU optical
---                   flow) -> off. Playback starts with interpolation off; ai is opt-in.
+--   F4  interpolate off -> smooth (CPU, full display rate up to 1080p) -> ai (GPU RIFE) -> ultra
+--                   (CPU optical flow) -> off. Playback starts with interpolation off; ai is opt-in.
 --   F5  upscaling   high (ewa_lanczossharp) -> [GPU shaders, if installed] -> regular (spline36)
 --                   -> off (bilinear)
 --   F6  tone smooth deband (the 8-bit -> 10-bit gradient reconstruction) on/off
@@ -295,7 +295,8 @@ local function gpu_target_possible()
   end
   return false
 end
--- The CPU fallback for this file: SMOOTH (interpolate-basic.vpy, full source size) only up to 1080p; above that native video, like interpolate-rife.vpy's passthrough for qhd/uhd.
+-- The CPU fallback for this file: SMOOTH (interpolate-basic.vpy, full source size) only up to 1080p;
+-- above that native video, like interpolate-rife.vpy's passthrough for qhd/uhd.
 local function cpu_fallback()
   local w, h = source_size()
   if w > 1920 or h > 1088 then return OFF, string.format(" (%dx%d source: native video)", w, h) end

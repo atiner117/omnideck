@@ -440,7 +440,7 @@ All notable changes to OmniDeck are documented here. Format follows
   to http, is refused, so the login never goes there.
 - **Interpolation (`F4`) and denoise (`F3`) work again with mpv 0.42 on Arch.** mpv found
   VapourSynth through a link, VapourSynth did not recognise itself under that path, and every filter
-  failed. OmniDeck names the real file to the programs it starts.
+  failed. OmniDeck names the real file to every mpv it starts.
 - **Smooth interpolation (`F4`) can keep up with 1440p and 4K films.** At 4K it needed almost twice
   the time there is, so the film stuttered. It now does less work per picture there and aims for a rate
   the CPU can hold, 72 Hz on a 144 Hz display. Where not even twice the film's rate is possible, the
