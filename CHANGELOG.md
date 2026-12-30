@@ -421,6 +421,12 @@ All notable changes to OmniDeck are documented here. Format follows
 - **One `[[apps]]` entry without an `id`** no longer makes the whole `config.toml` unreadable (and
   every setting fall back to its default). The id is made from the name. The README's example
   lacked one; it has it now, and a test loads the example as written.
+- **The tile of a running Lutris or Heroic game brings it back** when the launcher itself was open
+  before. Until now every press started the same game a second time, next to the paused one. With
+  two such games open, the tile of one brought up the other. Pressed again while the game is still
+  starting (up to a minute), the tile no longer starts it twice. Tiles you made yourself for such a
+  game (`lutris lutris:rungameid/5`) work the same way, and show the game as running. So do your own
+  tiles for a Steam game (`steam steam://rungameid/570`), which asked Steam to start it again.
 - **`packaging/test-session.sh` no longer types into the desktop**: OmniDeck's virtual keyboard and
   mouse are real input devices, so while the test's pad drove the stub app their keys went to
   whichever desktop window had focus. `OMNIDECK_NAVPAD=0` keeps them off, and the test sets it.
