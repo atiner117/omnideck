@@ -48,6 +48,14 @@ All notable changes to OmniDeck are documented here. Format follows
   (PWAs, mpv), and back on for Steam games, imported library games and `games`-category
   tiles. A window it cannot identify keeps VRR. At 288 Hz, VRR alone held the 3090's memory
   clock at max on an idle deck; see NOTES-PERFORMANCE.md "Idle power".
+- **Streaming enhancement for web tiles** (`enhance.rs`, off by default): a tile's info sheet
+  has an **Enhancement** button (Off, Auto, NIS, FSR, SGSR), saved as `enhancement` in its
+  `[[apps]]` entry. The tile then runs in its own nested gamescope: a 1080p browser upscaled
+  to the display. Auto goes by GPU vendor. Each enhanced tile gets its own browser profile, so
+  its window stays in a process group OmniDeck can switch to, freeze and close. A missing
+  gamescope, filter, GPU or Chromium-family browser, or a display of 1080p or less, means a
+  normal launch; the info sheet says why beforehand. A gamescope that fails to start within 20
+  seconds is replaced by a normal launch, unless you closed the tile or went elsewhere.
 - **Lutris games in the Games rail**: installed Lutris games are imported as real game tiles
   next to Steam (`lutris.rs`), with Lutris's own cover art/banners, not just an "open Lutris"
   app tile. `pga.db` is read through a private temp copy (new dependency: `rusqlite`,
@@ -460,7 +468,12 @@ All notable changes to OmniDeck are documented here. Format follows
   spell). It now moves in one-second steps along the same path: about 4 % of a core instead
   of 100 %. The Now Playing card's equalizer bars, which cost ~20 % of a core for as long as
   music played, now move in three steps per beat.
-- **Imported games and films are no longer at risk of being killed about nine seconds after they
+- **Open web tiles are recognised again** (`proc::cmdline_args`): Chromium can rewrite its own
+  command line with spaces instead of NUL bytes (seen with Brave 1.101.67). OmniDeck then did not
+  see which page a browser shows: a second streaming tile hung for 20 s and closed the first,
+  pressing an open tile opened it twice, and the pad did not drive cloud-gaming pages.
+- Toasts keep their size on a 4K screen.
+- **Tiles, imported games and films are no longer at risk of being killed about nine seconds after they
   start.** They were started from a worker thread that ends when idle, and Linux then ends every
   program that asked to go down with its parent (gamescope's launch helper does). Everything the
   user launches now starts from one thread that lasts as long as OmniDeck.

@@ -175,6 +175,8 @@ test("an app tile can be removed from its info sheet with the pad, after a confi
   for (let i = 0; i < 10 && (await cur()) !== "Spotify"; i++) await page.keyboard.press("ArrowDown");
   await page.keyboard.press("i");
   const remove = page.getByRole("dialog").getByRole("button", { name: "Remove" });
+  await tap("DPadRight"); // a web tile has Enhancement between Launch and Remove
+  await expect(page.getByRole("dialog").getByRole("button", { name: /^Enhancement/ })).toHaveClass(/padfocus/);
   await tap("DPadRight");
   await expect(remove).toHaveClass(/padfocus/);
   await tap("South");
@@ -184,6 +186,7 @@ test("an app tile can be removed from its info sheet with the pad, after a confi
   const removed = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c === "remove_app").length);
   expect(await removed()).toBe(0);
   await page.keyboard.press("i");
+  await tap("DPadRight");
   await tap("DPadRight");
   await tap("South");
   await tap("South");

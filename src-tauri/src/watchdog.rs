@@ -37,6 +37,10 @@ pub struct LiveApp {
     #[serde(skip)]
     #[cfg_attr(test, ts(skip))]
     pub exec: Vec<String>,
+    /// We told it to close: however it then ends, that is not a failed start.
+    #[serde(skip)]
+    #[cfg_attr(test, ts(skip))]
+    pub closing: bool,
 }
 
 /// ALL still-running launched apps. The switcher matches session windows to these groups
@@ -274,6 +278,9 @@ pub(crate) fn signal_group_verified(group: u32, sig: i32) -> bool {
 /// helper — and the leader IS the group (spawns use process_group(0)), so no bare-pid
 /// fallback is needed. Both signals are identity-verified against the launch start time.
 fn signal_group(pid: u32) -> bool {
+    if let Some(app) = crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS").iter_mut().find(|a| a.group == pid) {
+        app.closing = true;
+    }
     crate::pause::resume(pid);
     let _ = signal_group_verified(pid, libc::SIGCONT);
     signal_group_verified(pid, libc::SIGTERM)
@@ -475,6 +482,7 @@ pub(crate) fn track_launch_for_test(group: u32, exec: &[&str]) {
         game: false,
         survivors: Vec::new(),
         exec: exec.iter().map(|a| a.to_string()).collect(),
+        closing: false,
     });
 }
 
@@ -492,6 +500,19 @@ pub(crate) fn forget_group_for_test(group: u32) {
 #[cfg(test)]
 pub(crate) static TEST_REGISTRIES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// What to do instead when a launch fails to start (see [`failed_start`]). Returns whether the
+/// app carries on under the same launch id; if not, its card ends.
+pub type Rescue = Box<dyn FnOnce() -> bool + Send>;
+
+/// A launch that dies this soon never really started.
+const START_WINDOW: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Did `child`, which has just exited, fail to start? It ended with an error, soon after launch,
+/// and not because we closed it. Quitting an app is a clean exit.
+fn failed_start(child: &mut std::process::Child, ran: std::time::Duration, closing: bool) -> bool {
+    !closing && ran < START_WINDOW && matches!(child.try_wait(), Ok(Some(status)) if !status.success())
+}
+
 /// Emit a launched event, then watch the child and emit an exited event when it ends.
 /// (Lets the UI show a "now playing" state and know when focus returns.)
 ///
@@ -500,9 +521,10 @@ pub(crate) static TEST_REGISTRIES: std::sync::Mutex<()> = std::sync::Mutex::new(
 /// then exits at once and the game lives outside our process group. When it is set and the
 /// child exits within [`HANDOFF_WINDOW`], the game is followed by its env marker instead —
 /// `app-exited` waits until the marked processes are gone, and close-all reaches them through
-/// [`close_handoff_games`]. Callers pass it only when an instance IS already running: a cold
+/// [`close_handoff_games`]. `rescue` runs when the launch fails to start. Callers pass `handoff` only when an instance IS already running: a cold
 /// launcher stays the game's parent in our group (full ownership), and a game that crashes on
 /// start must not be held open for the appear window.
+#[allow(clippy::too_many_arguments)] // two callers, and each argument is a separate fact about the launch
 pub fn watch_child(
     app: tauri::AppHandle,
     mut child: std::process::Child,
@@ -511,6 +533,7 @@ pub fn watch_child(
     id: Option<String>,
     handoff: Option<GameMarker>,
     game: bool,
+    rescue: Option<Rescue>,
 ) {
     let pid = child.id();
     let spawned = std::time::Instant::now();
@@ -524,6 +547,7 @@ pub fn watch_child(
         game,
         survivors: Vec::new(),
         exec,
+        closing: false,
     });
     // The frontend correlates Now Playing entries by this launch id (the tile id), falling back
     // to the name for any legacy caller, so two same-named launchables don't clobber on exit.
@@ -533,6 +557,19 @@ pub fn watch_child(
         // Windows only tell us something where OmniDeck manages them.
         let watch_windows = crate::switcher::session_ok();
         let had_window = if watch_windows { wait_noting_window(&mut child, spawned) } else { let _ = child.wait(); false };
+        let closing = crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS").iter().any(|a| a.group == pid && a.closing);
+        if let Some(rescue) = rescue.filter(|_| failed_start(&mut child, spawned.elapsed(), closing)) {
+            // Whatever it had started has lost its screen with it.
+            for (member, starttime) in crate::switcher::group_members(pid) {
+                signal_pid_verified(member, starttime, libc::SIGTERM);
+            }
+            crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS").retain(|a| a.group != pid);
+            crate::switcher::forget_recent(pid);
+            if !rescue() {
+                let _ = app.emit("app-exited", exit_key);
+            }
+            return;
+        }
         let quick = spawned.elapsed() < HANDOFF_WINDOW;
         let carried_on = watch_windows
             && follow_survivors(pid, had_window, STARTER_GRACE, std::time::Duration::from_millis(500), crate::switcher::has_window);
@@ -614,7 +651,7 @@ fn cmdline_needs_mouse(cmdline: &[u8]) -> bool {
         GameMarker::new(&["lutris", "heroic", "heroic-games-launcher/app.asar"], Vec::new())
     });
     let web = |arg: &[u8]| arg.strip_prefix(b"--app=").unwrap_or(arg).starts_with(b"http");
-    LAUNCHERS.is_launcher_cmdline(cmdline) || cmdline.split(|&b| b == 0).any(web)
+    LAUNCHERS.is_launcher_cmdline(cmdline) || crate::proc::cmdline_args(cmdline).any(web)
 }
 
 /// A launcher child that exits sooner than this after spawn may have handed its game off.
@@ -960,7 +997,7 @@ pub(crate) fn steam_card(game: &SteamGame) -> LiveApp {
     let (name, id) = label.unwrap_or_else(|| {
         (crate::library::steam_title(&game.appid).unwrap_or_else(|| "Steam game".into()), None)
     });
-    LiveApp { group: game.reaper, name, id, starttime: game.starttime, game: true, exec: Vec::new(), survivors: Vec::new() }
+    LiveApp { group: game.reaper, name, id, starttime: game.starttime, game: true, exec: Vec::new(), survivors: Vec::new(), closing: false }
 }
 
 /// Is a `reaper SteamLaunch AppId=<appid>` process alive? Scans /proc; the registry.vdf
@@ -1208,6 +1245,22 @@ mod tests {
   "440"   { "Running"  "0"  "name"  "Team Fortress" }
 }}}}}}"#;
 
+    /// The reopen after a failed start must not mistake a normal end for one.
+    #[test]
+    fn only_an_early_error_we_did_not_cause_is_a_failed_start() {
+        let ended = |script: &str| {
+            let mut c = std::process::Command::new("sh").args(["-c", script]).spawn().unwrap();
+            let _ = c.wait();
+            c
+        };
+        let soon = std::time::Duration::from_secs(3);
+        assert!(super::failed_start(&mut ended("exit 1"), soon, false));
+        assert!(super::failed_start(&mut ended("kill -ABRT $$"), soon, false), "a crash");
+        assert!(!super::failed_start(&mut ended("exit 0"), soon, false), "the user quit it");
+        assert!(!super::failed_start(&mut ended("kill -TERM $$"), soon, true), "we closed it");
+        assert!(!super::failed_start(&mut ended("exit 1"), super::START_WINDOW, false), "it had been running");
+    }
+
     #[test]
     fn only_a_new_process_has_just_started() {
         let me = super::proc_start_time(std::process::id()).unwrap();
@@ -1412,6 +1465,7 @@ mod tests {
         assert!(cmdline_needs_mouse(b"/usr/bin/python3\0/usr/bin/lutris\0"));
         assert!(cmdline_needs_mouse(b"/opt/Heroic/heroic\0--no-gui\0"));
         assert!(cmdline_needs_mouse(b"/opt/brave/brave\0--app=https://www.xbox.com/play\0"));
+        assert!(cmdline_needs_mouse(b"/opt/brave/brave --kiosk --app=https://www.xbox.com/play\0"), "as Chromium rewrites it");
         assert!(cmdline_needs_mouse(b"/usr/lib/firefox/firefox\0--kiosk\0https://play.geforcenow.com\0"));
         assert!(!cmdline_needs_mouse(b"Z:\\games\\lutris\\Game.exe\0-windowed\0"));
         assert!(!cmdline_needs_mouse(b"/usr/bin/retroarch\0--fullscreen\0"));

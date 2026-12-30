@@ -22,6 +22,7 @@ mod cli;
 mod commands;
 mod config;
 mod config_edit;
+mod enhance;
 #[cfg(test)]
 mod docs_check;
 mod gamepad;
@@ -124,6 +125,8 @@ pub fn run() {
             commands::get_catalog,
             commands::add_app,
             commands::remove_app,
+            commands::set_enhancement,
+            commands::enhancement_blocker,
             commands::set_favorite,
             commands::add_recent_app,
             commands::backup_config,

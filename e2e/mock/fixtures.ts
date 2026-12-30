@@ -48,6 +48,8 @@ export type Backend = {
   sessionEnd: { after: number; error: string | null };
   /** What a Guide tap did (`switch_app`). */
   switchResult: SwitchResult;
+  /** Why an enhanced web tile would open normally (`enhancement_blocker`); null = it would not. */
+  enhancementBlocker: string | null;
   /** Whose button names the hints use (`pad_style`); null = no pad seen yet. */
   padStyle: PadStyle | null;
   update: Wire<UpdateInfo>;
@@ -327,6 +329,7 @@ export function defaultBackend(): Backend {
     liveApps: [],
     sessionEnd: { after: 0, error: null },
     switchResult: "app",
+    enhancementBlocker: null,
     padStyle: null,
     update: { current: "0.2.0", latest: "0.2.0", update_available: false, url: "", notes: "" },
     art: {},

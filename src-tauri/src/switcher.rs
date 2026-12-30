@@ -707,6 +707,12 @@ pub(crate) async fn cancel_home_guard() {
     }
 }
 
+/// The current generation. A launch that wants to act again later (reopen a tile whose nested
+/// gamescope died) compares it, so it never acts over something the user chose since.
+pub(crate) fn generation() -> u64 {
+    GUARD_EPOCH.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// `cancel_home_guard` for callers that are already on a blocking worker or their own thread
 /// (`media_play`'s blocking body, the test hook). Waits in place. NEVER call it from a
 /// synchronous Tauri command: those run on the UI thread.
@@ -1745,21 +1751,34 @@ pub(crate) enum Open {
 /// All web tiles and a plain browser tile share one browser, and Heroic starts its games that
 /// way. One that Guide froze cannot answer; after 20 s Chromium and Electron kill it and take
 /// over, so the first app was gone.
-pub(crate) fn show_if_open(id: Option<&str>, exec: &[String]) -> Open {
+///
+/// An enhanced tile (enhance.rs) is the page's window too, whatever the tile is set to now, but
+/// has a browser of its own: `wake_browser` is false when one is about to start, and opening
+/// any other page leaves it asleep.
+pub(crate) fn show_if_open(id: Option<&str>, exec: &[String], wake_browser: bool) -> Open {
     if !session_ok() { return Open::Start(Vec::new()); }
     let same = same_program(exec);
     let url = page_of(exec);
+    // The session sees only its gamescope's window, so go by the address it was started with.
+    let enhanced = url.and_then(|url| crate::watchdog::live_apps().into_iter()
+        .find(|a| page_of(&a.exec) == Some(url) && crate::enhance::is_enhanced(a.group)));
     let name = url.and_then(web_app_instance);
     let (sure, pages) = {
         let mut pages = crate::sync::lock_or_recover(&PAGES, "switcher.PAGES");
         if url.is_some() && same.is_empty() { pages.clear(); } // a new browser has none of them
-        let sure = name.as_deref().zip(url).is_some_and(|(n, u)| note_page(&mut pages, n, u));
-        (sure, pages.clone())
+        let mut noted = pages.clone();
+        let sure = name.as_deref().zip(url).is_some_and(|(n, u)| note_page(&mut noted, n, u));
+        // An enhanced page, open or about to start, is not in the shared browser.
+        if wake_browser && enhanced.is_none() { pages.clone_from(&noted); }
+        (sure, noted)
     };
-    if same.is_empty() { return Open::Start(Vec::new()); }
+    if same.is_empty() && enhanced.is_none() { return Open::Start(Vec::new()); }
     // Waits for a Guide press still being carried out: it may be about to freeze the app.
     let transition = deliberate();
     let found = with_x11(|conn, root| {
+        if let Some(w) = enhanced.as_ref().and_then(|a| Some((a.group, *app_windows(conn, root, a.group).first()?))) {
+            return Some(w);
+        }
         same.iter().filter(|a| may_have_tile(a, id, exec)).find_map(|a| {
             let wins = app_windows(conn, root, a.group);
             if url.is_some() {
@@ -1776,6 +1795,7 @@ pub(crate) fn show_if_open(id: Option<&str>, exec: &[String]) -> Open {
         tracing::info!("switcher: {} is already open; showing it", id.unwrap_or("the page"));
         return Open::Shown;
     }
+    if !wake_browser { return Open::Start(Vec::new()); }
     Open::Start(thaw_hidden(&same.iter().map(|a| a.group).collect::<Vec<_>>()))
 }
 
@@ -2566,7 +2586,7 @@ mod tests {
     fn a_plain_browser_tile_is_looked_for_in_what_a_web_tile_started() {
         let app = |id: &str, exec: &[&str]| crate::watchdog::LiveApp {
             group: 1, name: "a".into(), id: Some(id.into()), starttime: 0, game: false,
-            survivors: Vec::new(), exec: argv(exec),
+            survivors: Vec::new(), exec: argv(exec), closing: false,
         };
         let may = |a, id, exec: &[&str]| super::may_have_tile(a, Some(id), &argv(exec));
         let netflix = app("netflix#3", &["brave", "--app=https://a.b"]);
