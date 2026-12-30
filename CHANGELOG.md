@@ -479,6 +479,23 @@ All notable changes to OmniDeck are documented here. Format follows
 - **Subtitle files next to a film are there in mpv.** Only the subtitles inside the video file were
   offered; an `.srt`, `.ass` or `.vtt` beside it was missing. They are in mpv's subtitle list now,
   with their name and language, and the one your Jellyfin settings ask for is switched on.
+- **Interpolation (`F4`) and denoise (`F3`) work again with mpv 0.42 on Arch.** mpv found
+  VapourSynth through a link, VapourSynth did not recognise itself under that path, and every filter
+  failed. OmniDeck names the real file to every mpv it starts.
+- **Smooth interpolation (`F4`) can keep up with 1440p and 4K films.** At 4K it needed almost twice
+  the time there is, so the film stuttered. It now does less work per picture there and aims for a rate
+  the CPU can hold, 72 Hz on a 144 Hz display. Where not even twice the film's rate is possible, the
+  film plays as it is. Up to 1080p nothing changes.
+- **Skipping while interpolating goes on at once, in sync.** With `smooth` and `ultra` the picture
+  stood still after a skip, for up to 4 seconds, longer at 4K. With `ai`, a jump to an exact place (a
+  click on the seek bar, a chapter) left the picture seconds ahead of the sound.
+- **No black flash any more** after `F4` or a skip with `smooth` and `ultra`: the first two pictures
+  were black each time.
+- **Denoise and interpolation together keep the sound.** With both on (`F3` and `F4`) picture and sound
+  drifted apart, by up to a second a minute. The same happened, more strongly, in videos whose picture
+  rate changes, like many from phones.
+- **A video with very few pictures per second no longer ends the player** when interpolation is
+  switched on for it on a fast display.
 - **A media library that fails to open says why**, not just "Media library".
 - **Media library browsing keeps your place**: Back returns to the row you opened (it went to the
   top), a folder that answers late no longer pulls you back into it after Back or reopens over a

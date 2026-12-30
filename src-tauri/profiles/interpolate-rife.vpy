@@ -135,6 +135,9 @@ def blockfps(clip):
     target_num, target_den = (int(round(dfps * 1000)), 1000) if dfps > 30 else (60, 1)
     if source > 59:
         return clip, None
+    # as in interpolate-basic.vpy: mpv aborts when one source frame becomes about 17 or more
+    while source and target_num / target_den > 16 * source:
+        target_den *= 2
     w, h = clip.width // 4 * 4, clip.height // 4 * 4
     if (w, h) != (clip.width, clip.height):
         clip = core.resize.Bicubic(clip, width=w, height=h)
