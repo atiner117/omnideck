@@ -241,6 +241,10 @@ test("Down and A close an app in the overview, without Select on the pad", async
   await expect(page.locator('[data-deck-close="1"]')).toBeFocused();
   await expect(page.locator(".deck-x.sel")).toHaveCount(1);
   await expect(page.locator(".deck-card.sel")).toHaveCount(0); // only one thing is lit: what A does
+  // It says which app, or "Close" reads as closing this menu.
+  await expect(page.locator(".deck-x.sel")).toHaveText("Close ELDEN RING");
+  await expect(page.locator(".deck-card.closing")).toContainText("ELDEN RING");
+  await expect(page.locator(".deck-hint")).toContainText("close ELDEN RING");
   await press("DPadUp"); // back to the card
   await expect(page.locator('[data-deck="1"]')).toBeFocused();
   await press("DPadDown");

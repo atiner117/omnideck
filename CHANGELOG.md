@@ -450,7 +450,8 @@ All notable changes to OmniDeck are documented here. Format follows
 
 ### Fixed
 - **Closing a game from the couch.** In the overview, Down selects the Close under a card and the
-  bottom button presses it; before, only Select/Create closed, which not every pad or stream sends.
+  bottom button presses it. It is part of the card and names its app ("Close ELDEN RING"), and turns
+  the card red while it is selected; before, only Select/Create closed, which not every pad or stream sends.
   Close no longer has a ✕ on it, the PlayStation button that opens the card. On the Now Playing
   card the ✕ now closes ("Close & return", also for a Steam game) and an arrow hides the card: the
   ✕ only hid it, and the game stayed open behind Home.
