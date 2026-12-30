@@ -186,6 +186,12 @@ pub async fn launch_library_game(
     blocking(move || launch_library_game_now(app, id, name, launch_id)).await?
 }
 
+/// Is the Lutris or Heroic game with this mark running (then it is in front now), or still
+/// starting? Its launcher would start it a second time.
+fn already_there(marker: &watchdog::GameMarker, launch_id: Option<&str>) -> bool {
+    crate::switcher::show_library_game(&marker.processes()) || crate::switcher::tile_is_starting(launch_id)
+}
+
 fn launch_library_game_now(
     app: tauri::AppHandle,
     id: String,
@@ -201,6 +207,12 @@ fn launch_library_game_now(
     match game.launch {
         library::LaunchSpec::Steam { appid } => launch_game_now(app, appid, Some(name), launch_id),
         library::LaunchSpec::Command { argv, marker } => {
+            // Running behind Home: its tile brings it back, like the tile of any open app.
+            if marker.as_ref().is_some_and(|m| already_there(m, launch_id.as_deref())) {
+                tracing::info!("launch_library_game: '{name}' is running or starting already");
+                end_repeat_card(app, launch_id);
+                return Ok(());
+            }
             // Only a launch that will be HANDED OFF needs following; a cold launcher stays the
             // game's parent inside our process group, which the watchdog already owns.
             let handoff = marker.filter(|m| m.launcher_running());
@@ -758,7 +770,21 @@ pub(crate) fn launch_command_blocking(app: tauri::AppHandle, exec: Vec<String>, 
     launch_command_now(app, exec, name, id)
 }
 
+/// The appid of the Steam game that `exec` starts, if that is all it does. Not a "non-Steam game":
+/// its number is longer, and Steam's launch wrapper does not carry it.
+fn steam_game_in(exec: &[String]) -> Option<&str> {
+    let [cmd, uri] = exec else { return None };
+    let appid = uri.strip_prefix("steam://rungameid/")?;
+    (cmd.rsplit('/').next() == Some("steam") && valid_appid(appid)).then_some(appid)
+}
+
 fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<String>, id: Option<String>) -> Result<(), String> {
+    // A hand-made tile for a Lutris or Heroic game: the same game the import would start.
+    let marker = library::marker_of(&exec);
+    if marker.as_ref().is_some_and(|m| already_there(m, id.as_deref())) {
+        end_repeat_card(app, id);
+        return Ok(());
+    }
     let mut exec = exec;
     // Per-tile `[launch_overrides]` (config.rs): extra argv is appended BEFORE the BROWSER
     // token is processed, so override args on a browser tile go through the same URL-only
@@ -770,6 +796,14 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
     let game = id.as_deref().and_then(|i| i.split('#').next()).is_some_and(|tile| {
         cfg.as_ref().is_some_and(|c| c.apps.iter().any(|a| a.id == tile && apps::is_game_tile(a, apps::catalog)))
     });
+    // A hand-made tile for a Steam game: that game, as if it came from the library.
+    if let Some(appid) = steam_game_in(&exec).filter(|_| overrides.is_none()).map(str::to_string) {
+        if crate::switcher::show_steam_game(&appid) {
+            end_repeat_card(app, id);
+            return Ok(());
+        }
+        return launch_game_now(app, appid, name, id);
+    }
     if let Some(ov) = &overrides {
         exec.extend(ov.args.iter().cloned());
         if !ov.args.is_empty() || !ov.env.is_empty() {
@@ -817,7 +851,8 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
             }
         }
     }
-    spawn_tracked(app, exec, overrides.as_ref(), name.unwrap_or_default(), id, None, game)
+    let handoff = marker.filter(|m| m.launcher_running());
+    spawn_tracked(app, exec, overrides.as_ref(), name.unwrap_or_default(), id, handoff, game)
 }
 
 /// Spawn `exec` as its own process-group leader and hand it to the watchdog. `name` empty →
@@ -1024,6 +1059,23 @@ pub fn get_sleep_timer() -> Option<crate::sleep_timer::SleepTimerStatus> {
 #[cfg(test)]
 mod tests {
     use super::{for_ipc, is_safe_browser_arg, mpv_start_flag, spawn_error, valid_backup_path};
+
+    #[test]
+    fn a_tile_of_ones_own_for_a_steam_game_is_that_game() {
+        let of = |exec: &[&str]| super::steam_game_in(&exec.iter().map(|a| a.to_string()).collect::<Vec<_>>()).map(str::to_string);
+        assert_eq!(of(&["steam", "steam://rungameid/570"]).as_deref(), Some("570"));
+        assert_eq!(of(&["/usr/bin/steam", "steam://rungameid/570"]).as_deref(), Some("570"));
+        for other in [
+            &["steam"][..],
+            &["steam", "steam://open/bigpicture"],
+            &["steam", "-silent", "steam://rungameid/570"],
+            &["steam", "steam://rungameid/570/../open"],
+            &["steam", "steam://rungameid/9876543210987654321"], // a non-Steam game
+            &["xdg-open", "steam://rungameid/570"],
+        ] {
+            assert_eq!(of(other), None, "{other:?}");
+        }
+    }
 
     /// Nothing secret crosses IPC: tokens, the PIN hash and the SteamGridDB key are masked,
     /// and the UI gets presence flags instead.

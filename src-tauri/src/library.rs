@@ -212,6 +212,29 @@ pub fn dedupe_against_apps(games: &mut Vec<Game>, apps: &[crate::apps::App]) {
     });
 }
 
+/// The mark on the processes of the game that a hand-made tile starts, if one of its arguments is
+/// the Lutris or Heroic address of an installed game.
+pub fn marker_of(exec: &[String]) -> Option<crate::watchdog::GameMarker> {
+    let has = |scheme: &str| exec.iter().any(|a| a.starts_with(scheme));
+    let games = if has("lutris:") {
+        crate::lutris::scan().games
+    } else if has("heroic://") {
+        crate::heroic::scan()
+    } else {
+        return None;
+    };
+    marker_among(games, exec)
+}
+
+fn marker_among(games: Vec<Game>, exec: &[String]) -> Option<crate::watchdog::GameMarker> {
+    let flatpak = |argv: &[String]| argv.first().is_some_and(|cmd| cmd.rsplit('/').next() == Some("flatpak"));
+    games.into_iter().find_map(|g| match g.launch {
+        LaunchSpec::Command { argv, marker }
+            if flatpak(&argv) == flatpak(exec) && g.aliases.iter().any(|a| exec.contains(a)) => marker,
+        _ => None,
+    })
+}
+
 fn scan_steam() -> Library {
     // One scan at a time: a folder that is still being read when the next one starts hangs.
     static SCANNING: Mutex<()> = Mutex::new(());
@@ -534,6 +557,29 @@ mod tests {
 
     /// Favorites and recents have stored `steam:<appid>` for a long time — the generic id
     /// must produce exactly that.
+    /// A tile the user made for a game the import knows starts, follows and finds the same game.
+    #[test]
+    fn a_hand_made_tile_has_the_mark_of_its_game() {
+        let mark = |v: &str| crate::watchdog::GameMarker::new(&["lutris"], vec![("GAME_NAME".into(), Some(v.into()))]);
+        let game = |argv: &[&str], uri: &str, name: &str| {
+            let mut g = steam("1");
+            g.launch = LaunchSpec::Command { argv: argv.iter().map(|a| a.to_string()).collect(), marker: Some(mark(name)) };
+            g.aliases = vec![uri.into()];
+            g
+        };
+        let of = |exec: &[&str]| {
+            let games = vec![
+                game(&["lutris"], "lutris:rungameid/5", "native"),
+                game(&["flatpak", "run"], "lutris:rungameid/5", "flatpak"),
+            ];
+            marker_among(games, &exec.iter().map(|a| a.to_string()).collect::<Vec<_>>())
+        };
+        assert_eq!(of(&["/usr/bin/lutris", "lutris:rungameid/5"]), Some(mark("native")));
+        assert_eq!(of(&["flatpak", "run", "net.lutris.Lutris", "lutris:rungameid/5"]), Some(mark("flatpak")));
+        assert_eq!(of(&["lutris", "lutris:rungameid/50"]), None);
+        assert_eq!(marker_of(&["brave".into(), "https://example.org".into()]), None);
+    }
+
     #[test]
     fn steam_tile_ids_are_unchanged() {
         assert_eq!(tile_id(GameSource::Steam, "1245620"), "steam:1245620");
