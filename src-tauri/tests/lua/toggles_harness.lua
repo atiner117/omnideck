@@ -132,6 +132,7 @@ local function install_mock()
   function mp.osd_message(m) W.osd[#W.osd + 1] = m end
   function mp.enable_messages() end
   function mp.register_event(n, f) W.handlers[n] = W.handlers[n] or {}; table.insert(W.handlers[n], f) end
+  function mp.add_hook(n, _, f) W.handlers[n] = W.handlers[n] or {}; table.insert(W.handlers[n], f) end
   function mp.observe_property(n, _, f) W.observers[n] = f end
   function mp.add_key_binding(k, _, f) W.keys[k] = f end
   function mp.register_script_message(n, f) W.msgs[n] = f end
@@ -203,6 +204,14 @@ local function start(opts)
   W = new_world(opts)
   install_mock()
   dofile(SCRIPT)
+  -- mpv opens the file, runs the hook with no track selected and no rate known, and then plays
+  local tracks, fps = W.props["track-list"], W.props["container-fps"]
+  local bare = {}
+  for i, t in ipairs(tracks) do bare[i] = {}; for k, v in pairs(t) do bare[i][k] = v end; bare[i].selected = false; bare[i]["demux-fps"] = fps end
+  W.props["track-list"], W.props["container-fps"] = bare, nil
+  fire("on_preloaded")
+  W.filters_at_start = #W.vf
+  W.props["track-list"], W.props["container-fps"] = tracks, fps
   fire("file-loaded")
   advance(1.0)
   return W
@@ -615,6 +624,7 @@ scenario("the next episode starts with what was on in the one before", function(
                  ["omnideck-upscale"] = s.upscale, ["omnideck-deband"] = yes(s.deband) }
   start({ props = { ["script-opts"] = opts } })
   check(chain() == "interpolate-basic" and labels():find("omnidn", 1, true) ~= nil, "interpolation and denoise run: " .. labels())
+  check(W.filters_at_start == 3 and #W.vf == 3, "from the first picture on, got " .. W.filters_at_start)
   check(W.props.panscan == 1.0 and W.props.deband == false, "so do the other two")
   check(table.concat(W.osd, "|"):find("As before: interpolation smooth, denoise, fill the screen, no tone smoothing", 1, true) ~= nil,
         "and it says so: " .. table.concat(W.osd, "|"))
@@ -623,6 +633,9 @@ scenario("the next episode starts with what was on in the one before", function(
 
   start({ props = { ["script-opts"] = { ["omnideck-interp"] = "ai" } } })
   check(chain() == "interpolate-rife" and state().interp == "ai", "ai goes through its checks, got " .. chain())
+  local adds = 0
+  for _, op in ipairs(W.ops) do if op:find("interpolate-rife", 1, true) then adds = adds + 1 end end
+  check(W.filters_at_start == 2 and adds == 1, "ai is put in once, got " .. adds)
   start({ props = { ["script-opts"] = { ["omnideck-interp"] = "off", ["omnideck-denoise"] = "no", ["omnideck-upscale"] = "gone" } } })
   check(chain() == "none" and #W.osd == 0, "nothing on, nothing said")
 end)

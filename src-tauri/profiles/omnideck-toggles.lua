@@ -218,12 +218,20 @@ local function display_size()
 end
 -- Source size. At file-loaded `video-params` still describes the PREVIOUS file (it is only set
 -- after the first decoded frame), so the selected video track's demuxer size comes first.
-local function source_size()
+-- In `take_over` no track is selected yet: then it is the first one.
+local function video_track()
+  local first
   for _, t in ipairs(mp.get_property_native("track-list", {})) do
-    if t.type == "video" and t.selected and (t["demux-w"] or 0) > 0 and (t["demux-h"] or 0) > 0 then
-      return t["demux-w"], t["demux-h"]
+    if t.type == "video" and (t["demux-w"] or 0) > 0 and (t["demux-h"] or 0) > 0 then
+      if t.selected then return t end
+      first = first or t
     end
   end
+  return first
+end
+local function source_size()
+  local t = video_track()
+  if t then return t["demux-w"], t["demux-h"] end
   local w, h = mp.get_property_number("video-params/w"), mp.get_property_number("video-params/h")
   if w and h and w > 0 and h > 0 then return w, h end
   return 1920, 1080
@@ -285,7 +293,7 @@ end
 -- .vpy still makes the real decision.
 local function gpu_target_possible()
   if ai_force_hz then return true end
-  local src = mp.get_property_number("container-fps", 0) or 0
+  local src = mp.get_property_number("container-fps") or (video_track() or {})["demux-fps"] or 0
   if src <= 1 or src >= 59 then return false end
   local hz = display_hz()
   local cap = hz <= 144.5 and hz or hz / 2
@@ -769,9 +777,13 @@ end)
 
 -- What was on in the episode before, from OmniDeck as script-opts (`omnideck-interp=smooth`,
 -- `omnideck-denoise=yes`, …). In an mpv.conf of your own they are what every film starts with. Once,
--- for the first file: from then on the keys decide.
+-- for the first file: from then on the keys decide. In a hook, because mpv waits for that: from
+-- "file-loaded" the filter came after the first picture, and one start in four stood still for 10 s
+-- (the picture output did not come back from the change of format so early).
 local before = mp.get_property_native("script-opts", {})
+local taken = false
 local function take_over()
+  if not before then return end
   local function opt(k) return type(before) == "table" and before["omnideck-" .. k] or nil end
   local said = {}
   for i, q in ipairs(INTERP) do
@@ -794,8 +806,10 @@ local function take_over()
   before = nil
   if #said == 0 then return end
   osd("As before: " .. table.concat(said, ", "), 3)
+  taken = true
   if interp ~= OFF or denoise then set_eff(interp); rebuild_vf("enter") else publish() end
 end
+mp.add_hook("on_preloaded", 50, take_over)
 
 -- A new file with ai SELECTED tries ai again, whatever the last file fell back to (the preflight
 -- and the .vpy decide afresh: class, VRAM and rate can differ). Other modes keep the vf chain mpv
@@ -803,8 +817,8 @@ end
 mp.register_event("file-loaded", function()
   steps_this_file = 0
   rate_mark = mp.get_time()
-  if before then take_over()
-  elseif interp == AI then set_eff(AI); rebuild_vf("enter") end
+  if interp == AI and not taken then set_eff(AI); rebuild_vf("enter") end
+  taken = false
   reapply_scale()
 end)
 mp.register_event("shutdown", function()
