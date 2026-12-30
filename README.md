@@ -198,6 +198,8 @@ bun run tauri build --no-bundle    # release binary -> src-tauri/target/release/
 | Open recent-app task overview (session) | `Ctrl+Alt+Insert` | Guide (hold ≥ 0.8 s) |
 | Close all OmniDeck-launched apps (explicit emergency chord) | `Ctrl+Alt+End` | — |
 
+The hints on screen use the button names of the controller you last used.
+
 Power (Exit / Suspend / Restart / Shut down) is in the **⏻** menu in the top bar.
 For **OmniDeck-launched** apps, Guide reads controller hardware directly and the keyboard
 chords are session-wide X grabs. The switcher hides apps instead of killing them: audible apps

@@ -11,6 +11,7 @@
      markers and frame are fully visible on their panel. -->
 <script lang="ts">
   import { dialogFocus } from "../dialog";
+  import { pad } from "../pad.svelte";
 
   let {
     pct: initial = 0,
@@ -83,7 +84,7 @@
       <button class="cbtn save" onclick={confirm}>Save</button>
       <button class="cbtn" onclick={cancel}>Cancel</button>
     </div>
-    <p class="hint"><b>▲▶</b> grow · <b>▼◀</b> shrink · <b>Enter/✕</b> save · <b>Esc/◯</b> cancel</p>
+    <p class="hint"><b>▲▶</b> grow · <b>▼◀</b> shrink · <b>Enter/{pad.hints.south}</b> save · <b>Esc/{pad.hints.east}</b> cancel</p>
   </div>
 </div>
 

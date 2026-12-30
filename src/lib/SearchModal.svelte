@@ -6,6 +6,7 @@
 <script lang="ts">
   import { pointerMoved } from "./pointer";
   import Modal from "./Modal.svelte";
+  import { pad } from "./pad.svelte";
   import { OSK_FLAT } from "./osk";
   import type { Tile } from "./tiles";
 
@@ -67,5 +68,5 @@
         onmousemove={(e) => pointerMoved(e) && onoskfocus(i)} onclick={() => { onoskfocus(i); onoskpress(k); }}>{k}</button>
     {/each}
   </div>
-  <p class="phint">keyboard: type · ↑↓ select · Enter open — controller: D-pad + ✕ to type · bumpers pick result · ⏎ go · ◯ clear/close</p>
+  <p class="phint">keyboard: type · ↑↓ select · Enter open — controller: D-pad + {pad.hints.south} to type · bumpers pick result · ⏎ go · {pad.hints.east} clear/close</p>
 </Modal>

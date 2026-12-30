@@ -7,6 +7,12 @@ All notable changes to OmniDeck are documented here. Format follows
 ## [Unreleased] — 0.2.0
 
 ### Added
+- **Button hints follow the controller in use**: a PlayStation pad shows ✕ ◯ □ △, an Xbox or
+  Steam pad and any unknown one A B X Y, a Nintendo pad the letter printed at that position
+  (bottom is B, right is A). The names of the shoulder and middle buttons follow too. Picking up
+  another pad switches the hints at once; plugging one in does so only while no other is in use.
+  Steam Input's copy of a real pad and the phone remote never change them. What a button does is
+  unchanged.
 - **Waves on a plain background only** (`live_wallpaper = "waves-plain"`, Settings → Live
   wallpaper): the wave fades out and stops wherever a custom background image, game art or an
   app's color background is shown. "Waves" still hides it behind game art only.
