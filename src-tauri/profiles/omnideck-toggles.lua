@@ -42,15 +42,18 @@
 -- the F5 cycle. Each one is skipped for a cheaper one when it would exceed the GPU budget at the
 -- current output frame rate; that is re-checked whenever the rate changes (F4, a fallback, a file).
 --
--- Seeks: mpv starts the VapourSynth script anew on every seek. An interpolation script counts pictures
--- at a fixed rate, so it must get every one of them. In an exact seek (a click on the seek bar, a
--- chapter) mpv lets the decoder skip pictures before the target, and from then on the picture was
--- seconds ahead of the sound (measured: 1.7 to 3.4 s). So hr-seek-framedrop is off while an
--- interpolation entry is in the chain. The price: an exact seek works through every picture since the
--- last keyframe, about a second at 1080p, up to several at 4K. Until 2026-12 the script rebuilt the
--- filter after every seek instead: in sync as well, but the picture stood still for up to 4 s (9 s at
--- 4K) after a plain skip, because removing the filter lost the pictures it held and mpv went back a
--- keyframe to get them again.
+-- Sync: the interpolation scripts count pictures at the rate the file declares. So mpv's `fps` filter
+-- (@omnirate) always comes first and gives them exactly that: it repeats a picture that is missing and
+-- drops one too many. Without it the picture leaves the sound (measured)
+--   * by 1.7 to 3.4 s after an exact seek (a click on the seek bar, a chapter), because mpv then lets
+--     the decoder skip pictures before the target;
+--   * more and more in a file whose rate changes (phone videos, some anime): 10 s after 40 s of 30p in
+--     a 24p file;
+--   * with denoise on as well, by 0.4 to 1 s a minute in any Matroska file: its times are whole
+--     milliseconds, denoise passes each picture's length on as the rate, and 24 fps became 23.8 or 24.4.
+-- Until 2026-12 the script rebuilt the filter after every seek instead. That cured the seeks, but the
+-- picture stood still for up to 4 s (9 s at 4K) after a plain skip: removing the filter lost the
+-- pictures it held, and mpv went back a keyframe to get them again.
 
 local mp = require "mp"
 local utils = require "mp.utils"
@@ -123,7 +126,6 @@ local recovering, guard_held = false, false
 local ignore_option_errors_until = 0
 local swap_marker, swap_marker_until, swap_count = nil, 0, 0 -- see remove_failed
 local seek_epoch = nil
-local framedrop_before = nil   -- the user's hr-seek-framedrop while ours is set (see Seeks above)
 local vram_cache, status_shown_at = nil, -1e9
 
 -- Optional host tools, looked up once on PATH; every use is skipped cleanly when absent.
@@ -161,18 +163,9 @@ end
 
 local function osd(msg, secs) mp.osd_message(msg, secs or 1.6) end
 local function mark_rate() rate_mark = mp.get_time() end
-local function keep_every_frame(on)
-  if on and not framedrop_before then
-    framedrop_before = mp.get_property("hr-seek-framedrop") or "yes"
-    mp.set_property("hr-seek-framedrop", "no")
-  elseif not on and framedrop_before then
-    mp.set_property("hr-seek-framedrop", framedrop_before)
-    framedrop_before = nil
-  end
-end
 -- Remove a labeled vf entry only when it is present (a failed filter may already be gone).
 local function remove(label)
-  if label == "omniinterp" then keep_every_frame(false) end
+  if label == "omniinterp" then remove("omnirate") end
   for _, vf in ipairs(mp.get_property_native("vf", {})) do
     if vf.label == label then mark_rate(); mp.commandv("vf", "remove", "@" .. label); return end
   end
@@ -510,22 +503,25 @@ local function start_status_poll(epoch, announce)
   cur.poll = poll
 end
 
+-- See Sync above. A file that declares no rate gets the one the scripts assume then.
+local RATE = "@omnirate:lavfi=[fps='if(gt(source_fps,1),source_fps,24000/1001)']"
+local DENOISE = "@omnidn:vapoursynth=" .. VPY .. "/denoise.vpy"
 local function append_interp_entry(file, ud)
   mark_rate()
-  keep_every_frame(true)
-  local entry = "@omniinterp:vapoursynth=file=" .. file
+  -- `add`, not `append`: only that takes several at once, and each change of the chain costs a hitch
+  local entry = RATE .. (denoise and "," .. DENOISE or "") .. ",@omniinterp:vapoursynth=file=" .. file
   -- user-data is a newer vf_vapoursynth option; an mpv without it fails the append, so retry (the
   -- .vpy then just skips the display-size downscale and the engine/target hints). The rejected
   -- option's error lines are not a filter fault.
   if ud and ud ~= "" then
-    if not mp.commandv("vf", "append", entry .. ":user-data=" .. ud) then
+    if not mp.commandv("vf", "add", entry .. ":user-data=" .. ud) then
       ignore_option_errors_until = mp.get_time() + 1.0
       ud = ""
-      mp.commandv("vf", "append", entry)
+      mp.commandv("vf", "add", entry)
     end
   else
     ud = nil
-    mp.commandv("vf", "append", entry)
+    mp.commandv("vf", "add", entry)
   end
   cur.ud, cur.epoch, cur.status = ud, os.time(), nil
   wd.start, wd.samples = mp.get_time(), {}
@@ -535,7 +531,7 @@ local function append_interp_entry(file, ud)
 end
 
 -- ctx: "enter" (F4 / new file: run the preflight), "step" (watchdog: keep the engine),
--- "fallback". Appends the entry for the RUNNING mode (eff).
+-- "fallback". Appends the entry for the RUNNING mode (eff), with the even rate and denoise before it.
 local function append_interp(ctx)
   local q = INTERP[eff]
   if not q.file then cur.ud, cur.status = nil, nil; publish(); return end
@@ -570,10 +566,8 @@ function rebuild_vf(ctx)
   remove("omnidn")
   remove("omniinterp")
   mark_rate()
-  if denoise then
-    mp.commandv("vf", "append", "@omnidn:vapoursynth=" .. VPY .. "/denoise.vpy")
-  end
   append_interp(ctx or "enter")
+  if denoise and not INTERP[eff].file then mp.commandv("vf", "append", DENOISE) end
   reapply_scale()
 end
 

@@ -163,7 +163,11 @@ local function install_mock()
       W.vf = n
     else
       if W.reject_ud and a:find("user-data", 1, true) then return nil, "error" end
-      W.vf[#W.vf + 1] = { label = a:match("^@([^:]+):"), file = file_of(a), ud = ud_of(a), arg = a }
+      -- `vf add` may bring several entries at once; mpv refuses that to `append`
+      if op == "append" and a:find(",@", 1, true) then return nil, "error" end
+      for one in (a:gsub(",@", "\n@") .. "\n"):gmatch("(.-)\n") do
+        W.vf[#W.vf + 1] = { label = one:match("^@([^:]+):"), file = file_of(one), ud = ud_of(one), arg = one }
+      end
     end
     vf_changed()
     return true
@@ -207,6 +211,11 @@ local function state() return W.props["user-data/omnideck-toggles"] or {} end
 local function chain()
   for _, e in ipairs(W.vf) do if e.label == "omniinterp" then return e.file:match("([%w%-]+)%.vpy$") end end
   return "none"
+end
+local function labels()
+  local l = {}
+  for _, e in ipairs(W.vf) do l[#l + 1] = e.label end
+  return table.concat(l, " ")
 end
 local function key(k) W.keys[k](); advance(1.5) end
 local function user_seek(delta)
@@ -344,32 +353,24 @@ scenario("watchdog: too slow at k=2 -> smooth (CPU script), F4 -> ultra", functi
   check(state().interp == "ultra", "then ultra")
 end)
 
-scenario("a seek leaves the filter alone, and the decoder skips no pictures while one is there", function()
-  start({ props = { ["hr-seek-framedrop"] = "yes" } })
-  local function drop() return W.props["hr-seek-framedrop"] end
+scenario("every interpolation gets an even picture rate, and a seek leaves the filters alone", function()
+  start()
+  key("F3")
+  check(labels() == "omnidn", "denoise alone needs none, got " .. labels())
   for _, want in ipairs({ "smooth", "ai", "ultra" }) do
     key("F4")
-    check(state().active == want and drop() == "no", want .. ": every picture, got " .. tostring(drop()))
+    check(state().active == want and labels() == "omnirate omnidn omniinterp", want .. ": the rate first, got " .. labels())
     advance(3); W.ops = {}
     user_seek(10); advance(0.3); user_seek(10); advance(3)
     set_pause(true); user_seek(-20); advance(1); set_pause(false); advance(3)
     check(#W.ops == 0, want .. ": no vf change after seeks, got " .. table.concat(W.ops, " | "))
-    check(drop() == "no", want .. ": still every picture after seeks")
   end
   key("F4")
-  check(state().active == "off" and drop() == "yes", "off: as before, got " .. tostring(drop()))
-end)
-
-scenario("the user's own hr-seek-framedrop comes back, also when the filter failed", function()
-  start({ props = { ["hr-seek-framedrop"] = "no" } })
-  key("F4"); key("F1")
-  check(W.props["hr-seek-framedrop"] == "no", "their no stays no")
-  start({ props = { ["hr-seek-framedrop"] = "yes" } })
-  key("F4")
+  check(state().active == "off" and labels() == "omnidn", "off: gone with it, got " .. labels())
+  key("F3"); key("F4")
   fire("log-message", { prefix = "vapoursynth", level = "error", text = "Script evaluation failed" })
   advance(1)
-  check(chain() == "none" and W.props["hr-seek-framedrop"] == "yes", "failed filter: back to yes, got " ..
-        chain() .. " " .. tostring(W.props["hr-seek-framedrop"]))
+  check(labels() == "", "a failed filter takes it along, got " .. labels())
 end)
 
 scenario("user-data rejected: retried without it, the option error is not an ai fault (finding 8)", function()
@@ -556,12 +557,12 @@ scenario("a failing denoise is dropped first and interpolation keeps running", f
     key("F3")
     log_line("vapoursynth", "error", ocl); log_line("vf", "error", "Disabling filter omnidn.00 because it has failed.")
     advance(2)
-    check(#W.vf == 1 and state().active == mode, mode .. " alone is left, got " .. #W.vf .. " filters, " .. tostring(state().active))
+    check(labels() == "omnirate omniinterp" and state().active == mode, mode .. " alone is left, got " .. labels() .. ", " .. tostring(state().active))
     check(W.osd[#W.osd]:find("Denoise failed", 1, true) or count_ops("remove @omnidn") > 0, "says so")
     if mode == "ai" then
       check(state().engine == "trt", "ai's status is read again")
       fire("file-loaded"); advance(2)
-      check(#W.vf == 1 and state().active == "ai", "the next file runs ai without denoise")
+      check(labels() == "omnirate omniinterp" and state().active == "ai", "the next file runs ai without denoise")
     end
   end
   -- it was interpolation after all: the error comes back with denoise gone

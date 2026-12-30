@@ -471,10 +471,11 @@ def run(src, w, h, fps, hz):
     def analyse(s, **k): seen["overlap"] = k["overlap"]
     def sup(c, pel, sharp): seen["pel"] = pel
     ns = types.SimpleNamespace
-    core = ns(std=ns(AssumeFPS=assume), resize=ns(Bicubic=lambda c, width, height: Clip(width, height)),
+    core = ns(clear_cache=lambda: seen.update(cleared="hz" in seen), std=ns(AssumeFPS=assume), resize=ns(Bicubic=lambda c, width, height: Clip(width, height)),
               mv=ns(Super=sup, Analyse=analyse, BlockFPS=rate, FlowFPS=rate))
     sys.modules["vapoursynth"] = ns(core=core)
     exec(src, {"video_in": Clip(w, h), "container_fps": fps, "display_fps": hz})
+    assert not seen or src is rife or seen["cleared"], "mpv's black stand-ins are kept"
     return seen and (seen["hz"], seen["pel"], seen["overlap"])
 smooth, ultra, smooth8, smooth_unknown, rife = sys.argv[1:]
 # the GPU script's own CPU path, as a script of its own
@@ -542,8 +543,8 @@ sys.exit(1 if bad else 0)
 
     /// The rendered toggles script driven through a mock of mpv's Lua API
     /// (tests/lua/toggles_harness.lua): F4 cycles from the selection when ai falls back, a fallback
-    /// really swaps the chain to the CPU script, status re-read after seeks, every picture for the
-    /// filter in an exact seek, opt-in llm-guard, bounded subprocesses, size class from the demuxer.
+    /// really swaps the chain to the CPU script, status re-read after seeks, an even picture rate
+    /// for every interpolation, opt-in llm-guard, bounded subprocesses, size class from the demuxer.
     #[test]
     fn toggles_behaviour_harness() {
         let Some(lua) = interpreter(&["luajit", "lua5.1", "lua5.2", "lua5.3", "lua5.4", "lua"]) else {

@@ -448,6 +448,11 @@ All notable changes to OmniDeck are documented here. Format follows
 - **Skipping while interpolating goes on at once, in sync.** With `smooth` and `ultra` the picture
   stood still after a skip, for up to 4 seconds, longer at 4K. With `ai`, a jump to an exact place (a
   click on the seek bar, a chapter) left the picture seconds ahead of the sound.
+- **No black flash any more** after `F4` or a skip with `smooth` and `ultra`: the first two pictures
+  were black each time.
+- **Denoise and interpolation together keep the sound.** With both on (`F3` and `F4`) picture and sound
+  drifted apart, by up to a second a minute. The same happened, more strongly, in videos whose picture
+  rate changes, like many from phones.
 - **A video with very few pictures per second no longer ends the player** when interpolation is
   switched on for it on a fast display.
 - **A media library that fails to open says why**, not just "Media library".
