@@ -10,7 +10,8 @@ All notable changes to OmniDeck are documented here. Format follows
 - **On-screen keyboard inside apps** (`keyboard.rs`): L3 opens it over the app in front, for a search
   field or a login on a web page. D-pad and ✕ type, □ deletes, △ is space, L2 a capital letter,
   R2 Enter, L1/R1 move the text cursor, ◯ or L3 closes it, and the right stick keeps moving the
-  pointer. The field keeps its focus, because gamescope draws the keyboard as an overlay. Only in
+  pointer. It opens in the half of the screen without the pointer, and R3 moves it to the other
+  half. The field keeps its focus, because gamescope draws the keyboard as an overlay. Only in
   the gamescope session, and not in Steam games (Steam has its own).
 - **Waves on a plain background only** (`live_wallpaper = "waves-plain"`, Settings → Live
   wallpaper): the wave fades out and stops wherever a custom background image, game art or an
