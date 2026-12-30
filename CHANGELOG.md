@@ -419,6 +419,8 @@ All notable changes to OmniDeck are documented here. Format follows
   longer leaves arrow presses, a mouse button or the pointer running; and a press on the phone
   remote no longer starts the tile on the dashboard hidden behind the app. The phone gets an
   error for it instead.
+- **On a normal desktop a game's button presses no longer operate OmniDeck behind it.** As a
+  desktop window OmniDeck listens to the controller only while it has the focus.
 - **Imported games and films are no longer at risk of being killed about nine seconds after they
   start.** They were started from a worker thread that ends when idle, and Linux then ends every
   program that asked to go down with its parent (gamescope's launch helper does). Everything the

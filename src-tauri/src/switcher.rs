@@ -486,8 +486,17 @@ pub(crate) fn gamescope_focused_window(conn: &RustConnection, root: Window) -> O
     prop.value32().and_then(|mut v| v.next()).filter(|&w| w != 0)
 }
 
-/// True when OmniDeck's own window is the one gamescope presents — or when there is no
-/// gamescope focus property to consult (plain desktop, older gamescope). The pad→UI path
+/// On a plain desktop: does our window have the focus? Yes until it says otherwise, so where no
+/// focus events come the pad works as it always did.
+static DESKTOP_FOCUS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// The window got or lost the focus (lib.rs).
+pub fn note_focus(focused: bool) {
+    DESKTOP_FOCUS.store(focused, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// True when OmniDeck's own window is the one gamescope presents, or on a plain desktop the one
+/// with the focus (an older gamescope without the focus property: always). The pad→UI path
 /// gates on this: a Steam game is never owned (see header), so the navpad stays out of
 /// it, but without this check every press in the game was ALSO forwarded to the hidden
 /// dashboard — on the couch box (2026-09-13) each Cross in KH3 fired the focused tile
@@ -495,6 +504,9 @@ pub(crate) fn gamescope_focused_window(conn: &RustConnection, root: Window) -> O
 /// Input. Cached for 50 ms: gilrs delivers axis events at pad rate.
 pub fn omnideck_in_front() -> bool {
     use std::time::{Duration, Instant};
+    if !session_ok() {
+        return DESKTOP_FOCUS.load(std::sync::atomic::Ordering::Relaxed);
+    }
     static CACHE: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
     let mut cache = crate::sync::lock_or_recover(&CACHE, "switcher.IN_FRONT");
     if let Some((at, v)) = *cache {
@@ -2612,6 +2624,18 @@ mod tests {
             assert_eq!(ops.order, ["cover"], "{refused:?}");
             assert!(ops.restored.is_empty() && ops.kept.is_empty() && ops.recorded == 0);
         }
+    }
+
+    /// A desktop window hears the pad only while it has the focus: in a game started from it, every
+    /// press also moved the dashboard behind the game, and South started the tile again.
+    #[test]
+    fn on_a_desktop_the_pad_follows_the_focus() {
+        if session_ok() { return; } // gamescope answers there
+        assert!(omnideck_in_front(), "without any word from the window it counts as in front");
+        note_focus(false);
+        assert!(!omnideck_in_front());
+        note_focus(true);
+        assert!(omnideck_in_front());
     }
 
     /// Which windows are a Steam game's: stamped with its appid, or a process below Steam's

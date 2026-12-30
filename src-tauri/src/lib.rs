@@ -199,10 +199,16 @@ pub fn run() {
             // However the process ends (Quit button, window close, session teardown):
             // switcher-frozen app groups must not outlive us — SIGTERM can't wake a
             // SIGSTOPped process, so exiting without a CONT strands them stopped forever.
-            if let tauri::RunEvent::Exit = event {
-                switcher::resume_stopped_groups();
-                // Hand VRR back if we turned it off (a no-op otherwise).
-                power_save::restore_on_exit();
+            match event {
+                tauri::RunEvent::Exit => {
+                    switcher::resume_stopped_groups();
+                    // Hand VRR back if we turned it off (a no-op otherwise).
+                    power_save::restore_on_exit();
+                }
+                tauri::RunEvent::WindowEvent { event: tauri::WindowEvent::Focused(focused), .. } => {
+                    switcher::note_focus(focused);
+                }
+                _ => {}
             }
         })
 }
