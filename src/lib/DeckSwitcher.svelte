@@ -1,7 +1,7 @@
 <!-- Controller task overview: Home is always first; app cards preserve the backend's MRU order.
      The page owns keyboard/gamepad routing and all IPC. -->
 <script lang="ts">
-  import type { LiveApp } from "./backend";
+  import { cardKey, type LiveApp } from "./backend";
   import { pad } from "./pad.svelte";
 
   let {
@@ -53,7 +53,7 @@
         <span class="deck-name">Home</span>
       </button>
     </div>
-    {#each apps as a, i (a.group)}
+    {#each apps as a, i (cardKey(a))}
       <div class="deck-card" class:sel={i + 1 === focus && !onClose} class:closing={i + 1 === focus && onClose}>
         <button class="deck-open" data-deck={i + 1} aria-label="Open {a.name}" aria-current={i + 1 === focus ? "true" : undefined}
           onclick={() => onselect(i + 1)} onmouseenter={() => onfocus(i + 1)}

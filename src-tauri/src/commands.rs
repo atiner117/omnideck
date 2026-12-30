@@ -709,21 +709,25 @@ fn known_group(group: u32) -> Result<(), String> {
     }
 }
 
+fn of_window(window: Option<u32>) -> String {
+    window.map(|w| format!(", window {w:#x}")).unwrap_or_default()
+}
+
 /// Bring one app group to the front (deck card selected).
 #[tauri::command]
-pub async fn deck_show(group: u32) -> Result<(), String> {
-    tracing::info!("overview: opening app {group}");
+pub async fn deck_show(group: u32, window: Option<u32>) -> Result<(), String> {
+    tracing::info!("overview: opening app {group}{}", of_window(window));
     known_group(group)?;
-    let ok = blocking(move || crate::switcher::show_group(group)).await.unwrap_or(false);
+    let ok = blocking(move || crate::switcher::show_card(group, window)).await.unwrap_or(false);
     if ok { Ok(()) } else { Err("could not show that app".into()) }
 }
 
 /// Close one app group (deck card's close affordance / Select).
 #[tauri::command]
-pub async fn deck_close(group: u32) -> Result<(), String> {
-    tracing::info!("overview: closing app {group}");
+pub async fn deck_close(group: u32, window: Option<u32>) -> Result<(), String> {
+    tracing::info!("overview: closing app {group}{}", of_window(window));
     known_group(group)?;
-    let ok = blocking(move || watchdog::close_group(group)).await.unwrap_or(false);
+    let ok = blocking(move || crate::switcher::close_card(group, window)).await.unwrap_or(false);
     if ok { Ok(()) } else { Err("could not close that app".into()) }
 }
 
@@ -1017,10 +1021,21 @@ fn spawn_new(
 ) -> Result<u32, String> {
     let command = build_command(&exec, overrides)?;
     let cmd = &exec[0]; // build_command refuses an empty argv
-    let child = crate::proc::spawn_lasting(command).map_err(|e| spawn_error(cmd, &e))?;
     let name = if name.is_empty() { cmd.clone() } else { name };
+    // Before the start: it can hand over to a running browser and exit at once.
+    let web = crate::switcher::note_web_tile(id.as_deref(), &name, &exec);
+    let child = crate::proc::spawn_lasting(command).map_err(|e| {
+        if web { crate::switcher::forget_web_tile(id.as_deref()); }
+        spawn_error(cmd, &e)
+    })?;
     let group = child.id();
+    let followed = web.then(|| (app.clone(), id.clone(), exec.clone()));
     watchdog::watch_child(app, child, exec, name, id, handoff, game, None);
+    if let Some((app, id, exec)) = followed {
+        crate::switcher::follow_web_tile(id.clone(), group, exec, move || {
+            if let Some(id) = id { let _ = tauri::Emitter::emit(&app, "app-exited", id); }
+        });
+    }
     Ok(group)
 }
 
@@ -1143,9 +1158,9 @@ pub fn close_current_app() -> bool {
 pub async fn switch_app(id: Option<String>) -> crate::switcher::SwitchResult {
     use crate::switcher::SwitchResult;
     blocking(move || match id.as_deref() {
-        Some(key) if watchdog::group_of_id(key).is_some_and(crate::switcher::show_group) => {
-            SwitchResult::App
-        }
+        // A web tile's window can be in the browser that another tile started.
+        Some(key) if crate::switcher::recent_apps().iter().find(|a| a.id.as_deref() == Some(key))
+            .is_some_and(|a| crate::switcher::show_card(a.group, a.window)) => SwitchResult::App,
         Some(_) => SwitchResult::Unchanged,
         None => crate::switcher::home_toggle(),
     })

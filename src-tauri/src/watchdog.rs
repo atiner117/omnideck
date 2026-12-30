@@ -41,6 +41,10 @@ pub struct LiveApp {
     #[serde(skip)]
     #[cfg_attr(test, ts(skip))]
     pub closing: bool,
+    /// Set on the cards of a browser that several tiles share (`switcher::split_by_window`): the
+    /// X window of this one. The group is the whole browser's.
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub window: Option<u32>,
 }
 
 /// ALL still-running launched apps. The switcher matches session windows to these groups
@@ -61,15 +65,6 @@ pub fn live_groups() -> Vec<u32> {
 /// Full snapshot of the live launched apps (the deck switcher's cards).
 pub fn live_apps() -> Vec<LiveApp> {
     crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS").clone()
-}
-
-/// The live group whose launch id is `id` — lets a Now Playing card's per-app actions
-/// route through the deck primitives (show THIS group) instead of the global toggle.
-pub fn group_of_id(id: &str) -> Option<u32> {
-    crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS")
-        .iter()
-        .find(|a| a.id.as_deref() == Some(id))
-        .map(|a| a.group)
 }
 
 /// Close EVERY still-running launched app so gamescope refocuses OmniDeck. Deliberate
@@ -520,6 +515,7 @@ pub(crate) fn track_launch_for_test(group: u32, exec: &[&str]) {
         survivors: Vec::new(),
         exec: exec.iter().map(|a| a.to_string()).collect(),
         closing: false,
+        window: None,
     });
 }
 
@@ -585,6 +581,7 @@ pub fn watch_child(
         survivors: Vec::new(),
         exec,
         closing: false,
+        window: None,
     });
     // The frontend correlates Now Playing entries by this launch id (the tile id), falling back
     // to the name for any legacy caller, so two same-named launchables don't clobber on exit.
@@ -617,6 +614,8 @@ pub fn watch_child(
         if let Some(marker) = handoff.filter(|_| quick && !carried_on) {
             follow_handoff(&marker, &exit_key);
         }
+        // A web tile that a running browser opened: its window is what ends it.
+        if crate::switcher::web_tile_followed(&exit_key) { return; }
         let _ = app.emit("app-exited", exit_key);
     });
 }
@@ -1034,7 +1033,7 @@ pub(crate) fn steam_card(game: &SteamGame) -> LiveApp {
     let (name, id) = label.unwrap_or_else(|| {
         (crate::library::steam_title(&game.appid).unwrap_or_else(|| "Steam game".into()), None)
     });
-    LiveApp { group: game.reaper, name, id, starttime: game.starttime, game: true, exec: Vec::new(), survivors: Vec::new(), closing: false }
+    LiveApp { group: game.reaper, name, id, starttime: game.starttime, game: true, exec: Vec::new(), survivors: Vec::new(), closing: false, window: None }
 }
 
 /// Is a `reaper SteamLaunch AppId=<appid>` process alive? Scans /proc; the registry.vdf

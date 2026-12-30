@@ -106,10 +106,12 @@ export const checkUpdate = (force = false) => invoke<UpdateInfo>("check_update",
 export const deckOpen = () => invoke<LiveApp[]>("deck_open");
 /** Re-fetch the live-app cards without changing window state. */
 export const deckList = () => invoke<LiveApp[]>("deck_list");
-/** Bring one app group to the front (a card was chosen). */
-export const deckShow = (group: number) => invoke<void>("deck_show", { group });
-/** Close one app group (a card's close / Select). */
-export const deckClose = (group: number) => invoke<void>("deck_close", { group });
+/** What a card stands for: an app, or one window of a browser that several web tiles share. */
+export const cardKey = (a: LiveApp) => `${a.group}:${a.window ?? ""}`;
+/** Bring a card's app to the front. */
+export const deckShow = (group: number, window?: number | null) => invoke<void>("deck_show", { group, window });
+/** Close a card's app (its Close / Select). */
+export const deckClose = (group: number, window?: number | null) => invoke<void>("deck_close", { group, window });
 /** Choose Home explicitly; unlike cancel, do not restore the pre-open foreground app. */
 export const deckHome = () => invoke<void>("deck_home");
 /** Deck dismissed without picking a card — restore what deck_open hid (re-show + thaw). */

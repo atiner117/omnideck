@@ -42,33 +42,209 @@ use x11rb::rust_connection::RustConnection;
 /// Windows we unmapped on the last "hide" — remapped on the next toggle.
 static HIDDEN: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
-/// Most recently foregrounded owned groups, newest first. Intersect with live apps at use.
-static RECENT: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+/// What was in front last, newest first: groups, and the windows of theirs that were. Intersect
+/// with live apps at use.
+static RECENT: Mutex<Vec<Seen>> = Mutex::new(Vec::new());
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Seen { Group(u32), Window(Window) }
+fn remember(seen: Seen) {
+    let mut recent = crate::sync::lock_or_recover(&RECENT, "switcher.RECENT");
+    recent.retain(|&s| s != seen);
+    recent.insert(0, seen);
+    recent.truncate(200); // windows are not forgotten when they close
+}
 fn remember_group(group: u32) {
     if let Some(f) = crate::sync::lock_or_recover(&FOREIGN, "switcher.FOREIGN").as_mut() {
         (f.newest, f.under_overview) = (false, false);
     }
-    let mut recent = crate::sync::lock_or_recover(&RECENT, "switcher.RECENT");
-    recent.retain(|&g| g != group);
-    recent.insert(0, group);
+    remember(Seen::Group(group));
 }
 /// Everything the overview has a card for: launched apps, and running Steam games that have a
-/// window. Most recently used first. Not for the UI thread: it scans /proc and asks X.
+/// window. Web tiles that share one browser have a card each. Most recently used first. Not for
+/// the UI thread: it scans /proc and asks X.
 pub fn recent_apps() -> Vec<crate::watchdog::LiveApp> {
     let mut apps = crate::watchdog::live_apps();
     if session_ok() {
+        apps = apps.into_iter().flat_map(cards_of).collect();
         let games = crate::watchdog::steam_games();
         let shown = |g: &SteamGame| with_x11(|conn, root| steam_game_window(conn, root, g)).flatten().is_some();
         apps.extend(games.iter().filter(|g| shown(g)).map(crate::watchdog::steam_card));
     }
     let recent = crate::sync::lock_or_recover(&RECENT, "switcher.RECENT");
-    apps.sort_by_key(|a| recent.iter().position(|&g| g == a.group).unwrap_or(usize::MAX));
-    let known = apps.iter().take_while(|a| recent.contains(&a.group)).count();
-    apps[known..].reverse();
-    apps
+    newest_first(apps, &recent)
+}
+
+fn newest_first(apps: Vec<crate::watchdog::LiveApp>, recent: &[Seen]) -> Vec<crate::watchdog::LiveApp> {
+    let at = |seen| recent.iter().position(|&s| s == seen).unwrap_or(usize::MAX);
+    let window = |a: &crate::watchdog::LiveApp| a.window.map_or(usize::MAX, |w| at(Seen::Window(w)));
+    let rank = |a: &crate::watchdog::LiveApp| {
+        // Of several cards of one browser, only the one that was in front last is as recent as
+        // the browser is.
+        let first = apps.iter().filter(|b| b.group == a.group).min_by_key(|b| window(b));
+        if first.is_none_or(|f| f.window == a.window) { at(Seen::Group(a.group)).min(window(a)) } else { window(a) }
+    };
+    let mut ranked: Vec<_> = apps.iter().map(|a| (rank(a), a.clone())).collect();
+    ranked.sort_by_key(|(rank, _)| *rank);
+    let known = ranked.iter().take_while(|(rank, _)| *rank != usize::MAX).count();
+    ranked[known..].reverse(); // never in front: the one started last
+    ranked.into_iter().map(|(_, app)| app).collect()
+}
+
+/// A tile that opened a window in a browser. All of them share one browser process, that of the
+/// first one: the others only ask it for a window and exit, so nothing in `LIVE_GROUPS` is theirs.
+#[derive(Clone)]
+struct WebTile {
+    id: Option<String>,
+    name: String,
+    program: String,
+    /// WM_CLASS instance of its `--app` window. None: the browser's normal windows.
+    window: Option<String>,
+}
+
+/// The web tiles that are open or opening, the last started one last.
+static WEB_TILES: Mutex<Vec<WebTile>> = Mutex::new(Vec::new());
+
+/// The tile that `exec` opens a browser window for. Not with Firefox: its windows do not say
+/// which page they were opened for.
+fn web_tile(id: Option<&str>, name: &str, exec: &[String]) -> Option<WebTile> {
+    let program = program(exec).filter(|p| crate::apps::is_chromium(p))?.to_string();
+    let window = exec.iter().find_map(|a| a.strip_prefix("--app=")).and_then(web_app_instance);
+    Some(WebTile { id: id.map(str::to_string), name: name.to_string(), program, window })
+}
+
+/// Which tile a window of `program` belongs to, by its name: that page's, or None for the normal
+/// browser windows, also one that a page opened.
+fn page_window(tiles: &[WebTile], program: &str, instance: Option<&str>) -> Option<String> {
+    tiles.iter().filter(|t| t.program == program).filter_map(|t| t.window.as_deref())
+        .find(|w| Some(*w) == instance).map(str::to_string)
+}
+
+/// The cards of one launched app: one, unless it is a browser with the windows of several tiles.
+fn cards_of(app: crate::watchdog::LiveApp) -> Vec<crate::watchdog::LiveApp> {
+    let tiles = crate::sync::lock_or_recover(&WEB_TILES, "switcher.WEB_TILES").clone();
+    if !program(&app.exec).is_some_and(crate::apps::is_chromium) { return vec![app]; }
+    let wins = with_x11(|conn, root| {
+        app_windows(conn, root, app.group).into_iter().filter(|&w| !is_popup(conn, w))
+            .map(|w| (w, wm_instance(conn, w))).collect::<Vec<_>>()
+    }).unwrap_or_default();
+    split_by_window(app, &wins, &tiles)
+}
+
+/// `wins`: the browser's windows with their names, the one in front last first.
+fn split_by_window(app: crate::watchdog::LiveApp, wins: &[(Window, Option<String>)], tiles: &[WebTile]) -> Vec<crate::watchdog::LiveApp> {
+    let Some(program) = program(&app.exec).map(str::to_string) else { return vec![app] };
+    let mut pages: Vec<(Option<String>, Window)> = Vec::new();
+    for (win, instance) in wins {
+        let page = page_window(tiles, &program, instance.as_deref());
+        if !pages.iter().any(|(p, _)| *p == page) { pages.push((page, *win)); }
+    }
+    if pages.is_empty() { return vec![app]; } // still starting
+    pages.into_iter().map(|(page, win)| {
+        let tile = tiles.iter().rev().find(|t| t.program == program && t.window == page);
+        let (name, id) = match tile {
+            Some(t) => (t.name.clone(), t.id.clone()),
+            // A normal window that no tile asked for, or a browser with only that.
+            None if page_of(&app.exec).is_none() => (app.name.clone(), app.id.clone()),
+            None => (crate::apps::browser_name(&program), None),
+        };
+        crate::watchdog::LiveApp { name, id, window: Some(win), ..app.clone() }
+    }).collect()
+}
+
+/// Is launch `id` a web tile whose window is being followed? Then its end is reported from there.
+pub(crate) fn web_tile_followed(id: &str) -> bool {
+    crate::sync::lock_or_recover(&WEB_TILES, "switcher.WEB_TILES").iter().any(|t| t.id.as_deref() == Some(id))
+}
+
+/// Before `exec` is started: note its tile, if it is a web tile. Pass the result to `follow_web_tile`.
+pub(crate) fn note_web_tile(id: Option<&str>, name: &str, exec: &[String]) -> bool {
+    let Some(tile) = web_tile(id, name, exec).filter(|_| session_ok()) else { return false };
+    crate::sync::lock_or_recover(&WEB_TILES, "switcher.WEB_TILES").push(tile);
+    true
+}
+
+pub(crate) fn forget_web_tile(id: Option<&str>) {
+    let mut tiles = crate::sync::lock_or_recover(&WEB_TILES, "switcher.WEB_TILES");
+    if let Some(at) = tiles.iter().rposition(|t| t.id.as_deref() == id) { tiles.remove(at); }
+}
+
+/// The web tile of launch `id`, started as `group`, lasts as long as its window: call `ended` then.
+/// The browser goes on while another tile has a window in it.
+pub(crate) fn follow_web_tile(id: Option<String>, group: u32, exec: Vec<String>, ended: impl FnOnce() + Send + 'static) {
+    const FIRST_WINDOW: std::time::Duration = std::time::Duration::from_secs(40);
+    std::thread::spawn(move || {
+        let start = std::time::Instant::now();
+        let page = web_tile(None, "", &exec).and_then(|t| t.window);
+        let (mut seen, mut missing) = (false, 0);
+        // A window can be missing for a moment while the page replaces it.
+        while missing < 3 {
+            std::thread::sleep(std::time::Duration::from_millis(if seen && missing == 0 { 1000 } else { 500 }));
+            let browsers = same_program(&exec);
+            let open = browsers.iter().flat_map(|b| cards_of(b.clone())).any(|card| {
+                let tiles = crate::sync::lock_or_recover(&WEB_TILES, "switcher.WEB_TILES");
+                card.window.is_some() && card_page(&tiles, &card) == Some(page.clone())
+            });
+            if open { (seen, missing) = (true, 0); continue; }
+            let opening = !seen && (browsers.iter().any(|b| b.group == group) || start.elapsed() < FIRST_WINDOW);
+            if !opening || browsers.is_empty() { missing += 1; }
+        }
+        forget_web_tile(id.as_deref());
+        ended();
+    });
+}
+
+/// The page of `card`, as `page_window` says it. The outer None: the window is gone.
+fn card_page(tiles: &[WebTile], card: &crate::watchdog::LiveApp) -> Option<Option<String>> {
+    let program = program(&card.exec)?;
+    let instance = with_x11(|conn, _| wm_instance(conn, card.window?)).flatten()?;
+    Some(page_window(tiles, program, Some(&instance)))
+}
+
+/// Bring a card's app to the front, and of a shared browser the card's own window.
+pub fn show_card(group: u32, window: Option<u32>) -> bool {
+    let Some(win) = window else { return show_group(group) };
+    let transition = deliberate();
+    if !with_x11(|conn, root| windows_of_group(conn, root, group).contains(&win)).unwrap_or(false) { return false; }
+    show_window_locked(group, win, transition.gen)
+}
+
+/// Close a card's app. Of a browser that other tiles have windows in, only this card's: ask them
+/// to close, as their ✕ would.
+pub fn close_card(group: u32, window: Option<u32>) -> bool {
+    let others = || recent_apps().iter().any(|a| a.group == group && a.window != window);
+    let Some(win) = window.filter(|_| others()) else { return crate::watchdog::close_group(group) };
+    let tiles = crate::sync::lock_or_recover(&WEB_TILES, "switcher.WEB_TILES").clone();
+    let program = crate::watchdog::live_apps().iter().find(|a| a.group == group).and_then(|a| program(&a.exec).map(str::to_string));
+    let Some(program) = program else { return false };
+    let thawed = thaw_hidden(&[group]); // frozen it hears nothing
+    let wins = with_x11(|conn, root| {
+        let wins = app_windows(conn, root, group);
+        if !wins.contains(&win) { return Vec::new(); }
+        let page = page_window(&tiles, &program, wm_instance(conn, win).as_deref());
+        wins.into_iter()
+            .filter(|&w| !is_popup(conn, w) && page_window(&tiles, &program, wm_instance(conn, w).as_deref()) == page)
+            .filter(|&w| send_close(conn, w).is_some()).collect()
+    }).unwrap_or_default();
+    tracing::info!("switcher: asked {} window(s) of browser {group} to close, the others stay", wins.len());
+    {
+        // Back from the overview must not bring it back, nor another tile in its place.
+        let mut last = crate::sync::lock_or_recover(&LAST_HIDE, "switcher.LAST_HIDE");
+        if last.0.last().is_some_and(|w| wins.contains(w)) { *last = (Vec::new(), Vec::new(), None); }
+        else { last.0.retain(|w| !wins.contains(w)); }
+    }
+    let closing = wins.clone();
+    std::thread::spawn(move || {
+        for _ in 0..50 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let left = with_x11(|conn, root| windows_of_group(conn, root, group).iter().any(|w| closing.contains(w)));
+            if left == Some(false) { break; }
+        }
+        sleep_again(&thawed);
+    });
+    !wins.is_empty()
 }
 pub(crate) fn forget_recent(group: u32) {
-    crate::sync::lock_or_recover(&RECENT, "switcher.RECENT").retain(|&g| g != group);
+    crate::sync::lock_or_recover(&RECENT, "switcher.RECENT").retain(|&s| s != Seen::Group(group));
 }
 
 /// The window Guide last left for Home that belongs to no app we launched: a game that a running
@@ -1243,7 +1419,7 @@ pub fn home_toggle() -> SwitchResult {
     for app in &apps {
         if let Some(game) = crate::watchdog::steam_game_of(app.group) {
             if show_steam_game_locked(&game, gen) { return SwitchResult::App; } // brings its own guard
-        } else if show_group_locked(app.group, gen) {
+        } else if app.window.map_or_else(|| show_group_locked(app.group, gen), |w| show_window_locked(app.group, w, gen)) {
             guard_from_steam(gen, Some(app.group)); // a fresh guard for the app just restored
             return SwitchResult::App;
         }
@@ -1467,7 +1643,10 @@ impl HideOps for XHide {
             // goes last here, so it is also mapped last on the way back: that is what puts it
             // in front again.
             let mut visible = visible;
-            if let Some(win) = gamescope_focused_window(conn, root) { visible.sort_by_key(|&(w, _)| w == win); }
+            if let Some(win) = gamescope_focused_window(conn, root) {
+                visible.sort_by_key(|&(w, _)| w == win);
+                if front.is_some() { remember(Seen::Window(win)); }
+            }
             if start == HideStart::GameBehind { return HideUnmap::GameBehind { visible, front }; }
             unmap_all(conn, visible, front)
         })
@@ -1847,19 +2026,26 @@ pub(crate) fn freeze_again(thawed: Vec<u32>, launched: u32) {
             std::thread::sleep(std::time::Duration::from_millis(500));
             if !crate::watchdog::live_groups().contains(&launched) { return; }
             if !has_window(launched) { continue; }
-            let audible = audible_groups(&thawed);
-            // No Guide press or launch may show one of them between the look and the freeze.
-            let _transition = crate::sync::lock_or_recover(&TRANSITION, "switcher.TRANSITION");
-            with_x11(|conn, root| {
-                let visible = visible_owned(conn, root, &thawed);
-                let (games, hidden): (Vec<u32>, Vec<u32>) = thawed.iter().copied()
-                    .filter(|g| !visible.iter().any(|(_, v)| v == g))
-                    .partition(|&g| crate::watchdog::runs_a_game(g));
-                freeze_groups(&hidden, &audible);
-                games.into_iter().for_each(crate::watchdog::pause_group);
-            });
+            sleep_again(&thawed);
             return;
         }
+    });
+}
+
+/// Freeze or pause those of `thawed` again that are still hidden.
+fn sleep_again(thawed: &[u32]) {
+    if thawed.is_empty() { return; }
+    let audible = audible_groups(thawed);
+    // No Guide press or launch may show one of them between the look and the freeze.
+    let _transition = crate::sync::lock_or_recover(&TRANSITION, "switcher.TRANSITION");
+    let live = crate::watchdog::live_groups();
+    with_x11(|conn, root| {
+        let visible = visible_owned(conn, root, thawed);
+        let (games, hidden): (Vec<u32>, Vec<u32>) = thawed.iter().copied()
+            .filter(|g| live.contains(g) && !visible.iter().any(|(_, v)| v == g))
+            .partition(|&g| crate::watchdog::runs_a_game(g));
+        freeze_groups(&hidden, &audible);
+        games.into_iter().for_each(crate::watchdog::pause_group);
     });
 }
 
@@ -2592,11 +2778,45 @@ mod tests {
 
     /// The Web tile, pressed again after a web tile had started the browser, opened one more
     /// window every time.
+    /// Hulu starts the browser, Jellyfin and the plain browser tile get windows in it.
+    #[test]
+    fn every_web_tile_has_a_card_of_its_own() {
+        let app = |group: u32, name: &str, exec: &[&str]| crate::watchdog::LiveApp {
+            group, name: name.into(), id: Some(format!("{name}#1")), starttime: 0, game: false,
+            survivors: Vec::new(), exec: argv(exec), closing: false, window: None,
+        };
+        let tile = |name: &str, exec: &[&str]| super::web_tile(Some(&format!("{name}#1")), name, &argv(exec)).expect("a browser");
+        let hulu_exec = ["/usr/bin/brave", "--start-fullscreen", "--app=https://www.hulu.com"];
+        let tiles = [tile("hulu", &hulu_exec), tile("jellyfin", &["brave", "--app=https://jf.example"]), tile("web", &["brave"])];
+        let win = |w: u32, name: &str| (w, Some(name.to_string()));
+        let cards = |app: &crate::watchdog::LiveApp, wins: &[(u32, Option<String>)], tiles: &[super::WebTile]|
+            super::split_by_window(app.clone(), wins, tiles).into_iter().map(|c| (c.name, c.id, c.window)).collect::<Vec<_>>();
+        let of = |name: &str, w: u32| (name.to_string(), Some(format!("{name}#1")), Some(w));
+
+        let hulu = app(10, "hulu", &hulu_exec);
+        let wins = [win(3, "brave-browser"), win(2, "jf.example"), win(1, "www.hulu.com"), win(4, "brave-browser")];
+        assert_eq!(cards(&hulu, &wins, &tiles), [of("web", 3), of("jellyfin", 2), of("hulu", 1)]);
+        assert_eq!(cards(&hulu, &wins[1..2], &tiles[1..]), [of("jellyfin", 2)], "Hulu was closed, its browser goes on");
+        assert_eq!(cards(&hulu, &wins[..1], &tiles[..1]), [("Brave".into(), None, Some(3))], "a window no tile asked for");
+        assert_eq!(cards(&hulu, &[], &tiles), [("hulu".into(), Some("hulu#1".into()), None)], "still starting");
+        assert!(super::web_tile(None, "x", &argv(&["firefox", "--kiosk", "https://jf.example"])).is_none());
+        assert!(super::web_tile(None, "x", &argv(&["gamescope", "--", "brave", "--app=https://jf.example"])).is_none(), "an enhanced tile");
+
+        // Jellyfin, then a game, then Hulu: the browser must not pull both its pages in front of the game.
+        let mut all = super::split_by_window(hulu, &wins[1..3], &tiles);
+        all.push(app(20, "game", &["game"]));
+        all.push(app(30, "new", &["new"]));
+        use super::Seen::{Group, Window};
+        let order = |recent: &[super::Seen]| super::newest_first(all.clone(), recent).into_iter().map(|c| c.name).collect::<Vec<_>>();
+        assert_eq!(order(&[Group(10), Window(1), Group(20), Window(9), Window(2)]), ["hulu", "game", "jellyfin", "new"]);
+        assert_eq!(order(&[Group(20), Group(10), Window(2), Window(1)]), ["game", "jellyfin", "hulu", "new"]);
+    }
+
     #[test]
     fn a_plain_browser_tile_is_looked_for_in_what_a_web_tile_started() {
         let app = |id: &str, exec: &[&str]| crate::watchdog::LiveApp {
             group: 1, name: "a".into(), id: Some(id.into()), starttime: 0, game: false,
-            survivors: Vec::new(), exec: argv(exec), closing: false,
+            survivors: Vec::new(), exec: argv(exec), closing: false, window: None,
         };
         let may = |a, id, exec: &[&str]| super::may_have_tile(a, Some(id), &argv(exec));
         let netflix = app("netflix#3", &["brave", "--app=https://a.b"]);
@@ -2818,7 +3038,7 @@ mod tests {
         let recent = crate::sync::lock_or_recover(&super::RECENT, "test").clone();
         super::deck_home();
         for g in [u32::MAX - 1, u32::MAX - 2] { super::forget_recent(g); }
-        assert_eq!(recent[..2], [u32::MAX - 2, u32::MAX - 1]);
+        assert_eq!(recent[..2], [super::Seen::Group(u32::MAX - 2), super::Seen::Group(u32::MAX - 1)]);
     }
 
     /// A fake window/process side for the REAL `hide_flow`. Each `on_*` hook runs inside that
