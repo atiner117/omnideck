@@ -332,6 +332,38 @@ fn told_before(procs: &[(u32, u64)]) -> bool {
     false
 }
 
+/// How long after a Close an app counts as on its way out: `CLOSE_GRACE`, then the time its
+/// SIGTERM may take. One that is still here after that did not listen, and can be shown again.
+const CLOSING_FOR: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// Was one of `procs` told to close a moment ago, and is still on its way out? Going back to it,
+/// or pressing its tile, must not bring it to the front: it would be ended there seconds later.
+pub(crate) fn is_closing(procs: &[(u32, u64)]) -> bool {
+    crate::sync::lock_or_recover(&TOLD, "watchdog.TOLD").iter()
+        .any(|&((pid, st), when)| when.elapsed() < CLOSING_FOR && procs.contains(&(pid, st)) && proc_start_time(pid) == Some(st))
+}
+
+/// `is_closing` for a launched app, a Steam game's launch wrapper, or the process that stands for
+/// a handed-off game.
+pub(crate) fn group_is_closing(group: u32) -> bool {
+    let mut procs = crate::switcher::group_members(group);
+    procs.extend(proc_start_time(group).map(|st| (group, st)));
+    is_closing(&procs)
+}
+
+/// A game is started again right after it was closed: wait for the old one to go (`CLOSING_FOR` at
+/// most). Not on the UI thread.
+pub(crate) fn wait_while_closing(closing: impl Fn() -> bool) {
+    if !closing() { return; }
+    tracing::info!("watchdog: it is still closing; starting it again once it has gone");
+    while closing() { std::thread::sleep(std::time::Duration::from_millis(100)); }
+}
+
+/// The Steam game `appid` is still closing.
+pub(crate) fn steam_game_is_closing(appid: &str) -> bool {
+    steam_games().iter().any(|g| g.appid == appid && is_closing(&[(g.reaper, g.starttime)]))
+}
+
 /// `sig` ends them: a paused game goes on first, or it would not act on it.
 fn signal_all(procs: &[(u32, u64)], sig: i32) -> bool {
     crate::pause::resume_any_of(procs);
@@ -439,6 +471,11 @@ fn close_app(group: u32) -> bool {
     if app.game {
         if !crate::switcher::ask_to_close(&Closing::Group(group)) { return end_game_group(group); }
         tracing::info!("watchdog: asked game group {group} to close");
+        // What has a session of its own too: it can be the last to go.
+        told_before(&outside_the_group(group));
+        if let Some(app) = crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS").iter_mut().find(|a| a.group == group) {
+            app.closing = true;
+        }
         // Its launcher or helpers can outlive the game's window; they are ended with the rest then.
         let same_launch = move || live_apps().iter().any(|a| a.group == group && a.starttime == app.starttime);
         end_after_grace(same_launch, move || end_game_group(group));
@@ -1562,6 +1599,38 @@ mod tests {
         assert!(wait_for(|| app.try_wait().ok().flatten().is_some()), "the app survived");
         assert!(wait_for(|| super::proc_start_time(game.0) != Some(game.1)), "its game survived");
         super::forget_group_for_test(group);
+    }
+
+    /// Between the Close and its end, a game that saves is not to come back in front, and its tile
+    /// waits for it. One that does not listen can be shown again after a while.
+    #[test]
+    fn a_closed_app_is_on_its_way_out_until_it_is_gone() {
+        use std::os::unix::process::CommandExt;
+        let _serial = crate::sync::lock_or_recover(&TEST_REGISTRIES, "watchdog.TEST_REGISTRIES");
+        let run = |script: &str| std::process::Command::new("sh").args(["-c", script]).process_group(0).spawn().expect("spawn sh");
+        let mut saving = run("trap 'sleep .5; exit' TERM; echo; sleep 30 & wait");
+        let mut deaf = run("trap '' TERM; sleep 30 & sleep 30; :");
+        let (s, d) = (saving.id(), deaf.id());
+        assert!(wait_for(|| crate::switcher::group_members(s).len() == 2 && crate::switcher::group_members(d).len() == 3));
+        for g in [s, d] {
+            super::track_group_for_test(g);
+            assert!(!super::group_is_closing(g), "nobody closed it");
+            assert!(super::close_app(g));
+            assert!(super::group_is_closing(g));
+        }
+        let start = std::time::Instant::now();
+        let reaper = std::thread::spawn(move || saving.wait());
+        super::wait_while_closing(|| super::group_is_closing(s));
+        assert!((300..3000).contains(&start.elapsed().as_millis()), "waited {:?}", start.elapsed());
+        assert_eq!(proc_start_time(s), None, "it has gone");
+        reaper.join().unwrap().unwrap();
+
+        super::TOLD.lock().unwrap().iter_mut().filter(|((pid, _), _)| crate::switcher::pgid_of(*pid) == d)
+            .for_each(|t| t.1 = std::time::Instant::now() - super::CLOSING_FOR);
+        assert!(!super::group_is_closing(d), "it did not listen: it can be shown again");
+        unsafe { libc::kill(-(d as i32), libc::SIGKILL) };
+        let _ = deaf.wait();
+        for g in [s, d] { super::forget_group_for_test(g); }
     }
 
     /// The end of the session waits for an app that saves, also when its first process is gone at

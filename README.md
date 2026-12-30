@@ -75,8 +75,8 @@ profiles when the hardware can handle it.
   a fixed-rate DAC / LDAC (both default off).
 - 🃏 **Home + recent apps** (session) — tap **Guide** (or `Ctrl+Alt+Home`) to switch between
   Home and the last OmniDeck-launched app without closing it. Hold **Guide** (or press
-  `Ctrl+Alt+Insert`) for a task overview: select Home or a recent running app, **Select**
-  (or ✕) to close only that card, **B** to return to the previous foreground app. Neither
+  `Ctrl+Alt+Insert`) for a task overview: select Home or a recent running app, **Down**
+  then **A** (or **Select**) to close only that card, **B** to return to the previous foreground app. Neither
   Guide gesture ever closes anything else. This works over a running Steam game too: it stays
   open behind Home, and the next tap, its card or its tile goes back to it. Closing its card asks
   the game to close, so it can save, and after 5 seconds ends what is left of just that game,
