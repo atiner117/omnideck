@@ -408,6 +408,9 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **Films in an mpv without VapourSynth keep the picture settings.** OmniDeck dropped its whole
+  profile set there, with HDR tone mapping, better scaling and debanding. Now only interpolation
+  (`F4`) and denoise (`F3`) are missing, and those keys say why.
 - **Imported games and films are no longer at risk of being killed about nine seconds after they
   start.** They were started from a worker thread that ends when idle, and Linux then ends every
   program that asked to go down with its parent (gamescope's launch helper does). Everything the

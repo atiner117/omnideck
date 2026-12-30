@@ -271,7 +271,7 @@ fn doctor(clear_art_cache: bool) {
         if crate::media_profiles::vapoursynth_available() {
             "yes (auto-profiles eligible)"
         } else {
-            "no (bare launch; install a VapourSynth-enabled mpv for interpolation)"
+            "no (interpolation and denoise need an mpv with it; the other settings apply)"
         }
     );
     // Optional GPU engines for F4 `ai` (interpolate-rife.vpy falls back to CPU without them).

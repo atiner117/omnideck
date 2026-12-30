@@ -55,6 +55,9 @@ local mp = require "mp"
 local utils = require "mp.utils"
 
 local VPY = "{{PROFILE_DIR}}"
+-- Interpolation (F4) and denoise (F3) are VapourSynth scripts. An mpv built without it keeps the rest.
+local HAVE_FILTERS = "{{VAPOURSYNTH}}" ~= "no"
+local NEEDS_FILTERS = "needs an mpv with VapourSynth"
 local DISPLAY_FPS_HINT = tonumber("{{DISPLAY_FPS_HINT}}") or 0
 local RIFE_VPY = VPY .. "/interpolate-rife.vpy"
 local mypid = mp.get_property_number("pid", 0)
@@ -666,6 +669,7 @@ mp.add_periodic_timer(2, watchdog_tick)
 
 -- ---- toggles ---------------------------------------------------------------
 local function set_interp(i)
+  if INTERP[i].file and not HAVE_FILTERS then osd("Interpolation " .. NEEDS_FILTERS, 4); return end
   interp = i
   if i == AI then steps_this_file = 0 end
   set_eff(i)
@@ -682,6 +686,7 @@ local function cycle_interp()
 end
 
 local function toggle_denoise()
+  if not HAVE_FILTERS then osd("Denoise " .. NEEDS_FILTERS, 4); return end
   denoise = not denoise
   rebuild_vf("step")
   osd("Denoise: " .. (denoise and "ON" or "OFF"))

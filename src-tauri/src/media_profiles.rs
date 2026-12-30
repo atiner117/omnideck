@@ -39,6 +39,8 @@ pub struct Tier {
     pub display_fps_override: f64,
     /// Forced audio samplerate (Hz) from `[media_server] audio_samplerate`; 0 = leave native.
     pub audio_samplerate: u32,
+    /// mpv has the VapourSynth filter. Without it only interpolation and denoise are missing.
+    pub vapoursynth: bool,
 }
 
 /// Build the tier from an already-resolved display mode plus the two config knobs. The caller
@@ -62,6 +64,7 @@ pub fn probe_tier(
         usable: cap.has_real_gpu,
         display_fps_override,
         audio_samplerate,
+        vapoursynth: vapoursynth_available(),
     }
 }
 
@@ -87,7 +90,8 @@ fn tier_info(t: &Tier) -> String {
     } else {
         String::new()
     };
-    format!("generated for: display {disp} | cpu threads {} | gpu {}{audio}", t.cpu_threads, t.gpu)
+    let filters = if t.vapoursynth { "" } else { " | mpv without VapourSynth: no interpolation, no denoise" };
+    format!("generated for: display {disp} | cpu threads {} | gpu {}{audio}{filters}", t.cpu_threads, t.gpu)
 }
 
 /// mpv built with the VapourSynth filter? A definitive answer (the probe actually ran) is
@@ -266,6 +270,8 @@ fn render(template: &str, dir: &Path, tier: &Tier) -> String {
         .replace("{{DISPLAY_FPS_HINT}}", &format!("{hint:.3}"))
         .replace("{{ULTRA_BUDGET_PX}}", &format!("{budget_px:.0}"))
         .replace("{{AUDIO_SAMPLERATE_LINE}}", &audio_line)
+        .replace("{{HWDEC}}", if tier.vapoursynth { "auto-copy" } else { "auto-safe" })
+        .replace("{{VAPOURSYNTH}}", yes_no(tier.vapoursynth))
 }
 
 /// Render the profile set for this hardware into ~/.config/omnideck/mpv-profiles/,
@@ -311,21 +317,18 @@ pub fn ensure_profiles(tier: &Tier) -> Option<PathBuf> {
 }
 
 /// The `--include=` path for media_play's auto-profile launch, or None when the host
-/// can't run the set (no VapourSynth mpv, no real GPU, no writable config dir). Takes the
+/// can't run the set (no real GPU, no writable config dir). Takes the
 /// display mode the caller already resolved, so playback doesn't re-probe RandR here.
 pub fn auto_include(
     display: Option<crate::gpu::DisplayMode>,
     display_fps_override: f64,
     audio_samplerate: u32,
 ) -> Option<PathBuf> {
-    if !vapoursynth_available() {
-        tracing::info!(
-            "mpv-profiles: mpv lacks the vapoursynth filter — bare launch \
-             (install a VapourSynth-enabled mpv for interpolation profiles)"
-        );
-        return None;
+    let tier = probe_tier(display, display_fps_override, audio_samplerate);
+    if !tier.vapoursynth {
+        tracing::info!("mpv-profiles: this mpv has no VapourSynth filter — no interpolation and no denoise");
     }
-    ensure_profiles(&probe_tier(display, display_fps_override, audio_samplerate))
+    ensure_profiles(&tier)
 }
 
 /// Human-readable report for the `omnideck mpvprofiles` CLI.
@@ -362,6 +365,7 @@ mod tests {
             usable: true,
             display_fps_override: 0.0,
             audio_samplerate: 0,
+            vapoursynth: true,
         }
     }
 
@@ -406,9 +410,24 @@ mod tests {
                 usable: true,
                 display_fps_override: 0.0,
                 audio_samplerate: 0,
+                vapoursynth: true,
             };
             assert!(render(t, dir, &no_display).contains("float(\"0.000\")"));
         }
+    }
+
+    /// An mpv without VapourSynth got no profile at all: no HDR tone mapping, no better scaling.
+    /// Only what needs the filter may go, and hardware decoding need not copy for it then.
+    #[test]
+    fn without_vapoursynth_only_the_filters_are_missing() {
+        let dir = Path::new("/cfg/omnideck/mpv-profiles");
+        let conf = |vapoursynth| render(template("mpv.conf"), dir, &Tier { vapoursynth, ..tier_165() });
+        let lines = |conf: String| conf.lines().filter(|l| !l.starts_with('#')).map(str::to_string).collect::<Vec<_>>();
+        let (with, without) = (lines(conf(true)), lines(conf(false)));
+        let differ: Vec<_> = with.iter().zip(&without).filter(|(a, b)| a != b).collect();
+        assert_eq!(with.len(), without.len());
+        assert_eq!(differ, [(&"hwdec=auto-copy".to_string(), &"hwdec=auto-safe".to_string())]);
+        assert!(without.contains(&"vo=gpu-next".to_string()) && without.contains(&"profile=high-quality".to_string()));
     }
 
     #[test]
@@ -435,6 +454,7 @@ mod tests {
             usable: true,
             display_fps_override: 0.0,
             audio_samplerate: 0,
+            vapoursynth: true,
         };
         assert!(render(ultra, dir, &unknown_cpu).contains("float(\"0\")"));
         let basic = TEMPLATES
@@ -489,8 +509,10 @@ mod tests {
         for name in ["omnideck-toggles.lua", "interpolate-rife.vpy"] {
             std::fs::write(dir.join(name), render(template(name), &dir, &tier_165())).unwrap();
         }
+        let no_filters = Tier { vapoursynth: false, ..tier_165() };
+        std::fs::write(dir.join("no-filters.lua"), render(template("omnideck-toggles.lua"), &dir, &no_filters)).unwrap();
         let harness = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/lua/toggles_harness.lua");
-        run_script_test(std::process::Command::new(lua).arg(harness).arg(dir.join("omnideck-toggles.lua")));
+        run_script_test(std::process::Command::new(lua).arg(harness).arg(dir.join("omnideck-toggles.lua")).arg(dir.join("no-filters.lua")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -583,6 +605,7 @@ sys.exit(1 if bad else 0)
             usable: true,
             display_fps_override: 0.0,
             audio_samplerate: 0,
+            vapoursynth: true,
         };
         assert!(tier_info(&t).contains("unknown"));
     }
