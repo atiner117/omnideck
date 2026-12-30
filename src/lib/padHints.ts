@@ -6,16 +6,16 @@ import type { PadStyle } from "./bindings/PadStyle";
 import type { IconName } from "./icons";
 
 export type PadHints = Record<
-  "south" | "east" | "west" | "north" | "l1" | "r1" | "select" | "start" | "guide",
+  "south" | "east" | "west" | "north" | "l1" | "r1" | "l2" | "r2" | "l3" | "r3" | "select" | "start" | "guide",
   string
 >;
 
-const SHAPES = { south: "✕", east: "◯", west: "□", north: "△", l1: "L1", r1: "R1" };
+const SHAPES = { south: "✕", east: "◯", west: "□", north: "△", l1: "L1", r1: "R1", l2: "L2", r2: "R2", l3: "L3", r3: "R3" };
 
 const HINTS: Record<PadStyle, PadHints> = {
   playstation: { ...SHAPES, select: "Create", start: "Options", guide: "PS" },
-  xbox: { south: "A", east: "B", west: "X", north: "Y", l1: "LB", r1: "RB", select: "View", start: "Menu", guide: "Guide" },
-  nintendo: { south: "B", east: "A", west: "Y", north: "X", l1: "L", r1: "R", select: "−", start: "+", guide: "Home" },
+  xbox: { south: "A", east: "B", west: "X", north: "Y", l1: "LB", r1: "RB", l2: "LT", r2: "RT", l3: "LS", r3: "RS", select: "View", start: "Menu", guide: "Guide" },
+  nintendo: { south: "B", east: "A", west: "Y", north: "X", l1: "L", r1: "R", l2: "ZL", r2: "ZR", l3: "L stick", r3: "R stick", select: "−", start: "+", guide: "Home" },
 };
 
 /** Before any pad has been seen. */

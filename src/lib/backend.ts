@@ -14,6 +14,7 @@ import type { Config } from "./bindings/Config";
 import type { Game } from "./bindings/Game";
 import type { GamepadEvent } from "./bindings/GamepadEvent";
 import type { Gpu } from "./bindings/Gpu";
+import type { KeyboardPicture } from "./bindings/KeyboardPicture";
 import type { Library } from "./bindings/Library";
 import type { LibrarySummary } from "./bindings/LibrarySummary";
 import type { LiveApp } from "./bindings/LiveApp";
@@ -158,6 +159,8 @@ export const onMediaChanged = (cb: EventCallback<MediaInfo | null>): Promise<Unl
 export const onGuideTap = (cb: EventCallback<null>): Promise<UnlistenFn> => listen<null>("guide-tap", cb);
 /** Guide held past threshold (or overview shortcut) — open the task overview. */
 export const onGuideHold = (cb: EventCallback<null>): Promise<UnlistenFn> => listen<null>("guide-hold", cb);
+export const onKeyboardDraw = (cb: EventCallback<KeyboardPicture>): Promise<UnlistenFn> => listen<KeyboardPicture>("keyboard-draw", cb);
+export const keyboardPictures = (layer: number, plain: string, lit: string) => invoke<void>("keyboard_pictures", { layer, plain, lit });
 /** Sleep timer countdown: remaining seconds, emitted once a second over the final minute. */
 export const onSleepTimerTick = (cb: EventCallback<number>): Promise<UnlistenFn> =>
   listen<number>("sleep-timer-tick", cb);

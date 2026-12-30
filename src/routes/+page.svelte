@@ -29,6 +29,7 @@
   import OverscanCalibration from "$lib/components/OverscanCalibration.svelte";
   import { ambientApply, ambientStop } from "$lib/ambient";
   import { OSK_ROWS, OSK_FLAT, OSK_COLS } from "$lib/osk";
+  import { drawKeyboard } from "$lib/keyboardPicture";
   import { splitArgv } from "$lib/argv";
   import { gameSourceLabel, type Tile } from "$lib/tiles";
   import { SETTING_DEFS, ACCENTS, normalizeNum, wavesConcealed, type SettingDef, type CycleDef, type NumDef, type TextDef } from "$lib/settings-defs";
@@ -1506,8 +1507,6 @@
         deckFocus = i >= 0 ? i + 1 : clamp(deckFocus, 0, a.length);
       }).catch(() => {});
     }).then((u) => off.push(u));
-    // Not over something the user opened meanwhile, nor behind something they started.
-    api.onMediaNext((e) => { if (!topOverlay() && starts === lastFilm) { holdStop(); nextUp = e.payload; } }).then((u) => off.push(u));
     // A tap dismisses an open overview, otherwise toggles Home / last owned app.
     api.onGuideTap(() => {
       if (overviewCovered()) deckOpen = false;
@@ -1520,6 +1519,12 @@
       }).catch((e) => reportError("Couldn't switch app", e));
     }).then((u) => off.push(u));
     api.onGuideHold(() => { if (overviewCovered()) deckOpen = false; openDeck(); }).then((u) => off.push(u));
+    // The on-screen keyboard over an app: only its pictures come from here (keyboard.rs).
+    api.onKeyboardDraw((e) => {
+      const look = { accent, font: getComputedStyle(document.querySelector("main")!).fontFamily };
+      const draw = (lit: boolean) => drawKeyboard(e.payload, lit, look, pad.hints);
+      api.keyboardPictures(e.payload.layer, draw(false), draw(true)).catch((err) => console.warn("[omnideck] keyboard", err));
+    }).then((u) => off.push(u));
     // MPRIS Now Playing is event-driven (backend zbus watcher). One initial fetch covers the
     // window between mount and the listener attaching; after that, `media-changed` pushes
     // every track/status change in ms (works for native players + browser PWAs).
@@ -1529,6 +1534,8 @@
     };
     api.mediaNowPlaying().then(applyMedia).catch((e) => console.debug("[omnideck] media fetch failed", e));
     api.onMediaChanged((e) => applyMedia(e.payload)).then((u) => off.push(u));
+    // Not over something the user opened meanwhile, nor behind something they started.
+    api.onMediaNext((e) => { if (!topOverlay() && starts === lastFilm) { holdStop(); nextUp = e.payload; } }).then((u) => off.push(u));
     followPad().then((u) => off.push(u));
     api.onGamepad((e) => {
       const p = e.payload;
