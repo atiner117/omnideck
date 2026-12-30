@@ -2630,12 +2630,12 @@ mod tests {
     /// press also moved the dashboard behind the game, and South started the tile again.
     #[test]
     fn on_a_desktop_the_pad_follows_the_focus() {
-        if session_ok() { return; } // gamescope answers there
-        assert!(omnideck_in_front(), "without any word from the window it counts as in front");
-        note_focus(false);
-        assert!(!omnideck_in_front());
-        note_focus(true);
-        assert!(omnideck_in_front());
+        if super::session_ok() { return; } // gamescope answers there
+        assert!(super::omnideck_in_front(), "without any word from the window it counts as in front");
+        super::note_focus(false);
+        assert!(!super::omnideck_in_front());
+        super::note_focus(true);
+        assert!(super::omnideck_in_front());
     }
 
     /// Which windows are a Steam game's: stamped with its appid, or a process below Steam's
