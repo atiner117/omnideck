@@ -173,8 +173,8 @@ python3 tv-drive.py --clip A-1080p-sdr-h264.mkv --label drill --interp ai --env 
 
 `toggles-drill.py` (headless only) checks a toggles script's mode and seek logic on the real player
 with the same busy check and watcher: `f4cycle` (F4 ×8 with the GPU path forced missing: selected vs
-running mode), `fallback` (no RIFE re-init after a fallback + seeks), `seeks` (two quick seeks both
-healed; a paused seek heals on unpause), and `ai` (repo only, GPU: a real RIFE run, then a seek, and
+running mode), `fallback` (no RIFE re-init after a fallback + seeks), `seeks` (two quick seeks and a
+paused one: `repo` leaves the chain alone, `host` heals each), and `ai` (repo only, GPU: a real RIFE run, then a seek, and
 the status must be rewritten by the same mpv pid with the same engine/target). `seeks` counts heals
 from the mpv log between `DRILL-MARK <name>` lines (mpv coalesces a remove+append into one `vf`
 property change, so watching the property undercounts). CPU only, except `ai`.
