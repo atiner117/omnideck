@@ -12,6 +12,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
+/// The search engines with a fixed address (SEARCH_MODES in settings-defs.ts has the same).
+const SEARCH_ENGINES: [(&str, &str); 4] = [
+    ("duckduckgo", "https://duckduckgo.com/?q="),
+    ("google", "https://www.google.com/search?q="),
+    ("brave", "https://search.brave.com/search?q="),
+    ("bing", "https://www.bing.com/search?q="),
+];
+
 #[derive(Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[serde(default)]
@@ -227,11 +235,16 @@ impl Settings {
         if !matches!(self.sort.as_str(), "alpha" | "recent") {
             self.sort = "alpha".into();
         }
-        if !matches!(
-            self.search_mode.as_str(),
-            "duckduckgo" | "google" | "brave" | "bing" | "searxng" | "custom"
-        ) {
-            self.search_mode = "duckduckgo".into();
+        // Only the address is used for a search, so the two have to agree. DuckDuckGo is what a file
+        // has that says nothing (0.1.0 had no mode, later versions saved it next to an own address),
+        // so there the address decides. Any other engine was chosen.
+        if !matches!(self.search_mode.as_str(), "google" | "brave" | "bing" | "searxng" | "custom") {
+            let known = SEARCH_ENGINES.iter().find(|(_, url)| *url == self.search_provider);
+            let unknown = if self.search_provider.is_empty() { "duckduckgo" } else { "custom" };
+            self.search_mode = known.map_or(unknown, |(mode, _)| mode).into();
+        }
+        if let Some((_, url)) = SEARCH_ENGINES.iter().find(|(mode, _)| *mode == self.search_mode) {
+            self.search_provider = (*url).into();
         }
         if !matches!(self.recents_show.as_str(), "both" | "games" | "apps") {
             self.recents_show = "both".into();
@@ -987,7 +1000,7 @@ pub fn report(cfg: &Config) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{create_temp_private, defaults, load_from, patch_settings, push_app, save_to, parse_backup, read_no_follow, sanitize_for_backup, write_atomic, write_atomic_with, Appearance, Config, InputConfig, LaunchOverride, ScreensaverConfig, Settings, WriteMode, CONFIG_VERSION, THEME_IDS};
+    use super::{create_temp_private, defaults, load_from, patch_settings, push_app, save_to, parse_backup, read_no_follow, sanitize_for_backup, write_atomic, write_atomic_with, Appearance, Config, InputConfig, LaunchOverride, ScreensaverConfig, Settings, WriteMode, CONFIG_VERSION, SEARCH_ENGINES, THEME_IDS};
     use std::os::unix::fs::PermissionsExt as _;
 
     /// A fresh scratch directory per test — cargo runs these in parallel THREADS, so a name
@@ -1395,7 +1408,7 @@ grid_columns = 0
 "##;
         let cfg = parse_backup(text).unwrap();
         assert_eq!(cfg.settings.accent, "#4cc2ff");
-        assert_eq!(cfg.settings.search_provider, "");
+        assert_eq!(cfg.settings.search_provider, "https://duckduckgo.com/?q=");
         assert_eq!(cfg.settings.ui_scale_custom, 3.5);
         assert_eq!(cfg.settings.grid_columns, 1);
     }
@@ -1578,6 +1591,29 @@ grid_columns = 0
         }
     }
 
+    /// `search_mode = "google"` alone searched with DuckDuckGo, and an own address from 0.1.0,
+    /// which had no mode, was called DuckDuckGo in Settings and lost with the next press there.
+    #[test]
+    fn search_mode_and_address_agree() {
+        let read = |lines: &str| {
+            let mut s = toml::from_str::<Config>(&format!("[settings]\n{lines}")).unwrap().settings;
+            s.normalize();
+            (s.search_mode, s.search_provider)
+        };
+        let pair = |mode: &str, url: &str| (mode.to_string(), url.to_string());
+        let (ddg, google, own) = ("https://duckduckgo.com/?q=", "https://www.google.com/search?q=", "https://searx.example/search?q=");
+        assert_eq!(read(""), pair("duckduckgo", ddg));
+        assert_eq!(read("search_mode = \"google\""), pair("google", google));
+        assert_eq!(read(&format!("search_provider = \"{google}\"")), pair("google", google));
+        assert_eq!(read(&format!("search_provider = \"{own}\"")), pair("custom", own));
+        assert_eq!(read(&format!("search_mode = \"duckduckgo\"\nsearch_provider = \"{own}\"")), pair("custom", own));
+        assert_eq!(read(&format!("search_mode = \"searxng\"\nsearch_provider = \"{own}\"")), pair("searxng", own));
+        let ts = include_str!("../../src/lib/settings-defs.ts");
+        for (mode, url) in SEARCH_ENGINES {
+            assert!(ts.contains(&format!("mode: \"{mode}\"")) && ts.contains(&format!("url: \"{url}\"")), "{mode}");
+        }
+    }
+
     #[test]
     fn normalize_clamps_out_of_range() {
         let mut s = Settings {
@@ -1616,7 +1652,7 @@ grid_columns = 0
         assert_eq!(s.accent, "#4cc2ff");
         assert_eq!(s.theme, "omnidark");
         assert_eq!(s.background_color, "#05070b");
-        assert_eq!(s.search_provider, ""); // cleared -> UI falls back to DuckDuckGo
+        assert_eq!(s.search_provider, "https://duckduckgo.com/?q=");
         assert_eq!(s.sort, "alpha");
         assert_eq!(s.search_mode, "duckduckgo");
         assert_eq!(s.recents_show, "both");

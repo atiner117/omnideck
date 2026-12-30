@@ -411,6 +411,9 @@ All notable changes to OmniDeck are documented here. Format follows
 - **`[launch_overrides]` works for app tiles.** Extra arguments and environment were only applied to
   imported games. The key is the tile's `id`, as in `[launch_overrides.retroarch]`.
 - **A typo on a token line of `config.toml`** no longer writes the token to the log.
+- **Search engine and search address agree.** `search_mode = "google"` alone in `config.toml` still
+  searched with DuckDuckGo, and an own `search_provider` without a mode (as 0.1.0 wrote it) was
+  shown as DuckDuckGo in Settings.
 - **A linked `config.toml` whose target is missing** (a dotfiles folder that is not mounted yet) is
   reported, and no longer replaced by a new default file.
 - **Small mistakes in `config.toml` no longer break the dashboard.** Two tiles with the same `id`
