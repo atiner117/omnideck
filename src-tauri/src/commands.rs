@@ -189,6 +189,7 @@ pub async fn launch_library_game(
 /// Is the Lutris or Heroic game with this mark running (then it is in front now), or still
 /// starting? Its launcher would start it a second time.
 fn already_there(marker: &watchdog::GameMarker, launch_id: Option<&str>) -> bool {
+    watchdog::wait_while_closing(|| watchdog::is_closing(&marker.processes()));
     crate::switcher::show_library_game(&marker.processes()) || crate::switcher::tile_is_starting(launch_id)
 }
 
@@ -287,7 +288,11 @@ pub async fn launch_game(app: tauri::AppHandle, appid: String, name: Option<Stri
     crate::switcher::cancel_home_guard().await;
     // Running behind Home: its tile brings it back, like the tile of any open app.
     let running = appid.clone();
-    if blocking(move || crate::switcher::show_steam_game(&running)).await.unwrap_or(false) {
+    let show = move || {
+        watchdog::wait_while_closing(|| watchdog::steam_game_is_closing(&running));
+        crate::switcher::show_steam_game(&running)
+    };
+    if blocking(show).await.unwrap_or(false) {
         end_repeat_card(app, id);
         return Ok(());
     }
@@ -674,6 +679,7 @@ pub async fn deck_open() -> Result<Vec<watchdog::LiveApp>, String> {
 /// deck_open hid — re-show + SIGCONT — so the tap-tap round trip lands back in the app.
 #[tauri::command]
 pub async fn deck_cancel() -> bool {
+    tracing::info!("overview: dismissed, back to what was in front");
     blocking(crate::switcher::deck_cancel).await.unwrap_or(false)
 }
 
@@ -687,6 +693,7 @@ pub async fn deck_list() -> Result<Vec<watchdog::LiveApp>, String> {
 /// Choose Home instead of cancelling the overview back to the foreground app.
 #[tauri::command]
 pub fn deck_home() {
+    tracing::info!("overview: Home chosen");
     crate::switcher::deck_home();
 }
 
@@ -705,6 +712,7 @@ fn known_group(group: u32) -> Result<(), String> {
 /// Bring one app group to the front (deck card selected).
 #[tauri::command]
 pub async fn deck_show(group: u32) -> Result<(), String> {
+    tracing::info!("overview: opening app {group}");
     known_group(group)?;
     let ok = blocking(move || crate::switcher::show_group(group)).await.unwrap_or(false);
     if ok { Ok(()) } else { Err("could not show that app".into()) }
@@ -713,6 +721,7 @@ pub async fn deck_show(group: u32) -> Result<(), String> {
 /// Close one app group (deck card's close affordance / Select).
 #[tauri::command]
 pub async fn deck_close(group: u32) -> Result<(), String> {
+    tracing::info!("overview: closing app {group}");
     known_group(group)?;
     let ok = blocking(move || watchdog::close_group(group)).await.unwrap_or(false);
     if ok { Ok(()) } else { Err("could not close that app".into()) }
@@ -809,6 +818,7 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
     let game = tile.is_some_and(|a| apps::is_game_tile(a, apps::catalog));
     // A hand-made tile for a Steam game: that game, as if it came from the library.
     if let Some(appid) = steam_game_in(&exec).filter(|_| overrides.is_none()).map(str::to_string) {
+        watchdog::wait_while_closing(|| watchdog::steam_game_is_closing(&appid));
         if crate::switcher::show_steam_game(&appid) {
             end_repeat_card(app, id);
             return Ok(());
@@ -1122,6 +1132,7 @@ pub async fn quit(app: tauri::AppHandle) {
 /// Returns true if a signal reached a tracked app.
 #[tauri::command]
 pub fn close_current_app() -> bool {
+    tracing::info!("closing every app OmniDeck started (Close & return)");
     watchdog::return_home()
 }
 

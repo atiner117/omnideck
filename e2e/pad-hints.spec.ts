@@ -55,10 +55,10 @@ test("open dialogs and the overview switch too, and Xbox names leave no shape be
   await press(page, "East");
 
   await emit(page, "guide-hold");
-  await expect(page.locator(".deck-hint")).toContainText("A / Enter open · View / Delete close app · B / Esc back");
-  await expect(page.locator(".deck-x").first()).toContainText("✕"); // the close mark stays
+  await expect(page.locator(".deck-hint")).toContainText("A / Enter open · ↓ then A, View / Delete close app · B / Esc back");
+  await expect(page.locator(".deck-x").first()).toHaveText("Close"); // no ✕: on a PlayStation pad that opens the card
   await emit(page, "pad-style", "nintendo");
-  await expect(page.locator(".deck-hint")).toContainText("B / Enter open · − / Delete close app · A / Esc back");
+  await expect(page.locator(".deck-hint")).toContainText("B / Enter open · ↓ then B, − / Delete close app · A / Esc back");
 });
 
 test("the first-run questions name the buttons of the pad", async ({ page }) => {

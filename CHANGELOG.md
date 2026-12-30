@@ -449,6 +449,15 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **Closing a game from the couch.** In the overview, Down selects the Close under a card and the
+  bottom button presses it; before, only Select/Create closed, which not every pad or stream sends.
+  Close no longer has a ✕ on it, the PlayStation button that opens the card. On the Now Playing
+  card the ✕ now closes ("Close & return", also for a Steam game) and an arrow hides the card: the
+  ✕ only hid it, and the game stayed open behind Home.
+- **A game that is still closing does not come back.** Until it has saved and gone (5 seconds at
+  most, then it is ended), Back in the overview and a Guide tap stay on Home, and its tile waits
+  and then starts it anew instead of showing the old one just before it ended.
+- The log says what was chosen in the overview.
 - **The controller while an app is in front**: leaving an app with the right stick held no longer
   makes the pointer drift by itself in the next app; a controller that disconnects mid-press no
   longer leaves arrow presses, a mouse button or the pointer running; and a press on the phone

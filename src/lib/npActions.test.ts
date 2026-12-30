@@ -49,30 +49,41 @@ beforeEach(() => {
 
 describe("cardActions — which controls appear", () => {
   it("gives a launched app switch + close + dismiss, in that order", () => {
-    expect(labels(cardActions(card(), opts()))).toEqual(["Switch to app", "Close & return", "Dismiss card"]);
+    expect(labels(cardActions(card(), opts()))).toEqual(["Switch to app", "Close & return", "Hide card"]);
+  });
+
+  it("closes with the ✕, and hides the card with something else", () => {
+    for (const kind of ["app", "game"]) {
+      const crosses = cardActions(card({ kind }), opts()).filter((x) => x.icon === "cross");
+      expect(labels(crosses), kind).toEqual(["Close & return"]);
+    }
+  });
+
+  it("gives a Steam game's card a Close too, the backend ends those as well", () => {
+    expect(labels(cardActions(card({ kind: "game" }), opts()))).toEqual(["Close & return", "Hide card"]);
   });
 
   it("drops ⇄ outside a gamescope session — a desktop WM manages its own windows", () => {
     const a = cardActions(card(), opts({ inSession: false }));
-    expect(labels(a)).toEqual(["Close & return", "Dismiss card"]);
+    expect(labels(a)).toEqual(["Close & return", "Hide card"]);
     expect(a.some((x) => x.icon === "swap")).toBe(false);
   });
 
   it("puts the transport group first when the card carries MPRIS metadata", () => {
     const a = cardActions(card({ media: info() }), opts());
-    expect(labels(a)).toEqual(["Previous", "Play / Pause", "Next", "Switch to app", "Close & return", "Dismiss card"]);
+    expect(labels(a)).toEqual(["Previous", "Play / Pause", "Next", "Switch to app", "Close & return", "Hide card"]);
     expect(a.slice(0, 3).every((x) => x.kind === "media")).toBe(true);
   });
 
   it("gives the standalone unlaunched-media card transport only — nothing to switch, close or dismiss", () => {
     // kind "media" is the synthetic card for a player omnideck never launched: it owns no
-    // launch id, so ✕ must not offer to dismiss it.
+    // launch id, so nothing offers to hide it.
     const a = cardActions(card({ kind: "media", media: info() }), opts());
     expect(labels(a)).toEqual(["Previous", "Play / Pause", "Next"]);
   });
 
-  it("gives a non-app, non-media card (a launched movie/link) only the ✕", () => {
-    expect(labels(cardActions(card({ kind: "link", media: null }), opts()))).toEqual(["Dismiss card"]);
+  it("gives a non-app, non-media card (a launched movie/link) only the way to hide it", () => {
+    expect(labels(cardActions(card({ kind: "link", media: null }), opts()))).toEqual(["Hide card"]);
   });
 
   it("flips the play/pause icon on status, and only that icon", () => {
@@ -109,7 +120,7 @@ describe("cardActions — what run() actually calls", () => {
   });
 
   it("dismisses by the card's id, without closing the app", () => {
-    pick(cardActions(card({ id: "app-7" }), opts()), "Dismiss card").run();
+    pick(cardActions(card({ id: "app-7" }), opts()), "Hide card").run();
     expect(ondismiss).toHaveBeenCalledWith("app-7");
     expect(closeCurrentApp).not.toHaveBeenCalled();
   });
@@ -117,7 +128,7 @@ describe("cardActions — what run() actually calls", () => {
 
 describe("cardActions — the `after` hook (the overlay closes itself with it)", () => {
   it("runs after each terminal action", () => {
-    for (const label of ["Switch to app", "Close & return", "Dismiss card"]) {
+    for (const label of ["Switch to app", "Close & return", "Hide card"]) {
       after.mockClear();
       pick(cardActions(card(), opts()), label).run();
       expect(after, label).toHaveBeenCalledTimes(1);
@@ -136,6 +147,13 @@ describe("cardActions — the `after` hook (the overlay closes itself with it)",
     expect(after).toHaveBeenCalledTimes(1);
     await flush();
     expect(onerror).toHaveBeenCalledTimes(1);
+  });
+
+  it("says so when there was nothing to close", async () => {
+    closeCurrentApp.mockResolvedValueOnce(false);
+    pick(cardActions(card(), opts()), "Close & return").run();
+    await flush();
+    expect(onerror).toHaveBeenCalledWith("Couldn't close app", expect.any(String));
   });
 
   it("is optional — the card stack omits it and must not throw", () => {

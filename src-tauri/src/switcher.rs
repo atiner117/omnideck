@@ -1083,6 +1083,7 @@ fn pause_covered_steam_games() {
 fn back_to_foreign(gen: u64) -> bool {
     let Some(f) = *crate::sync::lock_or_recover(&FOREIGN, "switcher.FOREIGN") else { return false };
     if !f.newest && !crate::watchdog::live_groups().is_empty() { return false; }
+    if f.game.is_some_and(crate::watchdog::group_is_closing) { return false; }
     if let Some(game) = f.game { crate::pause::resume(game); }
     if raise_foreign(f.win, gen, None) != Reclaim::Done(true) {
         // Closed meanwhile, or it would not come forward and is still there to return to.
@@ -1237,7 +1238,8 @@ pub fn home_toggle() -> SwitchResult {
         let home = home_from_foreign(gen, false);
         return if home { SwitchResult::Home } else { SwitchResult::Unchanged };
     }
-    let apps = recent_apps();
+    let mut apps = recent_apps();
+    apps.retain(|a| !crate::watchdog::group_is_closing(a.group));
     for app in &apps {
         if let Some(game) = crate::watchdog::steam_game_of(app.group) {
             if show_steam_game_locked(&game, gen) { return SwitchResult::App; } // brings its own guard
@@ -1577,6 +1579,11 @@ static CANCEL_BODY_RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::Atomi
 fn deck_cancel_locked(gen: u64) -> bool {
     if_current(gen, || {
         let front = crate::sync::lock_or_recover(&LAST_HIDE, "switcher.LAST_HIDE").2;
+        // Closed on its card, and not gone yet: a game has seconds to save. Home is where we are.
+        if front.is_some_and(crate::watchdog::group_is_closing) {
+            deck_home();
+            return true;
+        }
         if let Some(group) = front { crate::pause::resume(group); }
         let mut aside = crate::aside::Aside::default();
         let back = deck_cancel_body(&mut aside);
@@ -1757,6 +1764,8 @@ pub(crate) enum Open {
 /// any other page leaves it asleep.
 pub(crate) fn show_if_open(id: Option<&str>, exec: &[String], wake_browser: bool) -> Open {
     if !session_ok() { return Open::Start(Vec::new()); }
+    crate::watchdog::wait_while_closing(|| same_program(exec).iter()
+        .any(|a| may_have_tile(a, id, exec) && crate::watchdog::group_is_closing(a.group)));
     let same = same_program(exec);
     let url = page_of(exec);
     // The session sees only its gamescope's window, so go by the address it was started with.
@@ -1904,6 +1913,7 @@ pub(crate) fn tile_is_starting(id: Option<&str>) -> bool {
     crate::watchdog::live_apps().iter().any(|a| {
         a.id.as_deref().and_then(tile).as_deref() == Some(&*tile_id)
             && a.survivors.is_empty()
+            && !a.closing
             && crate::watchdog::just_started(a.starttime)
             && !has_window(a.group)
     })

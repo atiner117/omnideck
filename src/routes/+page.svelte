@@ -695,6 +695,7 @@
   let deckOpen = $state(false);
   let deckApps = $state<LiveApp[]>([]);
   let deckFocus = $state(0);
+  let deckOnClose = $state(false); // Down from a card: its Close is selected
   let deckBusy = false;
   // An app's launcher icon/emoji for its card, matched by launch id then name (games show 🎮).
   function deckIcon(a: LiveApp): string {
@@ -718,6 +719,7 @@
     try {
       deckApps = await api.deckOpen(); // backend owns MRU ordering; do not sort by card index
       deckFocus = deckApps.length ? 1 : 0;
+      deckOnClose = false;
       // Show Home even with no live cards. B/Guide dismisses via deck_cancel, which also
       // recovers stopped leaderless survivors that no longer have a card.
       deckOpen = true;
@@ -738,7 +740,9 @@
     } catch (e) { reportError("Couldn't dismiss overview", e); }
     finally { deckBusy = false; }
   }
-  function deckMove(d: number) { deckFocus = clamp(deckFocus + d, 0, deckApps.length); }
+  function deckMove(d: number) { deckFocus = clamp(deckFocus + d, 0, deckApps.length); deckOnClose = false; }
+  /** Down goes to the card's Close, up back to the card. Home has none. */
+  function deckRow(d: number) { deckOnClose = d > 0 && deckFocus > 0; }
   async function deckSelect(index = deckFocus) {
     if (!deckOpen || deckBusy) return;
     const a = index === 0 ? null : deckApps[index - 1];
@@ -759,6 +763,7 @@
       await api.deckClose(a.group);
       deckApps = deckApps.filter((x) => x.group !== a.group);
       deckFocus = clamp(index, 0, deckApps.length);
+      deckOnClose = false; // or the next press would close the app that took its place
     } catch (e) {
       // Keep the card on failure: silently dropping it would claim a close that never happened.
       reportError("Couldn't close app", e);
@@ -786,7 +791,7 @@
     if (t.kind === "app" && t.app.id === "media-library") { mediaNav.openLibrary(); return; }
     if (launchBusy) return;
     starts++; launchBusy = true;
-    later(() => (launchBusy = false), 1500);
+    const settled = new Promise<void>((r) => later(r, 1500));
     const name = t.kind === "game" ? t.game.name : t.app.name;
     // A UNIQUE per-launch id (not the tile id) — see $lib/launchId for the format contract.
     // The backend passes this straight back as the exit key; the tile id stays the
@@ -811,6 +816,10 @@
       status = "";
       reportError(`Couldn't start ${name}: ${String(e).slice(0, 140)}`, e);
       return;
+    } finally {
+      // Not before the backend is done: it waits for a game that is still closing, and a second
+      // press meanwhile started it twice.
+      settled.then(() => (launchBusy = false));
     }
     later(() => (status = ""), 3500);
   }
@@ -1131,13 +1140,15 @@
       pad: () => {},
     },
     {
-      // Overview: Home (0) + MRU app cards. Arrows select; Enter/A opens;
-      // Delete/Select closes an app only; Esc/B/Guide dismisses to prior foreground.
+      // Overview: Home (0) + MRU app cards. Left/right select; Enter/A opens; Down, then Enter/A
+      // closes, as Delete/Select does at once; Esc/B/Guide dismisses to prior foreground.
       open: () => deckOpen,
       key: (e) => {
-        if (["ArrowLeft", "ArrowRight", "Enter", "Delete", "Backspace", "Escape"].includes(e.key)) e.preventDefault();
+        if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Enter", "Delete", "Backspace", "Escape"].includes(e.key)) e.preventDefault();
         if (e.key === "ArrowLeft") deckMove(-1);
         else if (e.key === "ArrowRight") deckMove(1);
+        else if (e.key === "ArrowUp") deckRow(-1);
+        else if (e.key === "ArrowDown") deckRow(1);
         else if (e.key === "Enter" || e.key === "Delete" || e.key === "Backspace") {
           // The card of the focused button: Tab moves the focus without moving the selection, so
           // the selection alone opened or closed the card Tab had left (XF-11). Enter on a
@@ -1146,18 +1157,21 @@
           const close = el?.closest<HTMLElement>("[data-deck-close]");
           const open = el?.closest<HTMLElement>("[data-deck]");
           const card = close ? Number(close.dataset.deckClose) : open ? Number(open.dataset.deck) : deckFocus;
-          if (e.key === "Enter" && !close) deckSelect(card); else deckKill(card);
+          if (e.key === "Enter" && !close && (open || !deckOnClose)) deckSelect(card); else deckKill(card);
         }
         else if (e.key === "Escape") closeDeck();
       },
       pad: (c) => {
         if (c === "DPadLeft") holdStart(c, () => deckMove(-1));
         else if (c === "DPadRight") holdStart(c, () => deckMove(1));
-        else if (c === "South" || c === "West") deckSelect();
+        else if (c === "DPadDown") deckRow(1);
+        else if (c === "DPadUp") deckRow(-1);
+        else if (c === "South" || c === "West") { if (deckOnClose) deckKill(); else deckSelect(); }
         else if (c === "Select") deckKill();
         else if (c === "East" || c === "Start") closeDeck();
       },
-      stickX: (d) => deckMove(d), // horizontal card row — vertical stick is meaningless here
+      stickX: (d) => deckMove(d), // the card row
+      stickY: (d) => deckRow(d), // a card and its Close
     },
     {
       // Now Playing transport (bcfeb03): L/R across the actions, A/Enter activates, B/Esc
@@ -1542,6 +1556,7 @@
         const i = sel === undefined ? -1 : a.findIndex((x) => x.group === sel);
         deckApps = a;
         deckFocus = i >= 0 ? i + 1 : clamp(deckFocus, 0, a.length);
+        if (i < 0) deckOnClose = false; // the selected app is gone: never on to the next one's Close
       }).catch(() => {});
     }).then((u) => off.push(u));
     api.onLaunchNote((e) => { launchNote = e.payload; noteCount++; noteSeen = false; }).then((u) => off.push(u));
@@ -1861,8 +1876,8 @@
   {/if}
 
   {#if deckOpen}
-    <DeckSwitcher apps={deckApps} focus={deckFocus} iconFor={deckIcon}
-      onfocus={(i) => (deckFocus = i)} onselect={deckSelect} onkill={deckKill} onclose={closeDeck} />
+    <DeckSwitcher apps={deckApps} focus={deckFocus} onClose={deckOnClose} iconFor={deckIcon}
+      onfocus={(i, onClose = false) => { deckFocus = i; deckOnClose = onClose; }} onselect={deckSelect} onkill={deckKill} onclose={closeDeck} />
   {/if}
 
   {#if npOpen}
