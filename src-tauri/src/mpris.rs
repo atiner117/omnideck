@@ -41,6 +41,22 @@ struct PlayerState {
     title: String,
     artist: String,
     last_change: Instant, // recency decides which player the Now Playing card shows
+    pid: Option<u32>,     // the process behind the bus name, to see that it is frozen
+}
+
+/// A player OmniDeck froze with its app (switcher: a hidden app without sound is stopped) sends
+/// no signal, so its last word stays. If that was "Playing", the card kept playing, its bars kept
+/// moving, and the screensaver never came on Home. A stopped process plays nothing: Paused.
+fn status_of(p: &PlayerState) -> &str {
+    if p.status == "Playing" && p.pid.is_some_and(process_stopped) { "Paused" } else { &p.status }
+}
+
+/// State `T` (SIGSTOP) in /proc/<pid>/stat. The name in brackets may hold spaces, so after the last `)`.
+fn process_stopped(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|s| s.rsplit_once(") ").map(|(_, rest)| rest.starts_with(['T', 't'])))
+        .unwrap_or(false)
 }
 
 static STATE: OnceLock<Mutex<HashMap<String, PlayerState>>> = OnceLock::new();
@@ -108,12 +124,12 @@ fn title_artist(md: &HashMap<String, OwnedVariant>) -> (String, String) {
 fn best_info(players: &HashMap<String, PlayerState>) -> Option<MediaInfo> {
     let p = players
         .values()
-        .max_by_key(|p| (p.status == "Playing", p.last_change))?;
+        .max_by_key(|p| (status_of(p) == "Playing", p.last_change))?;
     if p.title.is_empty() && p.artist.is_empty() {
         return None;
     }
     Some(MediaInfo {
-        status: p.status.clone(),
+        status: status_of(p).to_string(),
         title: p.title.clone(),
         artist: p.artist.clone(),
         player: p.identity.clone(),
@@ -127,7 +143,7 @@ fn best_info(players: &HashMap<String, PlayerState>) -> Option<MediaInfo> {
 pub fn any_playing() -> bool {
     crate::sync::lock_or_recover(state(), "mpris.players")
         .values()
-        .any(|p| p.status == "Playing")
+        .any(|p| status_of(p) == "Playing")
 }
 
 /// Snapshot for the `media_now_playing` command (frontend's initial fetch).
@@ -227,7 +243,11 @@ async fn fetch_player(conn: &zbus::Connection, name: &str, owner: String) -> Opt
         Ok(id) if !id.is_empty() => id,
         _ => name.trim_start_matches(MPRIS_PREFIX).to_string(),
     };
-    Some(PlayerState { owner, identity, status, title, artist, last_change: Instant::now() })
+    let pid = match (zbus::fdo::DBusProxy::new(conn).await, zbus::names::BusName::try_from(owner.as_str())) {
+        (Ok(dbus), Ok(bus)) => dbus.get_connection_unix_process_id(bus).await.ok(),
+        _ => None,
+    };
+    Some(PlayerState { owner, identity, status, title, artist, last_change: Instant::now(), pid })
 }
 
 /// One-shot snapshot for the `omnideck media` debug CLI: list every MPRIS player on the
@@ -404,6 +424,27 @@ async fn run_session(app: &tauri::AppHandle) -> zbus::Result<()> {
         }
     });
 
+    // A frozen or thawed player says nothing itself (see `status_of`): look every 2 s while one
+    // plays and tell the page when the answer changes. Nothing to read while nothing plays.
+    let app_f = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut was: Vec<String> = Vec::new();
+        while SESSION_GEN.load(Ordering::SeqCst) == my_gen {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let mut now: Vec<String> = crate::sync::lock_or_recover(state(), "mpris.players")
+                .iter()
+                .filter(|(_, p)| p.status == "Playing" && status_of(p) != "Playing")
+                .map(|(name, _)| name.clone())
+                .collect();
+            now.sort();
+            if now != was {
+                tracing::info!("mpris: players frozen with their app: {}", now.len());
+                emit_current(&app_f);
+                was = now;
+            }
+        }
+    });
+
     // Property changes from any player, matched back via the sender's unique name. This loop
     // ending means the property stream (and thus the connection) died → return to reconnect.
     while let Some(msg) = props_stream.next().await {
@@ -486,6 +527,7 @@ mod tests {
                 title: "Newer But Paused".into(),
                 artist: String::new(),
                 last_change: Instant::now(),
+                pid: None,
             },
         );
         players.insert(
@@ -497,9 +539,36 @@ mod tests {
                 title: "Older But Playing".into(),
                 artist: String::new(),
                 last_change: old,
+                pid: None,
             },
         );
         assert_eq!(best_info(&players).unwrap().title, "Older But Playing");
+    }
+
+    /// A player frozen with its app said "Playing" last: the card says Paused, the screensaver may come,
+    /// and another player that really plays is the one shown.
+    #[test]
+    fn a_frozen_player_is_not_playing() {
+        let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = child.id();
+        let player = |title: &str, pid| PlayerState {
+            owner: ":1.4".into(), identity: "Frozen".into(), status: "Playing".into(), title: title.into(),
+            artist: String::new(), last_change: Instant::now(), pid,
+        };
+        let mut players = HashMap::from([("org.mpris.MediaPlayer2.frozen".to_string(), player("Muted preview", Some(pid)))]);
+        assert_eq!(best_info(&players).unwrap().status, "Playing");
+        unsafe { libc::kill(pid as i32, libc::SIGSTOP) };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !process_stopped(pid) && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(10)); }
+        assert_eq!(best_info(&players).unwrap().status, "Paused");
+        let mut real = player("Real song", None);
+        real.last_change = Instant::now() - Duration::from_secs(60);
+        players.insert("org.mpris.MediaPlayer2.real".into(), real);
+        assert_eq!(best_info(&players).unwrap().title, "Real song");
+        unsafe { libc::kill(pid as i32, libc::SIGCONT) };
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(!process_stopped(pid));
     }
 
     #[test]
@@ -514,6 +583,7 @@ mod tests {
                 title: String::new(),
                 artist: String::new(),
                 last_change: Instant::now(),
+                pid: None,
             },
         );
         assert!(best_info(&players).is_none());

@@ -408,6 +408,10 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **A player frozen with its app no longer plays on** (`mpris.rs`): a hidden app without sound is
+  stopped (SIGSTOP), so its player sends nothing more. If its last word was "Playing", the Now
+  Playing card kept playing on Home, its bars kept moving, and the screensaver never came. A
+  stopped player now counts as paused, and the page hears about it within 2 s.
 - **Imported games and films are no longer at risk of being killed about nine seconds after they
   start.** They were started from a worker thread that ends when idle, and Linux then ends every
   program that asked to go down with its parent (gamescope's launch helper does). Everything the
