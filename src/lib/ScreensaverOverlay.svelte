@@ -89,6 +89,15 @@
 
   function tick() {
     const now = Date.now();
+    if (now < lastTick) {
+      // The clock was set back (time sync after boot, Windows on the same machine). Keep the time we
+      // have been idle, or the saver stays away, and its clock stands still, for that long.
+      const back = lastTick - now;
+      lastActive -= back;
+      lastLocal -= back;
+      lastShuffle -= back;
+      lastAsk -= back;
+    }
     if (playing || now - lastTick > RESUME_GAP_MS) lastActive = now; // never dim a movie or a fresh resume
     lastTick = now;
     const idle = (now - lastActive) / 1000;
