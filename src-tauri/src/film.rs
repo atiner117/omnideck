@@ -1,4 +1,5 @@
-// OmniDeck — a film waits while Home is in front of it.
+// OmniDeck — the films of the Media Library: they wait while Home is in front of them, and the
+// phone remote and the sleep timer reach them.
 //
 // What can be heard goes on behind Home (switcher.rs). That is right for music, but a film went on
 // too, and whoever came back had missed that part. OmniDeck starts the films of the Media Library
@@ -40,6 +41,47 @@ pub fn go_on(group: u32) {
     }
 }
 
+fn players() -> Vec<u32> {
+    crate::watchdog::live_apps().iter().map(|a| a.group).collect()
+}
+
+/// The film in front. A plain desktop does not say what is in front: there, the newest one.
+fn in_front() -> Option<Mpv> {
+    let players = players();
+    if !crate::switcher::session_ok() {
+        return players.into_iter().rev().find_map(Mpv::of);
+    }
+    Mpv::of(crate::switcher::owning_group(crate::switcher::pid_in_front()?, &players)?)
+}
+
+/// A media button of the phone remote, for the film in front; `None` if there is none. Without an
+/// extra plugin mpv does not announce itself like other players (MPRIS), so play/pause started a
+/// music player in the background over the film.
+pub fn control(action: &str) -> Option<Result<(), String>> {
+    in_front().map(|mut mpv| mpv.press(action))
+}
+
+/// The film in front, for the phone's page.
+pub fn now_playing() -> Option<crate::mpris::MediaInfo> {
+    let mut mpv = in_front()?;
+    let paused = mpv.get("pause")? == json!(true);
+    Some(crate::mpris::MediaInfo {
+        status: if paused { "Paused" } else { "Playing" }.into(),
+        title: mpv.get("media-title")?.as_str()?.into(),
+        artist: String::new(),
+        player: "Media Library".into(),
+    })
+}
+
+/// The sleep timer has run out. Returns how many were playing.
+pub fn pause_all() -> usize {
+    pause_these(players())
+}
+
+fn pause_these(players: Vec<u32>) -> usize {
+    players.into_iter().filter_map(Mpv::of).filter_map(|mut mpv| (mpv.get("pause")? == json!(false) && mpv.pause(true)).then_some(())).count()
+}
+
 struct Mpv(BufReader<UnixStream>);
 
 impl Mpv {
@@ -75,6 +117,20 @@ impl Mpv {
         self.ask(json!(["get_property", property])).map(|a| a["data"].clone())
     }
 
+    fn press(&mut self, action: &str) -> Result<(), String> {
+        let (command, refused) = match action {
+            "play-pause" => (json!(["cycle", "pause"]), "the film does not answer"),
+            "next" => (json!(["add", "chapter", 1]), "this film has no chapters"),
+            "previous" => (json!(["add", "chapter", -1]), "this film has no chapters"),
+            "stop" => {
+                self.ask(json!(["quit"])); // it may be gone before the answer
+                return Ok(());
+            }
+            _ => return Err(format!("unknown media action: {action}")),
+        };
+        self.ask(command).map(drop).ok_or_else(|| refused.into())
+    }
+
     fn pause(&mut self, on: bool) -> bool {
         self.ask(json!(["set_property", "pause", on])).is_some()
     }
@@ -102,10 +158,11 @@ mod tests {
                     let mut paused = shared.lock().unwrap();
                     let data = match (q["command"][0].as_str(), q["command"][1].as_str()) {
                         (Some("set_property"), _) => { *paused = q["command"][2] == true; Value::Null }
+                        (Some("cycle"), _) => { *paused = !*paused; Value::Null }
                         (_, Some("pause")) => json!(*paused),
                         _ => albumart.clone(),
                     };
-                    let error = if data.is_null() && q["command"][0] == "get_property" { "property unavailable" } else { "success" };
+                    let error = if q["command"][0] == "add" { "error running command" } else if data.is_null() && q["command"][0] == "get_property" { "property unavailable" } else { "success" };
                     writeln!(out, "{}", json!({ "event": "property-change", "name": "pause" })).unwrap();
                     writeln!(out, "{}", json!({ "data": data, "request_id": q["request_id"], "error": error })).unwrap();
                 }
@@ -114,8 +171,8 @@ mod tests {
         let child = std::process::Command::new("sh")
             .args(["-c", "sleep 20; :", "mpv", &format!("--input-ipc-server={}", socket.display())])
             .process_group(0).spawn().unwrap();
-        // The kernel fills it in a moment after the start.
-        while std::fs::read(format!("/proc/{}/cmdline", child.id())).unwrap().is_empty() {
+        // For a moment after the start it is still ours, then empty.
+        while !std::fs::read_to_string(format!("/proc/{}/cmdline", child.id())).unwrap().contains("omnideck-mpv-") {
             std::thread::yield_now();
         }
         (child, state)
@@ -147,5 +204,24 @@ mod tests {
             unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
             let _ = child.wait();
         }
+    }
+
+    #[test]
+    fn the_phone_and_the_sleep_timer_reach_a_film() {
+        let is_paused = |s: &Arc<Mutex<bool>>| *s.lock().unwrap();
+        let (mut film, state) = player("phone", json!(false), false);
+        // A connection for each press: this made-up player serves one at a time.
+        let press = |action: &str| Mpv::of(film.id()).unwrap().press(action);
+        assert_eq!(press("play-pause"), Ok(()));
+        assert!(is_paused(&state));
+        assert_eq!(pause_these(vec![film.id()]), 0, "it was paused already");
+        assert_eq!(press("play-pause"), Ok(()));
+        assert!(!is_paused(&state));
+        assert_eq!(press("next"), Err("this film has no chapters".into()));
+        assert!(press("explode").is_err());
+        assert_eq!(pause_these(vec![std::process::id(), film.id()]), 1);
+        assert!(is_paused(&state));
+        unsafe { libc::kill(-(film.id() as i32), libc::SIGKILL) };
+        let _ = film.wait();
     }
 }

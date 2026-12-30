@@ -114,6 +114,9 @@ struct AppDispatch {
 
 impl Dispatch for AppDispatch {
     fn transport(&self, action: &str) -> Result<(), String> {
+        if let Some(done) = crate::film::control(action) {
+            return done;
+        }
         // mpris::control is async (zbus); the server runs on plain threads, so block on
         // Tauri's runtime — these are millisecond D-Bus round-trips.
         tauri::async_runtime::block_on(crate::mpris::control(action))
@@ -140,7 +143,7 @@ impl Dispatch for AppDispatch {
     }
 
     fn status(&self) -> serde_json::Value {
-        serde_json::json!({ "ok": true, "now_playing": crate::mpris::now_playing() })
+        serde_json::json!({ "ok": true, "now_playing": crate::film::now_playing().or_else(crate::mpris::now_playing) })
     }
 }
 

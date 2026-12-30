@@ -408,6 +408,9 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **The phone remote and the sleep timer reach a film from the Media Library.** Play/pause on the
+  phone went past the film and started the music player behind it, stop did nothing, and the sleep
+  timer let the film play on. Next and previous jump between chapters.
 - **A film from the Media Library waits while Home or the overview is in front.** It has sound, so it
   went on like music does, and that part was missed. It goes on when it is in front again, unless it
   was paused by hand.
