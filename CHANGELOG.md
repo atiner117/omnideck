@@ -438,6 +438,9 @@ All notable changes to OmniDeck are documented here. Format follows
 - **A Jellyfin behind an http to https redirect works**: redirects on the same host are followed
   with the login, for marking as watched as well. A redirect to another host, or from https down
   to http, is refused, so the login never goes there.
+- **Subtitle files next to a film are there in mpv.** Only the subtitles inside the video file were
+  offered; an `.srt`, `.ass` or `.vtt` beside it was missing. They are in mpv's subtitle list now,
+  with their name and language, and the one your Jellyfin settings ask for is switched on.
 - **A media library that fails to open says why**, not just "Media library".
 - **Media library browsing keeps your place**: Back returns to the row you opened (it went to the
   top), a folder that answers late no longer pulls you back into it after Back or reopens over a
