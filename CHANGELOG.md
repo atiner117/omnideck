@@ -459,6 +459,8 @@ All notable changes to OmniDeck are documented here. Format follows
 - **Play works for a paused music app behind Home**, on its card, with L1 and from the phone. OmniDeck puts
   a silent app to sleep there, so the button did nothing for two seconds and then failed. It now wakes the app,
   which stays in the background.
+- **Music that plays always has a card.** With three apps opened after it the card was gone, and L1 could not
+  reach pause or next. Song and artist have a space between them again.
 - **Closing a game from the couch.** In the overview, Down selects the Close under a card and the
   bottom button presses it. It is part of the card and names its app ("Close ELDEN RING"), and turns
   the card red while it is selected; before, only Select/Create closed, which not every pad or stream sends.

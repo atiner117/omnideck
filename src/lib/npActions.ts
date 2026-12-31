@@ -24,7 +24,9 @@ export function nowPlayingCards(list: Omit<NowCard, "media">[], media: MediaInfo
     if (isMedia && media) mediaShown = true;
     out.push({ ...e, media: isMedia ? media : null });
   }
-  if (media?.status === "Playing" && !mediaShown) out.push(playerCard(media));
+  // Three fit. The music that plays is always one of them: with three apps opened after it, its card
+  // was the fourth, and neither the card nor L1 could pause it.
+  if (media?.status === "Playing" && !mediaShown) return [...out.slice(0, 2), playerCard(media)];
   return out.slice(0, 3);
 }
 

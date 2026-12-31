@@ -195,6 +195,13 @@ describe("nowPlayingCards", () => {
     expect(nowPlayingCards([game], info()).map((c) => c.id)).toEqual(["g#1", "media"]);
     expect(nowPlayingCards([game], info({ status: "Paused" })).map((c) => c.id)).toEqual(["g#1"]);
   });
+  it("keeps the card of music that plays when three apps were opened after it", () => {
+    const three = ["g#3", "g#2", "g#1"].map((id) => ({ ...game, id }));
+    const cards = nowPlayingCards(three, info());
+    expect(cards.map((c) => c.id)).toEqual(["g#3", "g#2", "media"]);
+    expect(overlayCard(cards, info(), null)?.id).toBe("media");
+    expect(nowPlayingCards(three, null)).toHaveLength(3);
+  });
 });
 
 describe("overlayCard — what the pad overlay controls", () => {

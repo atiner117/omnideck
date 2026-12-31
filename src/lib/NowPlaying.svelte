@@ -31,7 +31,7 @@
         {:else}<span class="np-spinner"></span>{/if}
         <span class="np-label">
           {c.media ? "Now playing" : c.kind === "game" ? "Game running" : "Running"}<br />
-          {#if c.media && c.media.title}<b>{c.media.title}</b>{#if c.media.artist}<span class="np-sub"> — {c.media.artist}</span>{/if}
+          {#if c.media && c.media.title}<b>{c.media.title}</b>{#if c.media.artist}<span class="np-sub">{` — ${c.media.artist}`}</span>{/if}
           {:else}<b>{c.name}</b>{/if}
         </span>
         {#if c.media}
