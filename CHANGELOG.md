@@ -449,6 +449,7 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **The buttons of the phone remote stay where they are** when the next song has a long title.
 - **Closing a game from the couch.** In the overview, Down selects the Close under a card and the
   bottom button presses it. It is part of the card and names its app ("Close ELDEN RING"), and turns
   the card red while it is selected; before, only Select/Create closed, which not every pad or stream sends.
