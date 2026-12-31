@@ -303,6 +303,13 @@ scenario("the pictures a removed filter held are read again", function()
   W.ops = {}; key("F4")
   check(W.ops[3] == "seek 0 relative+exact" and count_ops("^seek") == 1,
         "from one to the next, before the graphics card is asked: " .. table.concat(W.ops, "; "))
+  key("F1"); key("F4")
+  W.ops = {}; W.keys.F3(); advance(0.2)   -- the seek takes 0.2 s
+  check(W.ops[#W.ops]:find("^seek") ~= nil, "nothing new in the chain before the film is there, or all pictures from "
+        .. "the last keyframe on go through it: " .. table.concat(W.ops, "; "))
+  advance(1)
+  check(labels() == "omnirate omnidn omniinterp" and count_ops("^add") == 1 and count_ops("^seek") == 1, "then both, once: " .. table.concat(W.ops, "; "))
+  key("F3")
   W.ops = {}; key("F1")
   check(count_ops("^seek") == 1 and W.ops[#W.ops]:find("^seek") ~= nil, "after switching off: " .. table.concat(W.ops, "; "))
   W.ops = {}; key("F1")
@@ -591,7 +598,7 @@ scenario("an ai fallback skips the old filter's late errors but not its replacem
   W.msgs["omnideck-interp"]("ai"); advance(2)
   log_line("vapoursynth", "error", "Filter error at frame 60: boom")
   log_line("vf", "error", "Disabling filter omniinterp.00 because it has failed.")
-  advance(0.1)
+  advance(0.5)   -- the film is read again first
   check(state().active == "smooth" and chain() == "interpolate-basic", "late lines are not the new filter's, got " ..
         tostring(state().active) .. "/" .. chain())
   log_line("vapoursynth", "error", "Script evaluation failed: No attribute with the name mv exists")

@@ -128,6 +128,7 @@ local swap_marker, swap_marker_until, swap_count = nil, 0, 0 -- see remove_faile
 local seek_epoch = nil
 local vram_cache, status_shown_at = nil, -1e9
 local running, waiting = false, nil   -- see change_vf
+local until_it_moves
 
 -- Optional host tools, looked up once on PATH; every use is skipped cleanly when absent.
 local function which(name)
@@ -168,9 +169,11 @@ local function mark_rate() rate_mark = mp.get_time() end
 -- the picture stood still for 3 to 6 s until it had caught up (measured). So mpv goes to where it is then,
 -- and reads those pictures again.
 local lost = false
-local function read_again()
-  if lost and mp.get_property_bool("seekable") then mp.commandv("seek", 0, "relative+exact") end
+local function read_again()   -- true if it goes there
+  local go = lost and mp.get_property_bool("seekable")
   lost = false
+  if go then mp.commandv("seek", 0, "relative+exact") end
+  return go
 end
 -- Remove a labeled vf entry only when it is present (a failed filter may already be gone).
 local function remove(label)
@@ -587,7 +590,14 @@ function rebuild_vf(ctx)
   remove("omnidn")
   remove("omniinterp")
   mark_rate()
-  read_again()   -- before the new ones: the film goes on while `preflight` asks the graphics card
+  -- The new ones come when the film is there. mpv reads from the last keyframe on, and in the chain already
+  -- they had to work through all of that: the picture stood still for up to 10 s, by the distance (measured).
+  if read_again() and (denoise or INTERP[eff].file) then
+    if waiting ~= "enter" then waiting = ctx or "enter" end
+    publish()
+    until_it_moves()
+    return
+  end
   append_interp(ctx or "enter")
   if denoise and not INTERP[eff].file then mp.commandv("vf", "append", DENOISE) end
   reapply_scale()
@@ -681,7 +691,7 @@ local function not_running()
   running = false
   if settle then settle:kill(); settle = nil end
 end
-local function until_it_moves()
+function until_it_moves()
   not_running()
   local from = mp.get_property_number("time-pos", 0)
   settle = mp.add_periodic_timer(0.05, function()
