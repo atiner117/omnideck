@@ -18,6 +18,7 @@ import type { LiveApp } from "../../src/lib/bindings/LiveApp";
 import type { MediaInfo } from "../../src/lib/bindings/MediaInfo";
 import type { MediaItem } from "../../src/lib/bindings/MediaItem";
 import type { MediaSections } from "../../src/lib/bindings/MediaSections";
+import type { PadStyle } from "../../src/lib/bindings/PadStyle";
 import type { UpdateInfo } from "../../src/lib/bindings/UpdateInfo";
 
 /** A binding type as it arrives over IPC: ts-rs `bigint` fields are JSON numbers on the wire. */
@@ -47,12 +48,18 @@ export type Backend = {
   sessionEnd: { after: number; error: string | null };
   /** What a Guide tap did (`switch_app`). */
   switchResult: SwitchResult;
+  /** Why an enhanced web tile would open normally (`enhancement_blocker`); null = it would not. */
+  enhancementBlocker: string | null;
+  /** Whose button names the hints use (`pad_style`); null = no pad seen yet. */
+  padStyle: PadStyle | null;
   update: Wire<UpdateInfo>;
   /** `get_art` responses (data URLs), keyed by the on-disk path the UI asks for. */
   art: Record<string, string>;
   /** `app_icon` responses (data URLs), keyed by site URL. Empty = built-in fallback. */
   appIcons: Record<string, string>;
   inSession: boolean;
+  /** The pictures the page last drew for the on-screen keyboard. */
+  keyboard?: string[];
   cef?: boolean;
   /** Commands that fail, with the error the backend would give. */
   failing?: Record<string, string>;
@@ -193,6 +200,8 @@ const item = (i: Partial<Wire<MediaItem>> & Pick<Wire<MediaItem>, "id" | "name" 
   series: null,
   position_secs: null,
   played: false,
+  season: null,
+  episode: null,
   ...i,
 });
 
@@ -202,6 +211,9 @@ const MEDIA_SECTIONS: Wire<MediaSections> = {
   resume: [
     item({ id: "ep-andor-107", name: "Announcement", kind: "Episode", series: "Andor", played_pct: 41, runtime_mins: 47, position_secs: 1_162 }),
     item({ id: "mv-dune2", name: "Dune: Part Two", kind: "Movie", runtime_mins: 166, played_pct: 12, position_secs: 1_195 }),
+  ],
+  next_up: [
+    item({ id: "ep-severance-203", name: "Who Is Alive?", kind: "Episode", series: "Severance", season: 2, episode: 3, runtime_mins: 50 }),
   ],
   latest: [
     item({ id: "mv-arrival", name: "Arrival", kind: "Movie", runtime_mins: 116 }),
@@ -332,6 +344,8 @@ export function defaultBackend(): Backend {
     liveApps: [],
     sessionEnd: { after: 0, error: null },
     switchResult: "app",
+    enhancementBlocker: null,
+    padStyle: null,
     update: { current: "0.2.0", latest: "0.2.0", update_available: false, url: "", notes: "" },
     art: {},
     // No favicons: `app_icon` returns data URLs the backend fetched from the network, which

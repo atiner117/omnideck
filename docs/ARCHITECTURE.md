@@ -71,7 +71,9 @@ settings, app tiles, favorites, recents, the media-server pairing. Three invaria
   in `+page.svelte`.
 - **Escape hatches while an app is focused**: hotkey.rs grabs Ctrl+Alt+Home/End on the X
   root window (grabs resolve before focus delivery), and navpad.rs bridges the pad into a
-  virtual uinput keyboard/mouse so the controller drives the *launched* app.
+  virtual uinput keyboard/mouse so the controller drives the *launched* app. keyboard.rs is
+  the on-screen keyboard over that app: a gamescope overlay window that never has the focus,
+  with pictures the page draws and text typed through XTEST.
 
 ## Session vs desktop
 

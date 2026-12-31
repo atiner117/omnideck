@@ -73,6 +73,22 @@ pub fn ensure_gpu_env() {
     let _ = cmd.exec(); // replaces this process; returns only on failure
 }
 
+/// What `program` needs in `VSSCRIPT_PATH`, from where mpv 0.42 loads VapourSynth: nothing unless it
+/// is an mpv of this system (a Flatpak has a VapourSynth of its own, and mpv does not look further if
+/// the file is missing), or if the user has set it.
+pub fn vsscript_for(program: &str) -> Option<std::path::PathBuf> {
+    let mpv = std::path::Path::new(program).file_name()?.to_str()?.contains("mpv");
+    if mpv && std::env::var_os("VSSCRIPT_PATH").is_none() { vsscript_behind_link("/usr/lib") } else { None }
+}
+
+/// The real file, where `libvsscript.so` is a link into a Python folder, as on Arch. VapourSynth
+/// looks itself up in its settings under the path it was loaded by, and those name the real file:
+/// through the link nothing starts, and mpv has neither interpolation (F4) nor denoise (F3).
+fn vsscript_behind_link(dir: &str) -> Option<std::path::PathBuf> {
+    let link = std::path::Path::new(dir).join("libvsscript.so");
+    std::fs::canonicalize(&link).ok().filter(|real| *real != link)
+}
+
 #[cfg(not(unix))]
 pub fn ensure_gpu_env() {}
 
@@ -135,4 +151,28 @@ fn query_display_modes() -> Result<Vec<DisplayMode>, Box<dyn std::error::Error>>
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn vapoursynth_is_named_by_its_real_file() {
+        let dir = std::env::temp_dir().join(format!("omnideck-vsscript-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("python")).unwrap();
+        let dir = dir.canonicalize().unwrap(); // the folder itself may be behind a link
+        let find = || super::vsscript_behind_link(dir.to_str().unwrap());
+        assert_eq!(find(), None, "not installed");
+        std::fs::write(dir.join("python/libvsscript.so"), "").unwrap();
+        // As Arch has it: a link to a link to the file.
+        std::os::unix::fs::symlink("python/libvsscript.so", dir.join("libvapoursynth-script.so.0")).unwrap();
+        std::os::unix::fs::symlink("libvapoursynth-script.so.0", dir.join("libvsscript.so")).unwrap();
+        assert_eq!(find(), Some(dir.join("python/libvsscript.so")));
+        std::fs::remove_file(dir.join("libvsscript.so")).unwrap();
+        std::fs::write(dir.join("libvsscript.so"), "").unwrap();
+        assert_eq!(find(), None, "the file itself");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(super::vsscript_for("flatpak"), None);
+        assert_eq!(super::vsscript_for("/usr/bin/brave"), None);
+        assert_eq!(super::vsscript_for("/usr/bin/jellyfin-mpv-shim"), super::vsscript_for("mpv"));
+    }
 }

@@ -1,11 +1,13 @@
 <!-- Controller task overview: Home is always first; app cards preserve the backend's MRU order.
      The page owns keyboard/gamepad routing and all IPC. -->
 <script lang="ts">
-  import type { LiveApp } from "./backend";
+  import { cardKey, type LiveApp } from "./backend";
+  import { pad } from "./pad.svelte";
 
   let {
     apps,
     focus,
+    onClose,
     iconFor,
     onfocus,
     onselect,
@@ -14,8 +16,10 @@
   }: {
     apps: LiveApp[];
     focus: number;
+    /** the selected card's Close is selected, not the card itself */
+    onClose: boolean;
     iconFor: (a: LiveApp) => string;
-    onfocus: (i: number) => void;
+    onfocus: (i: number, onClose?: boolean) => void;
     onselect: (i: number) => void;
     onkill: (i: number) => void;
     onclose: () => void;
@@ -24,16 +28,11 @@
   // Focus the highlighted action for keyboard/a11y, even after the last app disappears.
   $effect(() => {
     const i = focus;
+    const action = onClose ? "data-deck-close" : "data-deck";
     const count = apps.length;
     queueMicrotask(() => {
       if (i > count) return;
-      const active = document.activeElement as HTMLElement | null;
-      // Tabbing to Close updates the selected card but must not steal keyboard focus back
-      // to Open; gamepad navigation still focuses the newly highlighted Open action.
-      if (active?.dataset.deckClose !== String(i)) {
-        const card = document.querySelector(`[data-deck="${i}"]`) as HTMLElement | null;
-        card?.focus();
-      }
+      (document.querySelector(`[${action}="${i}"]`) as HTMLElement | null)?.focus();
       const card = document.querySelector(`[data-deck="${i}"]`) as HTMLElement | null;
       card?.scrollIntoView({ block: "nearest", inline: "nearest" });
     });
@@ -54,23 +53,30 @@
         <span class="deck-name">Home</span>
       </button>
     </div>
-    {#each apps as a, i (a.group)}
-      <div class="deck-card" class:sel={i + 1 === focus}>
+    {#each apps as a, i (cardKey(a))}
+      <div class="deck-card" class:sel={i + 1 === focus && !onClose} class:closing={i + 1 === focus && onClose}>
         <button class="deck-open" data-deck={i + 1} aria-label="Open {a.name}" aria-current={i + 1 === focus ? "true" : undefined}
-          onclick={() => onselect(i + 1)} onmouseenter={() => onfocus(i + 1)}>
+          onclick={() => onselect(i + 1)} onmouseenter={() => onfocus(i + 1)}
+          onfocus={() => { if (onClose && i + 1 === focus) onfocus(i + 1); }}>
           <span class="deck-icon" aria-hidden="true">{iconFor(a)}</span>
           <span class="deck-name">{a.name}</span>
         </button>
-        <button class="deck-x" title="Close {a.name}" aria-label="Close {a.name}" data-deck-close={i + 1}
-          onfocus={() => onfocus(i + 1)}
-          onclick={(e) => { e.stopPropagation(); onkill(i + 1); }}>✕ <span class="close-label">Close</span></button>
+        <!-- Names its app: "Close" alone read as closing this menu. No ✕ on it: on a PlayStation
+             pad that is the button that opens the card. -->
+        <button class="deck-x" class:sel={onClose && i + 1 === focus} title="Close {a.name}" aria-label="Close {a.name}" data-deck-close={i + 1}
+          onfocus={() => onfocus(i + 1, true)} onmouseenter={() => onfocus(i + 1, true)}
+          onclick={(e) => { e.stopPropagation(); onkill(i + 1); }}><span>Close {a.name}</span></button>
       </div>
     {/each}
   </div>
   {#if apps.length === 0}
-    <p class="deck-empty">No running apps. Choose Home or press B to go back.</p>
+    <p class="deck-empty">No running apps. Choose Home or press {pad.hints.east} to go back.</p>
   {/if}
-  <p class="deck-hint">← → choose · A / Enter open · Select / Delete close app · B / Esc back</p>
+  {#if onClose && apps[focus - 1]}
+    <p class="deck-hint">{pad.hints.south} / Enter close {apps[focus - 1].name} · ↑ back to its card · {pad.hints.east} / Esc back</p>
+  {:else}
+  <p class="deck-hint">← → choose · {pad.hints.south} / Enter open · ↓ then {pad.hints.south}, {pad.hints.select} / Delete close app · {pad.hints.east} / Esc back</p>
+  {/if}
 </section>
 
 <style>
@@ -81,27 +87,34 @@
   .deck { --u: calc(max(1px, min(100vh / 1080, 100vw / 1920)) * var(--scale)); position: fixed; inset: 0; z-index: 41; display: flex; flex-direction: column;
     align-items: center; justify-content: center; gap: 22px; pointer-events: none; color: #e7ecf6; }
   h2 { margin: 0; font-size: calc(25 * var(--u)); font-weight: 650; }
-  .deck-row { display: flex; gap: 22px; padding: 22px 6vw; max-width: 100%; box-sizing: border-box; overflow-x: auto; /* FE-18: 100vw + padding ran off screen */
-    align-items: center; pointer-events: auto; scrollbar-width: thin; }
-  .deck-card { position: relative; flex: 0 0 auto; }
-  .deck-open { display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 14px; width: calc(240 * var(--u)); height: calc(150 * var(--u));
-    border-radius: 18px; border: 2px solid rgba(255,255,255,0.25);
-    background: linear-gradient(160deg, #141a26, #0c1119); color: #e7ecf6; cursor: pointer;
+  .deck-row { display: flex; gap: calc(24 * var(--u)); padding: calc(22 * var(--u)) 6vw; max-width: 100%; box-sizing: border-box; overflow-x: auto; /* FE-18: 100vw + padding ran off screen */
+    align-items: stretch; pointer-events: auto; scrollbar-width: thin; }
+  /* One frame around an app and its Close, so the two read as one thing. */
+  .deck-card { display: flex; flex-direction: column; flex: 0 0 auto; width: calc(280 * var(--u)); box-sizing: border-box;
+    border-radius: 18px; border: 2px solid rgba(255,255,255,0.25); overflow: hidden;
+    background: linear-gradient(160deg, #141a26, #0c1119);
     transition: transform .16s cubic-bezier(.2,.7,.2,1), border-color .16s, box-shadow .16s; }
-  .deck-card.sel .deck-open, .deck-open:focus-visible { transform: translateY(-8px) scale(1.03); border-color: var(--accent);
-    box-shadow: 0 12px 36px color-mix(in srgb, var(--accent) 40%, transparent); outline: 2px solid var(--accent); outline-offset: 3px; }
+  .deck-card.sel, .deck-card.closing { --lit: var(--accent); transform: translateY(-8px) scale(1.03); border-color: var(--lit);
+    box-shadow: 0 12px 36px color-mix(in srgb, var(--lit) 40%, transparent); outline: 2px solid var(--lit); outline-offset: 3px; }
+  .deck-card.closing { --lit: #e0503f; }
+  .deck-open { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 14px; width: 100%; min-height: calc(150 * var(--u)); padding: 0; border: 0; background: none; color: #e7ecf6; cursor: pointer; }
   .deck-icon { font-size: calc(46 * var(--u)); line-height: 1; }
   .deck-name { font-size: calc(17 * var(--u)); font-weight: 600; max-width: 90%;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .deck-x { position: absolute; top: -.6em; right: -.5em; min-width: 3.7em; min-height: 1.85em; padding: 0 .4em;
-    border-radius: .95em; border: 2px solid rgba(255,255,255,0.5); background: #141a26;
-    color: #fff; cursor: pointer; font-size: calc(15 * var(--u)); font-weight: 600; }
-  .deck-x:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+  /* The bottom of its card, where Down goes, and as wide: a corner button was easy to miss with a
+     pointer, and a click next to it on the backdrop goes back to the app. */
+  .deck-x { width: 100%; min-height: 2.9em; padding: 0 .8em; border: 0; border-top: 2px solid rgba(255,255,255,0.16);
+    background: rgba(255,255,255,0.05); color: #c2cbdb; cursor: pointer; font-size: calc(15 * var(--u)); font-weight: 600; }
+  .deck-x span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .deck-x.sel { background: #b3271a; border-top-color: #e0503f; color: #fff; }
+  /* Tab can be on another card than the lit one; the frame clips an outline outside the button. */
+  .deck-open:focus-visible, .deck-x:focus-visible { outline: 3px solid var(--accent); outline-offset: -6px; border-radius: 14px; }
+  .deck-card.sel .deck-open:focus-visible, .deck-x.sel:focus-visible { outline: none; border-radius: 0; }
   .deck-empty, .deck-hint { margin: 0; pointer-events: none; color: #c2cbdb; text-align: center;
     font-size: calc(14 * var(--u)); letter-spacing: .02em; }
   .deck-hint { padding: 0 5vw; }
   @media (prefers-reduced-motion: reduce) {
-    .deck-open { transition: none !important; }
+    .deck-card { transition: none !important; }
   }
 </style>
