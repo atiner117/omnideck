@@ -127,6 +127,8 @@ local ignore_option_errors_until = 0
 local swap_marker, swap_marker_until, swap_count = nil, 0, 0 -- see remove_failed
 local seek_epoch = nil
 local vram_cache, status_shown_at = nil, -1e9
+local running, waiting = false, nil   -- see change_vf
+local until_it_moves
 
 -- Optional host tools, looked up once on PATH; every use is skipped cleanly when absent.
 local function which(name)
@@ -163,11 +165,21 @@ end
 
 local function osd(msg, secs) mp.osd_message(msg, secs or 1.6) end
 local function mark_rate() rate_mark = mp.get_time() end
+-- A filter holds 2 to 3 s of pictures, and they are lost with it: after a removal the sound went on, and
+-- the picture stood still for 3 to 6 s until it had caught up (measured). So mpv goes to where it is then,
+-- and reads those pictures again.
+local lost = false
+local function read_again()   -- true if it goes there
+  local go = lost and mp.get_property_bool("seekable")
+  lost = false
+  if go then mp.commandv("seek", 0, "relative+exact") end
+  return go
+end
 -- Remove a labeled vf entry only when it is present (a failed filter may already be gone).
 local function remove(label)
   if label == "omniinterp" then remove("omnirate") end
   for _, vf in ipairs(mp.get_property_native("vf", {})) do
-    if vf.label == label then mark_rate(); mp.commandv("vf", "remove", "@" .. label); return end
+    if vf.label == label then mark_rate(); lost = true; mp.commandv("vf", "remove", "@" .. label); return end
   end
 end
 
@@ -499,8 +511,9 @@ local function start_status_poll(epoch, announce)
   local tries, ud = 0, cur.ud
   local poll
   poll = mp.add_periodic_timer(0.5, function()
-    tries = tries + 1
     if cur.poll ~= poll or eff ~= AI then poll:kill(); return end
+    if not running then return end   -- the answer may be to change the filters
+    tries = tries + 1
     local st = read_status()
     local t = st and tonumber(st.time) or 0
     if st and st.options == ud and t > last_status_time and t >= epoch - 1 then
@@ -577,6 +590,14 @@ function rebuild_vf(ctx)
   remove("omnidn")
   remove("omniinterp")
   mark_rate()
+  -- The new ones come when the film is there. mpv reads from the last keyframe on, and in the chain already
+  -- they had to work through all of that: the picture stood still for up to 10 s, by the distance (measured).
+  if read_again() and (denoise or INTERP[eff].file) then
+    if waiting ~= "enter" then waiting = ctx or "enter" end
+    publish()
+    until_it_moves()
+    return
+  end
   append_interp(ctx or "enter")
   if denoise and not INTERP[eff].file then mp.commandv("vf", "append", DENOISE) end
   reapply_scale()
@@ -661,14 +682,49 @@ end
 mp.add_periodic_timer(2, watchdog_tick)
 
 -- ---- toggles ---------------------------------------------------------------
+-- A key answers at once, but the filters change only while the picture moves: not between the first
+-- picture and the second, at a start or after a seek (there mpv's gpu-next output stood still for 10 s,
+-- seen on a graphics card without free memory for it), and not once per press when several come
+-- quickly. In a paused film nothing moves, so it does not wait.
+local settle, change_vf
+local function not_running()
+  running = false
+  if settle then settle:kill(); settle = nil end
+end
+function until_it_moves()
+  not_running()
+  local from = mp.get_property_number("time-pos", 0)
+  settle = mp.add_periodic_timer(0.05, function()
+    if not mp.get_property_bool("pause") and mp.get_property_number("time-pos", from) < from + 0.1 then return end
+    settle:kill(); settle = nil
+    running = true
+    local ctx = waiting
+    waiting = nil
+    if ctx then change_vf(ctx) end
+  end)
+end
+mp.register_event("start-file", not_running)
+mp.register_event("seek", not_running)
+mp.register_event("playback-restart", until_it_moves)
+function change_vf(ctx)   -- "enter": to the mode selected now; "step": with the running one
+  if not running then
+    if waiting ~= "enter" then waiting = ctx end
+    publish()
+    return false
+  end
+  if ctx == "enter" then set_eff(interp) end
+  rebuild_vf(ctx)
+  until_it_moves()   -- the next key too: three quick presses are one or two changes
+  return true
+end
+
 local function set_interp(i)
   interp = i
   if i == AI then steps_this_file = 0 end
-  set_eff(i)
-  rebuild_vf("enter")
+  local done = change_vf("enter")
   local extra = ({ [2] = " (CPU)", [3] = " (GPU RIFE; checking...)",
                    [4] = " (CPU optical flow)" })[i] or ""
-  if eff == i then
+  if eff == i or not done then
     osd("Interpolation: " .. (i == AI and "AI" or INTERP[i].name:upper()) .. extra .. scale_warning())
   end -- else the preflight already showed why ai is running as smooth
 end
@@ -679,7 +735,7 @@ end
 
 local function toggle_denoise()
   denoise = not denoise
-  rebuild_vf("step")
+  change_vf("step")
   osd("Denoise: " .. (denoise and "ON" or "OFF"))
 end
 
@@ -707,8 +763,7 @@ end
 
 local function reset_all()
   interp, denoise, stretch, upscale = OFF, false, false, 1
-  set_eff(OFF)
-  rebuild_vf("enter")
+  change_vf("enter")
   mp.set_property_number("panscan", 0.0)
   apply_scale(false)
   mp.set_property_bool("deband", true) -- generated mpv.conf default
@@ -817,7 +872,7 @@ mp.add_hook("on_preloaded", 50, take_over)
 mp.register_event("file-loaded", function()
   steps_this_file = 0
   rate_mark = mp.get_time()
-  if interp == AI and not taken then set_eff(AI); rebuild_vf("enter") end
+  if interp == AI and not taken then change_vf("enter") end
   taken = false
   reapply_scale()
 end)
@@ -873,6 +928,7 @@ mp.register_event("log-message", function(e)
   set_eff(OFF)
   remove("omniinterp")
   remove("omnidn")
+  read_again()
   cur.ud, cur.status = nil, nil
   reapply_scale()
   publish()

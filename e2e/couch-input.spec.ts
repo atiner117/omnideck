@@ -345,6 +345,37 @@ test("with a game launched over music, L1 reaches the music, and down the game's
   await expect(row.getByRole("button", { name: "Play / Pause" })).toBeVisible();
 });
 
+test("setting the clock back does not stop the screensaver or its moving clock", async ({ page }) => {
+  await page.clock.install();
+  const { config } = defaultBackend();
+  Object.assign(config.screensaver, { enabled: true, idle_dim_secs: 1, ken_burns_secs: 2, blank_secs: 3 });
+  await boot(page, { config });
+  const clock = page.locator(".sv-clock");
+  const back = async () => page.clock.setSystemTime(await page.evaluate(() => Date.now() - 3 * 3600_000));
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1500));
+  await back();
+  await page.clock.runFor(4000);
+  await expect(clock).toBeVisible(); // idle since before the step
+  await back();
+  await page.clock.runFor(1000);
+  await expect(clock).toBeVisible();
+  const at = await clock.getAttribute("style");
+  await page.clock.runFor(61_000);
+  expect(await clock.getAttribute("style")).not.toBe(at); // it moves on, against burn-in
+});
+
+test("a press right after the clock was set back does not bring the screensaver up", async ({ page }) => {
+  await page.clock.install();
+  const { config } = defaultBackend();
+  Object.assign(config.screensaver, { enabled: true, idle_dim_secs: 60, ken_burns_secs: 180, blank_secs: 600 });
+  await boot(page, { config });
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1500));
+  await page.clock.setSystemTime(await page.evaluate(() => Date.now() - 3 * 3600_000));
+  await page.keyboard.press("ArrowDown"); // before the saver has looked at the clock again
+  await page.clock.runFor(3000);
+  await expect(page.locator(".sv-clock")).toHaveCount(0);
+});
+
 test("a launch that fails says why in an error toast that goes away (FE-10)", async ({ page }) => {
   await page.clock.install();
   await boot(page, { failing: { launch_command: "command not found: spotify" } });
