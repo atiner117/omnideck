@@ -296,6 +296,8 @@ pub async fn launch_game(app: tauri::AppHandle, appid: String, name: Option<Stri
         end_repeat_card(app, id);
         return Ok(());
     }
+    let ended = appid.clone();
+    blocking(move || watchdog::wait_if_just_ended(&ended)).await?;
     launch_game_now(app, appid, name, id)
 }
 

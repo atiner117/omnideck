@@ -944,11 +944,17 @@ fn steam_app_running(text: &str, appid: &str) -> Option<bool> {
 
 /// Steam appids with a live launch watcher (launching or running), each with the name and
 /// launch id it was started with. Held by [`SteamWatchGuard`] for the watcher thread's lifetime.
-static STEAM_WATCHED: std::sync::LazyLock<Mutex<std::collections::HashMap<String, SteamLabel>>> =
+static STEAM_WATCHED: std::sync::LazyLock<Mutex<std::collections::HashMap<String, Watched>>> =
     std::sync::LazyLock::new(Default::default);
 
 /// How a launched Steam game is called on its card: name, and the launch id the page knows it by.
 type SteamLabel = (String, Option<String>);
+
+struct Watched {
+    label: SteamLabel,
+    /// Its process has been there: when it is gone, the game has ended and is not still starting.
+    seen: bool,
+}
 
 /// Claim `appid` for one watcher; `None` when it is already launching/running. Dropping the
 /// guard releases it, whichever way the watcher ends (started+exited, or gave up).
@@ -959,13 +965,26 @@ impl SteamWatchGuard {
         if watched.contains_key(appid) {
             return None;
         }
-        watched.insert(appid.to_string(), (name.to_string(), id.map(str::to_string)));
+        watched.insert(appid.to_string(), Watched { label: (name.to_string(), id.map(str::to_string)), seen: false });
         Some(Self(appid.to_string()))
     }
 }
 impl Drop for SteamWatchGuard {
     fn drop(&mut self) {
         STEAM_WATCHED.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+    }
+}
+
+/// If the game has just ended, wait until its watcher is sure of it (three looks, a second apart).
+/// Until then the game counts as running, and a press on its tile was ignored.
+pub(crate) fn wait_if_just_ended(appid: &str) {
+    let ended = || {
+        STEAM_WATCHED.lock().unwrap_or_else(|e| e.into_inner()).get(appid).is_some_and(|game| game.seen)
+            && !steam_app_process_running(appid)
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while ended() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
 
@@ -1035,7 +1054,7 @@ pub(crate) fn steam_game_of(reaper: u32) -> Option<SteamGame> {
 /// The overview card of a running Steam game. One that was started from Big Picture has no name
 /// from us: its title comes from the Steam library.
 pub(crate) fn steam_card(game: &SteamGame) -> LiveApp {
-    let label = STEAM_WATCHED.lock().unwrap_or_else(|e| e.into_inner()).get(&game.appid).cloned();
+    let label = STEAM_WATCHED.lock().unwrap_or_else(|e| e.into_inner()).get(&game.appid).map(|w| w.label.clone());
     let (name, id) = label.unwrap_or_else(|| {
         (crate::library::steam_title(&game.appid).unwrap_or_else(|| "Steam game".into()), None)
     });
@@ -1193,6 +1212,9 @@ pub fn watch_steam_game(app: tauri::AppHandle, appid: String, name: String, id: 
         let mut absent_polls = 0u32;
         let mut running = || -> Option<bool> {
             if steam_app_process_running(&appid) {
+                if !seen_process {
+                    if let Some(game) = STEAM_WATCHED.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&appid) { game.seen = true; }
+                }
                 seen_process = true;
                 absent_polls = 0;
                 return Some(true);
@@ -1379,6 +1401,27 @@ mod tests {
         assert!(SteamWatchGuard::claim("900002", "Game", None).is_some(), "other appids unaffected");
         drop(a);
         assert!(SteamWatchGuard::claim("900001", "Game", None).is_some(), "released when the watcher ends");
+    }
+
+    /// A press on the tile of a game that has just ended waits for the watcher, and starts it then.
+    /// One that is still starting is not waited for: pressed again, it must not be started twice.
+    #[test]
+    fn a_press_waits_only_for_a_game_that_has_ended() {
+        let appid = format!("6{}", std::process::id());
+        let guard = SteamWatchGuard::claim(&appid, "Game", None).expect("not watched yet");
+        let waited = || { let t = std::time::Instant::now(); super::wait_if_just_ended(&appid); t.elapsed().as_millis() };
+        assert!(waited() < 150, "it has not been there yet");
+        super::STEAM_WATCHED.lock().unwrap().get_mut(&appid).unwrap().seen = true;
+        let mut sh = std::process::Command::new("sh")
+            .args(["-c", "sleep 30; :", "SteamLaunch", &format!("AppId={appid}")]).spawn().expect("spawn sh");
+        assert!(wait_for(|| super::steam_app_process_running(&appid)));
+        assert!(waited() < 150, "it runs");
+        let _ = sh.kill();
+        let _ = sh.wait();
+        let watcher = std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(400)); drop(guard); });
+        assert!((350..2000).contains(&waited()), "until its watcher is done");
+        watcher.join().unwrap();
+        assert!(SteamWatchGuard::claim(&appid, "Game", None).is_some(), "and then it can start");
     }
 
     /// Explicit close-all must reach a Steam game OmniDeck launched (couch box 2026-09-15: the
