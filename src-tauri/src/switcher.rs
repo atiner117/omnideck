@@ -2016,6 +2016,16 @@ pub(crate) fn thaw_hidden(groups: &[u32]) -> Vec<u32> {
     thawed
 }
 
+/// A button of the music player `pid` was pressed (card, phone). If it is frozen with its app it
+/// hears nothing: wake that app, it stays behind Home. True if it was asleep.
+pub(crate) fn wake_player(pid: u32) -> bool {
+    let frozen: Vec<u32> = frozen_groups().into_iter().map(|(group, _)| group).collect();
+    let Some(group) = owning_group(pid, &frozen) else { return false };
+    // Waits for a Guide press still being carried out: it may be about to show or close the app.
+    let _transition = deliberate();
+    !thaw_hidden(&[group]).is_empty()
+}
+
 /// `launched` was started and `thawed` woken for it. If it handed its work to one of them, it
 /// exits and they stay awake. If it opens a window of its own, it is a separate copy (a second
 /// game in the same emulator), and the hidden ones go back to sleep.
@@ -2865,6 +2875,33 @@ mod tests {
         crate::watchdog::forget_group_for_test(group);
         unsafe { libc::kill(-(group as i32), libc::SIGKILL) };
         let _ = browser.wait();
+    }
+
+    /// The Play button of a paused music app that sleeps behind Home wakes that app and no other.
+    #[test]
+    fn a_players_button_wakes_its_app() {
+        use std::os::unix::process::CommandExt;
+        let _serial = crate::sync::lock_or_recover(&REGISTRIES, "watchdog.TEST_REGISTRIES");
+        // The player is often a child of what was launched.
+        let start = || std::process::Command::new("sh").args(["-c", "sleep 30 & wait"]).process_group(0).spawn().unwrap();
+        let (mut music, mut other) = (start(), start());
+        let (group, sleeper) = (music.id(), other.id());
+        let _cleanup = (KillGroup(group), KillGroup(sleeper));
+        assert!(wait_for(|| super::group_members(group).len() == 2));
+        let player = super::group_members(group).into_iter().map(|(pid, _)| pid).find(|&pid| pid != group).unwrap();
+        for g in [group, sleeper] { crate::watchdog::track_group_for_test(g); }
+        assert!(!super::wake_player(player), "it was awake");
+        super::freeze_groups(&[group, sleeper], &[]);
+        assert!(wait_for(|| proc_state(player) == Some('T') && proc_state(sleeper) == Some('T')), "control: never frozen");
+        assert!(super::wake_player(player));
+        assert!(wait_for(|| proc_state(player) != Some('T')), "still frozen");
+        assert_eq!(proc_state(sleeper), Some('T'));
+        super::thaw_hidden(&[sleeper]);
+        for g in [group, sleeper] {
+            crate::watchdog::forget_group_for_test(g);
+            unsafe { libc::kill(-(g as i32), libc::SIGKILL) };
+        }
+        let _ = (music.wait(), other.wait());
     }
 
     /// Something killed a frozen app. Its other processes stayed behind for good: frozen, in
