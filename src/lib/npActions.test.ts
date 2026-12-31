@@ -23,7 +23,7 @@ function card(over: Partial<NowCard> = {}): NowCard {
   return { id: "app-1", kind: "app", name: "Steam", category: "game", media: null, ...over };
 }
 function info(over: Partial<MediaInfo> = {}): MediaInfo {
-  return { status: "Playing", title: "T", artist: "A", player: "mpv", ...over };
+  return { status: "Playing", title: "T", artist: "A", player: "mpv", bus: "org.mpris.MediaPlayer2.mpv", apps: ["app-1", "m#1"], ...over };
 }
 /** what a surface actually renders: the labels, in order */
 const labels = (a: NpAction[]) => a.map((x) => x.label);
@@ -112,6 +112,7 @@ describe("cardActions — what run() actually calls", () => {
     pick(a, "Play / Pause").run();
     pick(a, "Next").run();
     expect(mediaControl.mock.calls.map((c) => c[0])).toEqual(["previous", "play-pause", "next"]);
+    expect(new Set(mediaControl.mock.calls.map((c) => c[1]))).toEqual(new Set(["org.mpris.MediaPlayer2.mpv"]));
   });
 
   it("passes THIS card's launch id to switchApp — the drift this module exists to prevent", () => {
@@ -191,6 +192,12 @@ describe("nowPlayingCards", () => {
   it("puts the song on the launched media app, not on a second card", () => {
     expect(nowPlayingCards([game, music], info()).map((c) => [c.id, c.media?.title])).toEqual([["g#1", undefined], ["m#1", "T"]]);
   });
+  it("puts the song on its own app only, and a stranger's song on none", () => {
+    const film = { id: "f#1", kind: "app", name: "Film", category: "video" };
+    const songs = (media: MediaInfo) => nowPlayingCards([film, music], media).map((c) => [c.id, c.media?.title]);
+    expect(songs(info())).toEqual([["f#1", undefined], ["m#1", "T"]]);
+    expect(songs(info({ apps: [] }))).toEqual([["f#1", undefined], ["m#1", undefined], ["media", "T"]]);
+  });
   it("shows a player we did not launch only while it plays", () => {
     expect(nowPlayingCards([game], info()).map((c) => c.id)).toEqual(["g#1", "media"]);
     expect(nowPlayingCards([game], info({ status: "Paused" })).map((c) => c.id)).toEqual(["g#1"]);
@@ -226,6 +233,13 @@ describe("overlayCard — what the pad overlay controls", () => {
     expect(cards.map((c) => c.id)).toEqual(["game", "media"]);
     expect(overlayCard(cards, info(), null)?.id).toBe("media");
     expect(overlayCard([game], info({ status: "Paused" }), null)?.id).toBe("game");
+  });
+  it("keeps to its player when another one plays after the pause", () => {
+    const other = info({ title: "Other", bus: "other", apps: [] });
+    const mine = { ...app, media: info({ status: "Paused" }) };
+    expect(overlayCard(nowPlayingCards([app], other), other, mine)?.media).toMatchObject({ title: "T", bus: info().bus });
+    const player = overlayCard([], info({ apps: [] }), null)!;
+    expect(overlayCard([], other, player)?.media).toMatchObject({ title: "T", bus: info().bus });
   });
   it("stays on its own card when another one comes first", () => {
     expect(overlayCard([card({ id: "new" }), app], null, app)?.id).toBe(app.id);

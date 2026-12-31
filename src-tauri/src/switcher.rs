@@ -130,6 +130,18 @@ fn cards_of(app: crate::watchdog::LiveApp) -> Vec<crate::watchdog::LiveApp> {
     split_by_window(app, &wins, &tiles)
 }
 
+/// The launch ids that process `pid` belongs to: its app's, or those of all tiles that are open in
+/// that browser. Not knowing the process, it can be any.
+pub(crate) fn launch_ids_of(pid: Option<u32>) -> Vec<String> {
+    let mut live = crate::watchdog::live_apps();
+    if let Some(pid) = pid {
+        let groups: Vec<u32> = live.iter().map(|a| a.group).collect();
+        let Some(group) = owning_group(pid, &groups) else { return Vec::new() };
+        live = live.into_iter().find(|a| a.group == group).map(cards_of).unwrap_or_default();
+    }
+    live.into_iter().filter_map(|a| a.id).collect()
+}
+
 /// `wins`: the browser's windows with their names, the one in front last first.
 fn split_by_window(app: crate::watchdog::LiveApp, wins: &[(Window, Option<String>)], tiles: &[WebTile]) -> Vec<crate::watchdog::LiveApp> {
     let Some(program) = program(&app.exec).map(str::to_string) else { return vec![app] };
@@ -2906,6 +2918,30 @@ mod tests {
             unsafe { libc::kill(-(g as i32), libc::SIGKILL) };
         }
         let _ = (music.wait(), other.wait());
+    }
+
+    /// Which card gets the song: that of the app the player runs in, also when it is a child of it.
+    #[test]
+    fn a_player_belongs_to_the_app_it_runs_in() {
+        use std::os::unix::process::CommandExt;
+        let _serial = crate::sync::lock_or_recover(&REGISTRIES, "watchdog.TEST_REGISTRIES");
+        let start = || std::process::Command::new("sh").args(["-c", "sleep 30 & wait"]).process_group(0).spawn().unwrap();
+        let (mut music, mut film) = (start(), start());
+        let _cleanup = (KillGroup(music.id()), KillGroup(film.id()));
+        assert!(wait_for(|| super::group_members(music.id()).len() == 2));
+        let player = super::group_members(music.id()).into_iter().map(|(p, _)| p).find(|&p| p != music.id()).unwrap();
+        for (child, exec) in [(&music, "music"), (&film, "film")] {
+            crate::watchdog::track_launch_for_test(child.id(), &[exec]);
+            crate::watchdog::set_launch_id_for_test(child.id(), exec);
+        }
+        assert_eq!(super::launch_ids_of(Some(player)), ["music"]);
+        assert_eq!(super::launch_ids_of(Some(film.id())), ["film"]);
+        assert!(super::launch_ids_of(Some(std::process::id())).is_empty()); // not one of ours
+        for child in [&mut music, &mut film] {
+            crate::watchdog::forget_group_for_test(child.id());
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+            let _ = child.wait();
+        }
     }
 
     /// Something killed a frozen app. Its other processes stayed behind for good: frozen, in

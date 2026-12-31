@@ -503,6 +503,11 @@ fn end_game_group(group: u32) -> bool {
 pub(crate) fn track_group_for_test(group: u32) {
     track_launch_for_test(group, &[]);
 }
+#[cfg(test)]
+pub(crate) fn set_launch_id_for_test(group: u32, id: &str) {
+    crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS").iter_mut()
+        .filter(|a| a.group == group).for_each(|a| a.id = Some(id.into()));
+}
 
 #[cfg(test)]
 pub(crate) fn track_launch_for_test(group: u32, exec: &[&str]) {

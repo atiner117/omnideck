@@ -461,6 +461,9 @@ All notable changes to OmniDeck are documented here. Format follows
   which stays in the background.
 - **Music that plays always has a card.** With three apps opened after it the card was gone, and L1 could not
   reach pause or next. Song and artist have a space between them again.
+- **Each song is on the card of its own app.** With two music or video apps open, both cards showed the song
+  of the one that played, and so did an app's card for a player that OmniDeck had not opened. The buttons of a
+  card reach its own player, also after another one has started.
 - **Closing a game from the couch.** In the overview, Down selects the Close under a card and the
   bottom button presses it. It is part of the card and names its app ("Close ELDEN RING"), and turns
   the card red while it is selected; before, only Select/Create closed, which not every pad or stream sends.

@@ -1585,7 +1585,7 @@
     // every track/status change in ms (works for native players + browser PWAs).
     const applyMedia = (m: MediaInfo | null) => {
       media = m && m.status !== "Stopped" ? m : null;
-      if (media && npOpened?.media) npOpened = { ...npOpened, media }; // its last known song
+      if (media && media.bus === npOpened?.media?.bus) npOpened = { ...npOpened, media }; // its last known song
     };
     api.mediaNowPlaying().then(applyMedia).catch((e) => console.debug("[omnideck] media fetch failed", e));
     api.onMediaChanged((e) => applyMedia(e.payload)).then((u) => off.push(u));

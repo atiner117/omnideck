@@ -352,6 +352,8 @@ export const PLAYING: Wire<MediaInfo> = {
   title: "Nightcall",
   artist: "Kavinsky",
   player: "Spotify",
+  bus: "org.mpris.MediaPlayer2.spotify",
+  apps: ["spotify-web#1"],
 };
 
 /** Two launched apps, for the deck switcher. */
