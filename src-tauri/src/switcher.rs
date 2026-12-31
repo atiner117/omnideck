@@ -130,6 +130,18 @@ fn cards_of(app: crate::watchdog::LiveApp) -> Vec<crate::watchdog::LiveApp> {
     split_by_window(app, &wins, &tiles)
 }
 
+/// The launch ids that process `pid` belongs to: its app's, or those of all tiles that are open in
+/// that browser. Not knowing the process, it can be any.
+pub(crate) fn launch_ids_of(pid: Option<u32>) -> Vec<String> {
+    let mut live = crate::watchdog::live_apps();
+    if let Some(pid) = pid {
+        let groups: Vec<u32> = live.iter().map(|a| a.group).collect();
+        let Some(group) = owning_group(pid, &groups) else { return Vec::new() };
+        live = live.into_iter().find(|a| a.group == group).map(cards_of).unwrap_or_default();
+    }
+    live.into_iter().filter_map(|a| a.id).collect()
+}
+
 /// `wins`: the browser's windows with their names, the one in front last first.
 fn split_by_window(app: crate::watchdog::LiveApp, wins: &[(Window, Option<String>)], tiles: &[WebTile]) -> Vec<crate::watchdog::LiveApp> {
     let Some(program) = program(&app.exec).map(str::to_string) else { return vec![app] };
@@ -2016,6 +2028,17 @@ pub(crate) fn thaw_hidden(groups: &[u32]) -> Vec<u32> {
     thawed
 }
 
+/// A button of the music player `pid` was pressed (card, phone). If it is frozen with its app it
+/// hears nothing: wake that app, it stays behind Home. True if it was asleep.
+pub(crate) fn wake_player(pid: u32) -> bool {
+    let frozen: Vec<u32> = frozen_groups().into_iter().map(|(group, _)| group).collect();
+    let Some(group) = owning_group(pid, &frozen) else { return false };
+    // Waits for a Guide press still being carried out: it may be about to show or close the app.
+    // Not `deliberate`: no window moves, and the guard that keeps Steam off Home goes on.
+    let _transition = crate::sync::lock_or_recover(&TRANSITION, "switcher.TRANSITION");
+    !thaw_hidden(&[group]).is_empty()
+}
+
 /// `launched` was started and `thawed` woken for it. If it handed its work to one of them, it
 /// exits and they stay awake. If it opens a window of its own, it is a separate copy (a second
 /// game in the same emulator), and the hidden ones go back to sleep.
@@ -2900,6 +2923,60 @@ mod tests {
         crate::watchdog::forget_group_for_test(group);
         unsafe { libc::kill(-(group as i32), libc::SIGKILL) };
         let _ = browser.wait();
+    }
+
+    /// The Play button of a paused music app that sleeps behind Home wakes that app and no other.
+    #[test]
+    fn a_players_button_wakes_its_app() {
+        use std::os::unix::process::CommandExt;
+        let _serial = crate::sync::lock_or_recover(&REGISTRIES, "watchdog.TEST_REGISTRIES");
+        let _guards = crate::sync::lock_or_recover(&GUARD_TESTS, "switcher.tests.GUARD_TESTS");
+        // The player is often a child of what was launched.
+        let start = || std::process::Command::new("sh").args(["-c", "sleep 30 & wait"]).process_group(0).spawn().unwrap();
+        let (mut music, mut other) = (start(), start());
+        let (group, sleeper) = (music.id(), other.id());
+        let _cleanup = (KillGroup(group), KillGroup(sleeper));
+        assert!(wait_for(|| super::group_members(group).len() == 2));
+        let player = super::group_members(group).into_iter().map(|(pid, _)| pid).find(|&pid| pid != group).unwrap();
+        for g in [group, sleeper] { crate::watchdog::track_group_for_test(g); }
+        assert!(!super::wake_player(player), "it was awake");
+        super::freeze_groups(&[group, sleeper], &[]);
+        assert!(wait_for(|| proc_state(player) == Some('T') && proc_state(sleeper) == Some('T')), "control: never frozen");
+        let before = super::generation();
+        assert!(super::wake_player(player));
+        assert_eq!(super::generation(), before, "it switched off the guard that keeps Steam off Home");
+        assert!(wait_for(|| proc_state(player) != Some('T')), "still frozen");
+        assert_eq!(proc_state(sleeper), Some('T'));
+        super::thaw_hidden(&[sleeper]);
+        for g in [group, sleeper] {
+            crate::watchdog::forget_group_for_test(g);
+            unsafe { libc::kill(-(g as i32), libc::SIGKILL) };
+        }
+        let _ = (music.wait(), other.wait());
+    }
+
+    /// Which card gets the song: that of the app the player runs in, also when it is a child of it.
+    #[test]
+    fn a_player_belongs_to_the_app_it_runs_in() {
+        use std::os::unix::process::CommandExt;
+        let _serial = crate::sync::lock_or_recover(&REGISTRIES, "watchdog.TEST_REGISTRIES");
+        let start = || std::process::Command::new("sh").args(["-c", "sleep 30 & wait"]).process_group(0).spawn().unwrap();
+        let (mut music, mut film) = (start(), start());
+        let _cleanup = (KillGroup(music.id()), KillGroup(film.id()));
+        assert!(wait_for(|| super::group_members(music.id()).len() == 2));
+        let player = super::group_members(music.id()).into_iter().map(|(p, _)| p).find(|&p| p != music.id()).unwrap();
+        for (child, exec) in [(&music, "music"), (&film, "film")] {
+            crate::watchdog::track_launch_for_test(child.id(), &[exec]);
+            crate::watchdog::set_launch_id_for_test(child.id(), exec);
+        }
+        assert_eq!(super::launch_ids_of(Some(player)), ["music"]);
+        assert_eq!(super::launch_ids_of(Some(film.id())), ["film"]);
+        assert!(super::launch_ids_of(Some(std::process::id())).is_empty()); // not one of ours
+        for child in [&mut music, &mut film] {
+            crate::watchdog::forget_group_for_test(child.id());
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+            let _ = child.wait();
+        }
     }
 
     /// Something killed a frozen app. Its other processes stayed behind for good: frozen, in

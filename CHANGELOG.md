@@ -456,6 +456,22 @@ All notable changes to OmniDeck are documented here. Format follows
   the player that the card shows.
 - **The screensaver still comes when the clock is set back** (time sync after boot, or Windows on the same
   machine). It stayed away, or its clock stood still, for as long as the step was.
+- **One player that hangs no longer stops Now Playing for all the others.** The card kept the song of a player
+  that was long gone, and a new one did not appear. What a player says while it is still starting counts too.
+- **Now Playing means the right player** when there are several: a player without a title, or one that has
+  stopped, no longer takes the card and the buttons from the song that plays or is paused, and music behind a
+  film no longer takes them with its next song or a change of its volume. A player without a title (a radio
+  stream) keeps the screen on while it plays, and its card has the player's name. playerctl's helper
+  (`playerctld`), which only repeats another player, is left out.
+- **Play works for a paused music app behind Home**, on its card, with L1 and from the phone. OmniDeck puts
+  a silent app to sleep there, so the button did nothing for two seconds and then failed. It now wakes the app,
+  which stays in the background.
+- **Music that plays always has a card.** With three apps opened after it the card was gone, and L1 could not
+  reach pause or next. Song and artist have a space between them again.
+- **Each song is on the card of its own app.** With two music or video apps open, both cards showed the song
+  of the one that played, and so did an app's card for a player that OmniDeck had not opened. The buttons of a
+  card reach its own player, also after another one has started.
+- **The buttons of the phone remote stay where they are** when the next song has a long title.
 - **Closing a game from the couch.** In the overview, Down selects the Close under a card and the
   bottom button presses it. It is part of the card and names its app ("Close ELDEN RING"), and turns
   the card red while it is selected; before, only Select/Create closed, which not every pad or stream sends.
