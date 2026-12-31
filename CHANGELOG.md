@@ -449,6 +449,13 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **A player frozen with its app no longer plays on** (`mpris.rs`): a hidden app without sound is
+  stopped (SIGSTOP), so its player sends nothing more. If its last word was "Playing", the Now
+  Playing card kept playing on Home, its bars kept moving, and the screensaver never came. A
+  stopped player now counts as paused, and the page hears about it within 2 s. The buttons act on
+  the player that the card shows.
+- **The screensaver still comes when the clock is set back** (time sync after boot, or Windows on the same
+  machine). It stayed away, or its clock stood still, for as long as the step was.
 - **Closing a game from the couch.** In the overview, Down selects the Close under a card and the
   bottom button presses it. It is part of the card and names its app ("Close ELDEN RING"), and turns
   the card red while it is selected; before, only Select/Create closed, which not every pad or stream sends.
