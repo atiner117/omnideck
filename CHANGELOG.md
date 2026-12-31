@@ -879,7 +879,7 @@ All notable changes to OmniDeck are documented here. Format follows
   argv-only and never through a shell, so a crafted frontend value has nowhere to go
   (unit-tested with an injection-shaped id).
 - **Credentials stay out of backups and off the wire**: config backups exclude the
-  media-server token and the SteamGridDB key by default (a backup is meant to travel), and a
+  media-server token, the SteamGridDB key and the PIN hash by default (a backup is meant to travel), and a
   restore carrying none keeps the credentials already on the machine. The phone remote's
   token is masked over IPC, stripped from backups the same way, compared in constant time
   (length differences fold into the accumulator — no early return), and never logged.
