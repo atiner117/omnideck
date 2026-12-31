@@ -557,7 +557,8 @@ All notable changes to OmniDeck are documented here. Format follows
   whichever desktop window had focus. `OMNIDECK_NAVPAD=0` keeps them off, and the test sets it.
 - **A link or file that an app opens reaches the browser behind Home**: the browser was stopped there and could
   not take it. After 20 seconds it was killed, with all its tabs, and a new one came up. It is now woken
-  and comes in front at once, and the app that opened the link stays awake for the answer.
+  and comes in front at once, and the app that opened the link stays awake for the answer. Also when
+  the browser was updated while it was open.
 - **Coming back from a Steam game no longer lands on a blanked screen**: the screensaver heard
   nothing while a game was in front and counted the whole session as idle. A game exiting, the
   Guide button, window focus and a resume from suspend now reset it, and a pad press on a dimmed
