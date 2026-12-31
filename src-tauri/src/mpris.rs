@@ -202,7 +202,7 @@ async fn wake(conn: &zbus::Connection, owner: &str) -> bool {
         dbus.get_connection_unix_process_id(zbus::names::BusName::try_from(owner).ok()?).await.ok()
     };
     let Some(pid) = pid.await else { return false };
-    tauri::async_runtime::spawn_blocking(move || crate::switcher::wake_player(pid)).await.unwrap_or(false)
+    tauri::async_runtime::spawn_blocking(move || crate::switcher::wake_player(crate::proc::behind_proxy(pid))).await.unwrap_or(false)
 }
 
 /// Pause every player that is currently Playing (the sleep timer's expiry action). Unlike
