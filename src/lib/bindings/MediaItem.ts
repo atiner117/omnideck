@@ -18,4 +18,8 @@ played: boolean | null,
  * the exact thing `toggleWatched` documents it must never do. None = the server didn't
  * say, and the frontend falls back to the name list.
  */
-is_folder: boolean | null, };
+is_folder: boolean | null, 
+/**
+ * Season and episode number of an episode, as far as the server knows them.
+ */
+season: number | null, episode: number | null, };

@@ -5,7 +5,9 @@
 // interpolation/denoise/tone-mapping work out of the box on any host with mpv built
 // against VapourSynth. Policy v1, kept honest to measurements on a 14700K + RTX 3070
 // driving 1440p @ 165 Hz:
-//   * BASIC interpolation (MVTools BlockFPS) targets the full display rate.
+//   * BASIC interpolation (MVTools BlockFPS) targets the full display rate up to 1080p. A larger
+//     source gets less work per picture and a pixel-rate budget of cpu_threads × 38 Mpx/s, at most
+//     800 (4K at 144 Hz becomes 72); below 2× the source rate it passes through.
 //   * ULTRA (FlowFPS, optical flow) targets display/2 above 100 Hz — full-rate FlowFPS
 //     starves the CPU over a long movie and audio walks away from video — AND stays
 //     inside a pixel-rate budget of cpu_threads × 12 Mpx/s (src_px × target_fps): a 60 Hz
@@ -253,6 +255,9 @@ fn render(template: &str, dir: &Path, tier: &Tier) -> String {
     // (1080p→82.5 on 28t) and known-desync (1080p→165) real-world data points; 0
     // (unknown thread count) disables the cap in the script.
     let budget_px = tier.cpu_threads as f64 * 12_000_000.0;
+    // The same for the cheaper BASIC path, used above 1080p only. Measured on a 14700K with film-like
+    // motion: 4K to 72 Hz runs at 1.25 of real time on 16 threads and 1.34 on 28, 4K to 144 Hz at 0.79.
+    let smooth_px = (tier.cpu_threads as f64 * 38_000_000.0).min(800_000_000.0);
     // Optional forced-samplerate directive; empty (no line) when 0, so the DAC's native rate
     // is left bit-perfect for everyone who doesn't opt in.
     let audio_line = if tier.audio_samplerate > 0 {
@@ -265,6 +270,7 @@ fn render(template: &str, dir: &Path, tier: &Tier) -> String {
         .replace("{{TIER_INFO}}", &tier_info(tier))
         .replace("{{DISPLAY_FPS_HINT}}", &format!("{hint:.3}"))
         .replace("{{ULTRA_BUDGET_PX}}", &format!("{budget_px:.0}"))
+        .replace("{{SMOOTH_BUDGET_PX}}", &format!("{smooth_px:.0}"))
         .replace("{{AUDIO_SAMPLERATE_LINE}}", &audio_line)
 }
 
@@ -445,6 +451,67 @@ mod tests {
         assert!(!basic.contains("/ 2"), "basic must keep the full display target");
     }
 
+    /// What the two CPU scripts decide, run in plain python3 with a stand-in for VapourSynth that
+    /// notes the calls: the output rate for a source, display and CPU, or none (the film as it is).
+    #[test]
+    fn cpu_interpolation_policy() {
+        let Some(py) = interpreter(&["python3"]) else {
+            return;
+        };
+        const CHECK: &str = r##"
+import os, sys, types
+os.environ.pop("OMNIDECK_DISPLAY_FPS", None)
+class Clip:
+    def __init__(self, w, h): self.width, self.height, self.fps = w, h, None
+    def set_output(self): pass
+def run(src, w, h, fps, hz):
+    seen = {}
+    def assume(c, fpsnum, fpsden): c.fps = types.SimpleNamespace(numerator=fpsnum, denominator=fpsden); return c
+    def rate(c, *a, num, den, **k): seen["hz"] = round(num / den, 2); return c
+    def analyse(s, **k): seen["overlap"] = k["overlap"]
+    def sup(c, pel, sharp): seen["pel"] = pel
+    ns = types.SimpleNamespace
+    core = ns(clear_cache=lambda: seen.update(cleared="hz" in seen), std=ns(AssumeFPS=assume),
+              resize=ns(Bicubic=lambda c, width, height: Clip(width, height)),
+              mv=ns(Super=sup, Analyse=analyse, BlockFPS=rate, FlowFPS=rate))
+    sys.modules["vapoursynth"] = ns(core=core)
+    exec(src, {"video_in": Clip(w, h), "container_fps": fps, "display_fps": hz})
+    assert not seen or src is rife or seen["cleared"], "mpv's black stand-ins are kept"
+    return seen and (seen["hz"], seen["pel"], seen["overlap"])
+smooth, ultra, smooth8, smooth_unknown, rife = sys.argv[1:]
+# the GPU script's own CPU path, as a script of its own
+rife = ("import vapoursynth as vs\ncore, dfps, source = vs.core, display_fps, container_fps\n"
+        + rife[rife.index("def blockfps"):rife.index("# ---- colour props")] + "blockfps(video_in)\n")
+film, FHD, QHD, UHD = 23.976, (1920, 1080), (2560, 1440), (3840, 2160)
+cases = [
+    # up to 1080p: the full display rate, whatever the CPU
+    ((smooth, *FHD, film, 288.0), (288.0, 2, 8)), ((smooth8, *FHD, film, 165.0), (165.0, 2, 8)),
+    # above: cheaper, and a rate the CPU can hold
+    ((smooth, *QHD, film, 165.0), (165.0, 2, 4)), ((smooth, *QHD, film, 240.0), (120.0, 2, 4)),
+    ((smooth, *UHD, film, 60.0), (60.0, 1, 4)), ((smooth, *UHD, film, 144.0), (72.0, 1, 4)),
+    ((smooth, 3840, 1600, film, 120.0), (120.0, 1, 4)), ((smooth8, *QHD, film, 144.0), (72.0, 2, 4)),
+    # less than twice the film's rate would be left, or it is fast already
+    ((smooth8, *UHD, film, 60.0), {}), ((smooth, *UHD, 50.0, 144.0), {}), ((smooth, *UHD, 60.0, 144.0), {}),
+    ((smooth_unknown, *UHD, film, 144.0), (144.0, 1, 4)),
+    # never 17 times or more: mpv aborts
+    ((smooth, 640, 480, 15.0, 288.0), (144.0, 2, 8)), ((smooth, 640, 480, 2.0, 165.0), (20.62, 2, 8)),
+    ((ultra, 640, 480, 8.0, 288.0), (72.0, 2, 8)), ((ultra, *FHD, film, 144.0), (72.0, 2, 8)),
+    ((rife, 640, 480, 15.0, 288.0), (144.0, 2, 8)), ((rife, *FHD, film, 165.0), (165.0, 2, 8)),
+]
+bad = [(c[1:], want, run(*c)) for c, want in cases if run(*c) != want]
+print("cases", len(cases), "bad", bad)
+sys.exit(1 if bad else 0)
+"##;
+        let dir = Path::new("/cfg/omnideck/mpv-profiles");
+        let on = |threads| Tier { display: None, cpu_threads: threads, ..tier_165() };
+        let smooth = |threads| render(template("interpolate-basic.vpy"), dir, &on(threads));
+        run_script_test(
+            std::process::Command::new(py)
+                .args(["-c", CHECK, &smooth(28), &render(template("interpolate-ultra.vpy"), dir, &on(28))])
+                .args([&smooth(8), &smooth(0), template("interpolate-rife.vpy")]),
+        );
+    }
+
     fn template(name: &str) -> &'static str {
         TEMPLATES.iter().find(|(n, _)| *n == name).unwrap_or_else(|| panic!("{name} not registered")).1
     }
@@ -477,8 +544,8 @@ mod tests {
 
     /// The rendered toggles script driven through a mock of mpv's Lua API
     /// (tests/lua/toggles_harness.lua): F4 cycles from the selection when ai falls back, a fallback
-    /// really swaps the chain to the CPU script, status re-read after seeks, seek heal vs our own
-    /// refresh seeks, opt-in llm-guard, bounded subprocesses, size class from the demuxer.
+    /// really swaps the chain to the CPU script, status re-read after seeks, an even picture rate
+    /// for every interpolation, opt-in llm-guard, bounded subprocesses, size class from the demuxer.
     #[test]
     fn toggles_behaviour_harness() {
         let Some(lua) = interpreter(&["luajit", "lua5.1", "lua5.2", "lua5.3", "lua5.4", "lua"]) else {

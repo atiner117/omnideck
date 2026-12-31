@@ -8,6 +8,7 @@
   import Modal from "./Modal.svelte";
   import { splitArgv } from "./argv";
   import type { App } from "./backend";
+  import { pad } from "./pad.svelte";
 
   let {
     apps,
@@ -96,7 +97,7 @@
     <button class="cbtn" class:padfocus={padFocus === 4} onclick={onclose}>Cancel</button>
     <button class="cbtn danger" class:padfocus={padFocus === 5} onclick={addCustom}>Add</button>
   </div>
-  <p class="phint">Split on spaces; quote paths that contain them: "/My Games/app" --flag. Use the full path if it isn't on PATH. Esc/B to close. D-pad moves between fields, A cycles Category and presses the buttons — typing needs a keyboard.</p>
+  <p class="phint">Split on spaces; quote paths that contain them: "/My Games/app" --flag. Use the full path if it isn't on PATH. Esc/{pad.hints.east} to close. D-pad moves between fields, {pad.hints.south} cycles Category and presses the buttons — typing needs a keyboard.</p>
 </Modal>
 
 <style>

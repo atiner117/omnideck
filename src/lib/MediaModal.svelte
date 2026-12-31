@@ -7,6 +7,7 @@
 <script lang="ts">
   import { pointerMoved } from "./pointer";
   import Modal from "./Modal.svelte";
+  import { pad } from "./pad.svelte";
 
   export type MediaRow = {
     id: string;
@@ -73,7 +74,7 @@
       </button>
     {/each}
   </div>
-  <p class="phint">{depth > 1 ? "Esc/◯ back" : "Esc/◯ close"} · ↑↓ select · Enter/✕ {cur?.browse ? "open" : "play"}{#if cur && !cur.browse} · W/□ {cur.played ? "unwatch" : "watched"}{/if}</p>
+  <p class="phint">Esc/{pad.hints.east} {depth > 1 ? "back" : "close"} · ↑↓ select · Enter/{pad.hints.south} {cur?.browse ? "open" : "play"}{#if cur && !cur.browse} · W/{pad.hints.west} {cur.played ? "unwatch" : "watched"}{/if}</p>
 </Modal>
 
 <style>
