@@ -364,6 +364,18 @@ test("setting the clock back does not stop the screensaver or its moving clock",
   expect(await clock.getAttribute("style")).not.toBe(at); // it moves on, against burn-in
 });
 
+test("a press right after the clock was set back does not bring the screensaver up", async ({ page }) => {
+  await page.clock.install();
+  const { config } = defaultBackend();
+  Object.assign(config.screensaver, { enabled: true, idle_dim_secs: 60, ken_burns_secs: 180, blank_secs: 600 });
+  await boot(page, { config });
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1500));
+  await page.clock.setSystemTime(await page.evaluate(() => Date.now() - 3 * 3600_000));
+  await page.keyboard.press("ArrowDown"); // before the saver has looked at the clock again
+  await page.clock.runFor(3000);
+  await expect(page.locator(".sv-clock")).toHaveCount(0);
+});
+
 test("a launch that fails says why in an error toast that goes away (FE-10)", async ({ page }) => {
   await page.clock.install();
   await boot(page, { failing: { launch_command: "command not found: spotify" } });

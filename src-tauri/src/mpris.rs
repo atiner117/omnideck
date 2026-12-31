@@ -118,13 +118,16 @@ fn title_artist(md: &HashMap<String, OwnedVariant>) -> (String, String) {
     (title, artist)
 }
 
-/// The player the Now Playing card should show: most recently active among Playing ones,
-/// else most recently active overall. None when there's no player or it has no metadata
+/// The player that the Now Playing card shows and its buttons act on: most recently active among
+/// Playing ones, else most recently active overall.
+fn tracked(players: &HashMap<String, PlayerState>) -> Option<(&String, &PlayerState)> {
+    players.iter().max_by_key(|(_, p)| (status_of(p) == "Playing", p.last_change))
+}
+
+/// What the Now Playing card shows. None when there's no player or it has no metadata
 /// (matches the old playerctl behavior of returning nothing for a title-less player).
 fn best_info(players: &HashMap<String, PlayerState>) -> Option<MediaInfo> {
-    let p = players
-        .values()
-        .max_by_key(|p| (status_of(p) == "Playing", p.last_change))?;
+    let (_, p) = tracked(players)?;
     if p.title.is_empty() && p.artist.is_empty() {
         return None;
     }
@@ -177,9 +180,7 @@ pub async fn control(action: &str) -> Result<(), String> {
         _ => return Err(format!("unknown media action: {action}")),
     };
     let conn = current_conn().ok_or("media controls temporarily unavailable (reconnecting to D-Bus)")?;
-    let name = crate::sync::lock_or_recover(state(), "mpris.players")
-        .iter()
-        .max_by_key(|(_, p)| (p.status == "Playing", p.last_change))
+    let name = tracked(&crate::sync::lock_or_recover(state(), "mpris.players"))
         .map(|(name, _)| name.clone())
         .ok_or("no media player is running")?;
     let player = PlayerProxy::builder(&conn)
@@ -565,6 +566,7 @@ mod tests {
         real.last_change = Instant::now() - Duration::from_secs(60);
         players.insert("org.mpris.MediaPlayer2.real".into(), real);
         assert_eq!(best_info(&players).unwrap().title, "Real song");
+        assert_eq!(tracked(&players).unwrap().0, "org.mpris.MediaPlayer2.real", "and its buttons act on that one");
         unsafe { libc::kill(pid as i32, libc::SIGCONT) };
         let _ = child.kill();
         let _ = child.wait();
