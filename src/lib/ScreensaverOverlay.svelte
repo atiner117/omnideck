@@ -51,7 +51,7 @@
   let calls: Promise<unknown> = Promise.resolve();
 
   function askBackend(on: boolean) {
-    lastAsk = Date.now();
+    lastAsk = readClock();
     calls = calls.then(() =>
       api.setPowerSave(on).then(
         (off) => (vrrOff = on && off),
@@ -62,7 +62,7 @@
 
   function setPowerSave(on: boolean) {
     if (on === powerSave) {
-      if (on && !vrrOff && Date.now() - lastAsk >= POWER_SAVE_RETRY_MS) askBackend(true);
+      if (on && !vrrOff && readClock() - lastAsk >= POWER_SAVE_RETRY_MS) askBackend(true);
       return;
     }
     powerSave = on;
@@ -71,10 +71,27 @@
     askBackend(on);
   }
 
+  /** The time. If the clock was set back since the last look (time sync after boot, Windows on the
+   *  same machine), what we remember moves with it, or the saver stays away, and its clock stands
+   *  still, for that long. Everything here reads it this way: a press that noted the new time by
+   *  itself would have the step taken off as well, and count as hours without one. */
+  function readClock(): number {
+    const now = Date.now();
+    if (now < lastTick) {
+      const back = lastTick - now;
+      lastActive -= back;
+      lastLocal -= back;
+      lastShuffle -= back;
+      lastAsk -= back;
+      lastTick = now;
+    }
+    return now;
+  }
+
   /** Back to the live UI. Returns whether the overlay was covering it. */
   function wake(): boolean {
     const covered = stage !== "off";
-    lastActive = Date.now();
+    lastActive = readClock();
     stage = "off";
     setPowerSave(false);
     return covered;
@@ -88,7 +105,7 @@
   }
 
   function tick() {
-    const now = Date.now();
+    const now = readClock();
     if (playing || now - lastTick > RESUME_GAP_MS) lastActive = now; // never dim a movie or a fresh resume
     lastTick = now;
     const idle = (now - lastActive) / 1000;
@@ -104,14 +121,14 @@
   // input router navigates the XMB or a button underneath gets clicked. The pad does the
   // same through registerPadWake (saver.ts).
   function onWindowKey(e: KeyboardEvent) {
-    lastLocal = Date.now();
+    lastLocal = readClock();
     if (wake()) {
       e.preventDefault();
       e.stopPropagation();
     }
   }
   function onWindowPointer() {
-    lastLocal = Date.now();
+    lastLocal = readClock();
     wake();
   }
 
@@ -139,7 +156,7 @@
       // Backend idle detection (gamepad thread) — trust it when present.
       // It only knows the pad: someone on the keyboard or mouse is not idle.
       listen("idle", () => {
-        const dimAt = Date.now() - conf.idle_dim_secs * 1000;
+        const dimAt = readClock() - conf.idle_dim_secs * 1000;
         if (!playing && lastLocal < dimAt) lastActive = Math.min(lastActive, dimAt);
       }),
       listen("active", () => void wake()),
