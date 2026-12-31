@@ -557,6 +557,9 @@ All notable changes to OmniDeck are documented here. Format follows
   the time there is, so the film stuttered. It now does less work per picture there and aims for a rate
   the CPU can hold, 72 Hz on a 144 Hz display. Where not even twice the film's rate is possible, the
   film plays as it is. Up to 1080p nothing changes.
+- **Switching interpolation or denoise off no longer stops the picture for 3 to 6 seconds** (`F1`, or
+  `F4` and `F3` until they are off), nor does going on to the next mode with several quick presses. The
+  sound went on and the picture waited for it.
 - **Skipping while interpolating goes on at once, in sync.** With `smooth` and `ultra` the picture
   stood still after a skip, for up to 4 seconds, longer at 4K. With `ai`, a jump to an exact place (a
   click on the seek bar, a chapter) left the picture seconds ahead of the sound.
