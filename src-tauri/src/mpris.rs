@@ -138,6 +138,9 @@ impl PlayerState {
     fn has_song(&self) -> bool {
         !self.title.is_empty() || !self.artist.is_empty()
     }
+    fn shown(&self) -> bool {
+        self.has_song() || status_of(self) == "Playing"
+    }
 }
 
 /// Which player the card, the phone and the buttons mean, highest first: one that plays, one that
@@ -157,29 +160,72 @@ fn rank(p: &PlayerState) -> (u8, bool, Instant) {
 /// the page has to know: it dims the screen by itself when nothing plays.
 fn best_info(players: &HashMap<String, PlayerState>) -> Option<MediaInfo> {
     let (bus, p) = players.iter().max_by_key(|(_, p)| rank(p))?;
-    if !p.has_song() && status_of(p) != "Playing" {
-        return None;
-    }
-    Some(MediaInfo {
+    p.shown().then(|| info_of(bus, p))
+}
+
+fn info_of(bus: &str, p: &PlayerState) -> MediaInfo {
+    MediaInfo {
         status: status_of(p).to_string(),
         title: p.title.clone(),
         artist: p.artist.clone(),
         player: p.identity.clone(),
-        bus: bus.clone(),
+        bus: bus.to_string(),
         apps: Vec::new(),
-    })
+    }
 }
 
-/// `best_info` with the app it belongs to: two music apps each showed the song of whichever played.
-fn current() -> Option<MediaInfo> {
-    let (mut info, pid) = {
-        let players = crate::sync::lock_or_recover(state(), "mpris.players");
-        let info = best_info(&players)?;
-        let pid = players.get(&info.bus).and_then(|p| p.pid);
-        (info, pid)
-    };
-    info.apps = crate::switcher::launch_ids_of(pid); // asks X11, so not under the lock
-    Some(info)
+/// Every player with something to show, the one that `best_info` means first, each with the app it
+/// belongs to: every open music app has its own song and its own Play on its card.
+pub fn players() -> Vec<MediaInfo> {
+    let mut all: Vec<_> = crate::sync::lock_or_recover(state(), "mpris.players")
+        .iter()
+        .filter(|(_, p)| p.shown())
+        .map(|(bus, p)| (rank(p), info_of(bus, p), p.pid))
+        .collect();
+    all.sort_by_key(|(rank, ..)| std::cmp::Reverse(*rank));
+    // Asks X11, so not under the lock.
+    all.into_iter().map(|(_, info, pid)| MediaInfo { apps: crate::switcher::launch_ids_of(pid), ..info }).collect()
+}
+
+/// Of `playing` (bus name, app, when it started), those that have to stop: one app plays at a time,
+/// the one that started last. An app can have several names on the bus (a browser and its Plasma
+/// extension), and those are the same music.
+fn outplayed(playing: &[(String, u32, Instant)]) -> Vec<String> {
+    let Some(&(_, last, _)) = playing.iter().max_by_key(|(_, _, since)| *since) else { return Vec::new() };
+    playing.iter().filter(|(_, app, _)| *app != last).map(|(name, ..)| name.clone()).collect()
+}
+
+/// One music player at a time: when an app that OmniDeck opened starts to play, the others that it
+/// opened are paused. They keep their cards, and Play there changes over. A player without a song (a
+/// silent preview on a page) stops nobody, and one that OmniDeck did not open is left alone.
+fn one_at_a_time(conn: &zbus::Connection) {
+    let playing: Vec<_> = crate::sync::lock_or_recover(state(), "mpris.players")
+        .iter()
+        .filter(|(_, p)| p.has_song() && status_of(p) == "Playing")
+        .filter_map(|(name, p)| Some((name.clone(), p.pid?, p.last_change)))
+        .collect();
+    if playing.len() < 2 { return; }
+    let apps = crate::watchdog::live_groups();
+    let playing: Vec<_> = playing.into_iter()
+        .filter_map(|(name, pid, since)| Some((name, crate::switcher::owning_group(pid, &apps)?, since)))
+        .collect();
+    for name in outplayed(&playing) {
+        tracing::info!("mpris: pausing {name}, another player has started");
+        let conn = conn.clone();
+        tauri::async_runtime::spawn(async move { pause(&conn, &name).await });
+    }
+}
+
+/// Pause player `name`; false if it cannot, or does not answer (one that is frozen with its app is
+/// silent anyway).
+async fn pause(conn: &zbus::Connection, name: &str) -> bool {
+    let call = async { PlayerProxy::builder(conn).destination(name.to_string()).build().await?.pause().await };
+    match tokio::time::timeout(Duration::from_secs(2), call).await {
+        Ok(Ok(())) => return true,
+        Ok(Err(e)) => tracing::warn!("mpris: pausing {name} failed: {e}"),
+        Err(_) => tracing::warn!("mpris: {name} does not answer"),
+    }
+    false
 }
 
 /// True while any MPRIS player reports `Playing` — the screensaver idle detector
@@ -192,13 +238,13 @@ pub fn any_playing() -> bool {
         .any(|p| status_of(p) == "Playing")
 }
 
-/// Snapshot for the `media_now_playing` command (frontend's initial fetch).
+/// The one player that the phone remote shows.
 pub fn now_playing() -> Option<MediaInfo> {
-    current()
+    best_info(&crate::sync::lock_or_recover(state(), "mpris.players"))
 }
 
 fn emit_current(app: &tauri::AppHandle) {
-    let _ = app.emit("media-changed", current());
+    let _ = app.emit("media-changed", players());
 }
 
 /// Control the player with the bus name `bus`, or the tracked one. Errs when no session bus / no
@@ -286,13 +332,7 @@ pub async fn pause_all() -> usize {
         .collect();
     let mut paused = 0;
     for name in playing {
-        let Ok(player) = PlayerProxy::builder(&conn).destination(name.clone()).build().await else { continue };
-        // One that is frozen with its app never answers, and is silent.
-        match tokio::time::timeout(Duration::from_secs(2), player.pause()).await {
-            Ok(Ok(())) => paused += 1,
-            Ok(Err(e)) => tracing::warn!("sleep timer: pausing {name} failed: {e}"),
-            Err(_) => tracing::warn!("sleep timer: {name} does not answer"),
-        }
+        paused += usize::from(pause(&conn, &name).await);
     }
     paused
 }
@@ -359,6 +399,7 @@ fn ask(conn: &zbus::Connection, name: String, owner: String, my_gen: u64, tell: 
             };
             let Some(after) = after else { return };
             if answered {
+                one_at_a_time(&conn);
                 tell();
                 // It changed while we asked, so the answer may be older than the change.
                 if after == before { return; }
@@ -425,7 +466,7 @@ static SESSION_GEN: AtomicU64 = AtomicU64::new(0);
 
 /// Long-running Now Playing watcher, spawned once at app setup. A supervisor loop: connect,
 /// subscribe, snapshot, and stream player changes until the connection dies — then clear the
-/// now-stale state, push `None` so the card can't linger, and reconnect with bounded backoff.
+/// now-stale state, push an empty list so the card can't linger, and reconnect with bounded backoff.
 /// An always-on living-room launcher outlives dbus-daemon / player / user-session restarts, so
 /// the old "subscribe once, exit on stream end" left a frozen Now Playing card forever.
 pub async fn watch(app: tauri::AppHandle) {
@@ -467,7 +508,7 @@ pub async fn watch(app: tauri::AppHandle) {
         // not when the next session happens to start — the gap is the whole backoff window.
         SESSION_GEN.fetch_add(1, Ordering::SeqCst);
         // Connection is gone: drop it (control() now reports "temporarily unavailable"), clear
-        // cached players, and push `None` so no stale card survives the gap.
+        // cached players, and push an empty list so no stale card survives the gap.
         *crate::sync::lock_or_recover(&CONN, "mpris.conn") = None;
         let had_players = {
             let mut players = crate::sync::lock_or_recover(state(), "mpris.players");
@@ -556,7 +597,8 @@ async fn run_session(conn: zbus::Connection, tell: Tell) -> zbus::Result<()> {
 
     // A frozen or thawed player says nothing itself (see `status_of`): look every 2 s while one
     // plays and tell the page when the answer changes. Nothing to read while nothing plays.
-    let tell_f = tell.clone();
+    // One that goes on counts as started just now (see `one_at_a_time`).
+    let (tell_f, conn_f) = (tell.clone(), conn.clone());
     tauri::async_runtime::spawn(async move {
         let mut was: Vec<String> = Vec::new();
         while SESSION_GEN.load(Ordering::SeqCst) == my_gen {
@@ -569,6 +611,10 @@ async fn run_session(conn: zbus::Connection, tell: Tell) -> zbus::Result<()> {
             now.sort();
             if now != was {
                 tracing::info!("mpris: players frozen with their app: {}", now.len());
+                for (name, p) in crate::sync::lock_or_recover(state(), "mpris.players").iter_mut() {
+                    if was.contains(name) && !now.contains(name) && p.status == "Playing" { p.last_change = Instant::now(); }
+                }
+                one_at_a_time(&conn_f);
                 tell_f();
                 was = now;
             }
@@ -617,6 +663,7 @@ async fn run_session(conn: zbus::Connection, tell: Tell) -> zbus::Result<()> {
         for name in refetch {
             ask(&conn, name, sender.clone(), my_gen, &tell);
         }
+        one_at_a_time(&conn);
         tell();
     }
     Ok(())
@@ -828,6 +875,17 @@ mod tests {
         let _ = child.kill();
         let _ = child.wait();
         assert!(!process_stopped(pid));
+    }
+
+    /// Spotify plays, then a video starts in the browser, which has two names on the bus.
+    #[test]
+    fn the_app_that_started_last_plays_alone() {
+        let (now, ago) = (Instant::now(), |s| Instant::now() - Duration::from_secs(s));
+        let p = |name: &str, app, since| (name.to_string(), app, since);
+        assert!(outplayed(&[]).is_empty());
+        assert!(outplayed(&[p("spotify", 1, now)]).is_empty());
+        assert_eq!(outplayed(&[p("spotify", 1, ago(60)), p("brave", 2, now), p("plasma-browser", 2, ago(1))]), ["spotify"]);
+        assert_eq!(outplayed(&[p("spotify", 1, now), p("brave", 2, ago(5)), p("plasma-browser", 2, ago(6))]), ["brave", "plasma-browser"]);
     }
 
     #[test]

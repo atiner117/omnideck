@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, type Mock } from "vitest";
-import { cardActions, nowPlayingCards, overlayCard, type NowCard, type NpAction } from "./npActions";
+import { cardActions, launched, nowPlayingCards, overlayCard, type NowCard, type NpAction } from "./npActions";
 import type { MediaInfo } from "./bindings/MediaInfo";
 
 // npActions is the ONE definition of the Now Playing control set, consumed by both the card
@@ -190,24 +190,45 @@ describe("nowPlayingCards", () => {
   const game = { id: "g#1", kind: "game", name: "Game", category: "games" };
 
   it("puts the song on the launched media app, not on a second card", () => {
-    expect(nowPlayingCards([game, music], info()).map((c) => [c.id, c.media?.title])).toEqual([["g#1", undefined], ["m#1", "T"]]);
+    expect(nowPlayingCards([game, music], [info()]).map((c) => [c.id, c.media?.title])).toEqual([["g#1", undefined], ["m#1", "T"]]);
   });
   it("puts the song on its own app only, and a stranger's song on none", () => {
     const film = { id: "f#1", kind: "app", name: "Film", category: "video" };
-    const songs = (media: MediaInfo) => nowPlayingCards([film, music], media).map((c) => [c.id, c.media?.title]);
+    const songs = (media: MediaInfo) => nowPlayingCards([film, music], [media]).map((c) => [c.id, c.media?.title]);
     expect(songs(info())).toEqual([["f#1", undefined], ["m#1", "T"]]);
     expect(songs(info({ apps: [] }))).toEqual([["f#1", undefined], ["m#1", undefined], ["media", "T"]]);
   });
   it("shows a player we did not launch only while it plays", () => {
-    expect(nowPlayingCards([game], info()).map((c) => c.id)).toEqual(["g#1", "media"]);
-    expect(nowPlayingCards([game], info({ status: "Paused" })).map((c) => c.id)).toEqual(["g#1"]);
+    expect(nowPlayingCards([game], [info()]).map((c) => c.id)).toEqual(["g#1", "media"]);
+    expect(nowPlayingCards([game], [info({ status: "Paused" })]).map((c) => c.id)).toEqual(["g#1"]);
+  });
+  it("gives every open music app its own song and Play, whichever of them plays", () => {
+    const radio = { ...music, id: "r#1", name: "Radio" };
+    const [mine, other] = [info(), info({ status: "Paused", title: "Other", bus: "radio", apps: ["r#1"] })];
+    const cards = nowPlayingCards([radio, music], [mine, other]);
+    expect(cards.map((c) => [c.id, c.media?.title, c.media?.status])).toEqual([["r#1", "Other", "Paused"], ["m#1", "T", "Playing"]]);
+    pick(cardActions(cards[0], opts()), "Play / Pause").run();
+    expect(mediaControl).toHaveBeenCalledWith("play-pause", "radio");
+    expect(overlayCard(cards, [mine, other], null)?.id).toBe("m#1");
+  });
+  it("keeps the music apps among the three cards when more is open", () => {
+    const radio = { ...music, id: "r#1", name: "Radio" };
+    const games = ["g#3", "g#2", "g#1"].map((id) => ({ ...game, id }));
+    let list = [radio, music];
+    for (const g of [...games].reverse()) list = launched(g, list);
+    expect(list.map((e) => e.id)).toEqual(["g#3", "g#2", "g#1", "r#1", "m#1"]);
+    expect(launched({ ...game, id: "g#4" }, list).map((e) => e.id)).toEqual(["g#4", "g#3", "g#2", "r#1", "m#1"]);
+    const paused = info({ status: "Paused", bus: "radio", apps: ["r#1"] });
+    const ids = (players: MediaInfo[]) => nowPlayingCards(list, players).map((c) => c.id);
+    expect(ids([info(), paused])).toEqual(["g#3", "r#1", "m#1"]);
+    expect(ids([])).toEqual(["g#3", "g#2", "g#1"]); // no song: nothing to go back to
   });
   it("keeps the card of music that plays when three apps were opened after it", () => {
     const three = ["g#3", "g#2", "g#1"].map((id) => ({ ...game, id }));
-    const cards = nowPlayingCards(three, info());
+    const cards = nowPlayingCards(three, [info()]);
     expect(cards.map((c) => c.id)).toEqual(["g#3", "g#2", "media"]);
-    expect(overlayCard(cards, info(), null)?.id).toBe("media");
-    expect(nowPlayingCards(three, null)).toHaveLength(3);
+    expect(overlayCard(cards, [info()], null)?.id).toBe("media");
+    expect(nowPlayingCards(three, [])).toHaveLength(3);
   });
 });
 
@@ -215,36 +236,36 @@ describe("overlayCard — what the pad overlay controls", () => {
   const app = card({ category: "music" });
 
   it("opens on the first card, or on a paused player that has none", () => {
-    expect(overlayCard([app], info(), null)).toEqual(app);
-    expect(overlayCard([], info({ status: "Paused" }), null)?.media?.status).toBe("Paused");
-    expect(overlayCard([], null, null)).toBeNull();
+    expect(overlayCard([app], [info()], null)).toEqual(app);
+    expect(overlayCard([], [info({ status: "Paused" })], null)?.media?.status).toBe("Paused");
+    expect(overlayCard([], [], null)).toBeNull();
   });
   it("keeps the same actions when the music stops or its player disappears", () => {
     const opened = { ...app, media: info() };
-    const now = overlayCard([app], null, opened)!;
+    const now = overlayCard([app], [], opened)!;
     expect(now.media).toMatchObject({ status: "Stopped", title: "T" });
     expect(labels(cardActions(now, opts()))).toEqual(labels(cardActions(opened, opts())));
-    const player = overlayCard([], info(), null)!;
-    expect(labels(cardActions(overlayCard([], null, player)!, opts()))).toEqual(["Previous", "Play / Pause", "Next"]);
+    const player = overlayCard([], [info()], null)!;
+    expect(labels(cardActions(overlayCard([], [], player)!, opts()))).toEqual(["Previous", "Play / Pause", "Next"]);
   });
   it("opens on the card whose music plays, also when a game card comes first (FE-6)", () => {
     const game = card({ id: "game", category: "games" });
-    const cards = nowPlayingCards([game], info());
+    const cards = nowPlayingCards([game], [info()]);
     expect(cards.map((c) => c.id)).toEqual(["game", "media"]);
-    expect(overlayCard(cards, info(), null)?.id).toBe("media");
-    expect(overlayCard([game], info({ status: "Paused" }), null)?.id).toBe("game");
+    expect(overlayCard(cards, [info()], null)?.id).toBe("media");
+    expect(overlayCard([game], [info({ status: "Paused" })], null)?.id).toBe("game");
   });
   it("keeps to its player when another one plays after the pause", () => {
     const other = info({ title: "Other", bus: "other", apps: [] });
     const mine = { ...app, media: info({ status: "Paused" }) };
-    expect(overlayCard(nowPlayingCards([app], other), other, mine)?.media).toMatchObject({ title: "T", bus: info().bus });
-    const player = overlayCard([], info({ apps: [] }), null)!;
-    expect(overlayCard([], other, player)?.media).toMatchObject({ title: "T", bus: info().bus });
+    expect(overlayCard(nowPlayingCards([app], [other]), [other], mine)?.media).toMatchObject({ title: "T", bus: info().bus });
+    const player = overlayCard([], [info({ apps: [] })], null)!;
+    expect(overlayCard([], [other], player)?.media).toMatchObject({ title: "T", bus: info().bus });
   });
   it("stays on its own card when another one comes first", () => {
-    expect(overlayCard([card({ id: "new" }), app], null, app)?.id).toBe(app.id);
+    expect(overlayCard([card({ id: "new" }), app], [], app)?.id).toBe(app.id);
   });
   it("is null once the app has exited, even with other cards open", () => {
-    expect(overlayCard([card({ id: "other" })], info(), app)).toBeNull();
+    expect(overlayCard([card({ id: "other" })], [info()], app)).toBeNull();
   });
 });

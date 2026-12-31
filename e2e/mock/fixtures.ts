@@ -42,7 +42,7 @@ export type Backend = {
   mediaSections: Wire<MediaSections>;
   /** `media_browse` responses, keyed by the parent id that was drilled into. */
   mediaBrowse: Record<string, Wire<MediaItem>[]>;
-  nowPlaying: Wire<MediaInfo> | null;
+  nowPlaying: Wire<MediaInfo>[];
   liveApps: Wire<LiveApp>[];
   /** `quit` and `power_action`: how long they take (ms), and what they fail with. */
   sessionEnd: { after: number; error: string | null };
@@ -330,7 +330,7 @@ export function defaultBackend(): Backend {
     mediaAvailable: true,
     mediaSections: MEDIA_SECTIONS,
     mediaBrowse: MEDIA_BROWSE,
-    nowPlaying: null,
+    nowPlaying: [],
     liveApps: [],
     sessionEnd: { after: 0, error: null },
     switchResult: "app",
