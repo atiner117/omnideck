@@ -70,6 +70,8 @@ pub fn now_playing() -> Option<crate::mpris::MediaInfo> {
         title: mpv.get("media-title")?.as_str()?.into(),
         artist: String::new(),
         player: "Media Library".into(),
+        bus: String::new(), // only for the phone's page: its buttons come back through `control`
+        apps: Vec::new(),
     })
 }
 

@@ -44,7 +44,7 @@ export const gridArt = (appid: string) => invoke<string | null>("grid_art", { ap
 export const gridArtFor = (gameId: string) => invoke<string | null>("grid_art_for", { id: gameId });
 export const appIcon = (url: string) => invoke<string | null>("app_icon", { url });
 export const mediaNowPlaying = () => invoke<MediaInfo | null>("media_now_playing");
-export const mediaControl = (action: string) => invoke<void>("media_control", { action });
+export const mediaControl = (action: string, bus: string) => invoke<void>("media_control", { action, bus });
 // `id` correlates a Now Playing entry with its exit event (the frontend passes the tile id).
 export const launchGame = (appid: string, name: string, id?: string) =>
   invoke<void>("launch_game", { appid, name, id });

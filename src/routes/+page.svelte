@@ -1585,7 +1585,7 @@
     // every track/status change in ms (works for native players + browser PWAs).
     const applyMedia = (m: MediaInfo | null) => {
       media = m && m.status !== "Stopped" ? m : null;
-      if (media && npOpened?.media) npOpened = { ...npOpened, media }; // its last known song
+      if (media && media.bus === npOpened?.media?.bus) npOpened = { ...npOpened, media }; // its last known song
     };
     api.mediaNowPlaying().then(applyMedia).catch((e) => console.debug("[omnideck] media fetch failed", e));
     api.onMediaChanged((e) => applyMedia(e.payload)).then((u) => off.push(u));
@@ -1888,7 +1888,7 @@
          onclick={() => (npOpen = false)} onkeydown={(e) => { if (e.key === "Escape") npOpen = false; }}></div>
     <section class="np-transport" aria-label="Now Playing controls">
       <div class="np-t-title">
-        {#if npCard}{npCard.media?.title || npCard.name}{#if npCard.media?.artist}<span class="np-t-sub"> — {npCard.media.artist}</span>{/if}
+        {#if npCard}{npCard.media?.title || npCard.name}{#if npCard.media?.artist}<span class="np-t-sub">{` — ${npCard.media.artist}`}</span>{/if}
         {:else}{npOpened?.name} has closed{/if}
       </div>
       <div class="np-t-row">
@@ -1897,7 +1897,7 @@
             onclick={() => { npSel = a.label; a.run(); }} onmouseenter={() => (npSel = a.label)}><Icon name={a.icon} /></button>
         {/each}
       </div>
-      <p class="np-t-hint">{#if npActions.length}{npActions[npFocus]?.label ?? ""} · {pad.hints.south} activate · {/if}{#if nowCards.length > 1}↑↓ other card · {/if}{pad.hints.east} close</p>
+      <p class="np-t-hint">{#if npActions.length}{npActions[npFocus]?.label ?? ""} · {pad.hints.south} activate{" · "}{/if}{#if nowCards.length > 1}↑↓ other card{" · "}{/if}{pad.hints.east} close</p>
     </section>
   {/if}
 

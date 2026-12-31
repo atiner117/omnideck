@@ -330,6 +330,16 @@ test("a pad left idle does not dim the screen for someone on the keyboard", asyn
   await expect(page.getByTestId("screensaver")).toHaveClass(/s-dim/); // nobody anywhere: still dims
 });
 
+test("a player without a title keeps the screen on, and its card has its name", async ({ page }) => {
+  const config = defaultBackend().config;
+  Object.assign(config.screensaver, { enabled: true, idle_dim_secs: 1, ken_burns_secs: 2, blank_secs: 3 });
+  await page.clock.install();
+  await boot(page, { config, nowPlaying: { ...PLAYING, title: "", artist: "" } });
+  await expect(page.locator(".nowplaying b")).toHaveText("Spotify");
+  await page.clock.runFor(10_000);
+  await expect(page.getByTestId("screensaver")).toHaveCount(0);
+});
+
 test("reduced motion disables waves and slides, diagnostics are opt-in", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1280, height: 720 });

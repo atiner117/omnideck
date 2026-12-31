@@ -119,7 +119,7 @@ impl Dispatch for AppDispatch {
         }
         // mpris::control is async (zbus); the server runs on plain threads, so block on
         // Tauri's runtime — these are millisecond D-Bus round-trips.
-        tauri::async_runtime::block_on(crate::mpris::control(action))
+        tauri::async_runtime::block_on(crate::mpris::control(action, None))
     }
 
     fn volume(&self, action: &str, value: Option<u8>) -> Result<(), String> {
