@@ -792,9 +792,9 @@ local function take_over()
   local function opt(k) return type(before) == "table" and before["omnideck-" .. k] or nil end
   local said = {}
   for i, q in ipairs(INTERP) do
-    if i ~= OFF and q.name == opt("interp") then interp = i; said[#said + 1] = "interpolation " .. q.name end
+    if i ~= OFF and HAVE_FILTERS and q.name == opt("interp") then interp = i; said[#said + 1] = "interpolation " .. q.name end
   end
-  if opt("denoise") == "yes" then denoise = true; said[#said + 1] = "denoise" end
+  if HAVE_FILTERS and opt("denoise") == "yes" then denoise = true; said[#said + 1] = "denoise" end
   if opt("stretch") == "yes" then
     stretch = true; said[#said + 1] = "fill the screen"
     mp.set_property_number("panscan", 1.0)

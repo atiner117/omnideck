@@ -654,6 +654,10 @@ if NO_FILTERS then
     key("F6"); check(W.props.deband == false, "deband still switches")
     key("F5"); check(state().scale == "regular", "scaling still switches, got " .. tostring(state().scale))
     key("F1"); check(W.props.deband == true and #W.vf == 0, "reset works")
+    -- chosen with another mpv, or written in an mpv.conf of one's own
+    start({ script = NO_FILTERS, props = { ["script-opts"] = { ["omnideck-interp"] = "smooth", ["omnideck-denoise"] = "yes", ["omnideck-stretch"] = "yes" } } })
+    check(#W.vf == 0 and #W.ops == 0, "no filter from the episode before, got " .. table.concat(W.ops, "; "))
+    check(state().interp == "off" and not state().denoise and W.props.panscan == 1.0, "the rest is taken over")
   end)
 end
 
