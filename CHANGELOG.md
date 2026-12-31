@@ -449,6 +449,10 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **Small text is readable in every theme:** captions, group headings, hints and the keys of the on-screen
+  keyboard have a contrast of at least 4.5:1. In Light, the typed search was light blue on white. The keys that
+  are only a symbol, and the colour pickers, have names for screen readers.
+- The List layout opens faster with a few thousand games.
 - **Closing a game from the couch.** In the overview, Down selects the Close under a card and the
   bottom button presses it. It is part of the card and names its app ("Close ELDEN RING"), and turns
   the card red while it is selected; before, only Select/Create closed, which not every pad or stream sends.
