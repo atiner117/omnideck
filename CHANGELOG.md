@@ -451,6 +451,10 @@ All notable changes to OmniDeck are documented here. Format follows
 ### Fixed
 - **One player that hangs no longer stops Now Playing for all the others.** The card kept the song of a player
   that was long gone, and a new one did not appear. What a player says while it is still starting counts too.
+- **Now Playing means the right player** when there are several: a player without a title, or one that has
+  stopped, no longer takes the card and the buttons from the song that plays or is paused, and music behind a
+  film no longer takes them with its next song or a change of its volume. A player without a title (a radio
+  stream) keeps the screen on while it plays, and its card has the player's name.
 - **Closing a game from the couch.** In the overview, Down selects the Close under a card and the
   bottom button presses it. It is part of the card and names its app ("Close ELDEN RING"), and turns
   the card red while it is selected; before, only Select/Create closed, which not every pad or stream sends.
