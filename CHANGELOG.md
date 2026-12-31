@@ -473,7 +473,8 @@ All notable changes to OmniDeck are documented here. Format follows
   a silent app to sleep there, so the button did nothing for two seconds and then failed. It now wakes the app,
   which stays in the background.
 - **Music that plays always has a card.** With three apps opened after it the card was gone, and L1 could not
-  reach pause or next. Song and artist have a space between them again.
+  reach pause or next. The card of a music app also stays while it is paused. Song and artist have a space
+  between them again.
 - **Each song is on the card of its own app.** With two music or video apps open, both cards showed the song
   of the one that played, and so did an app's card for a player that OmniDeck had not opened. The buttons of a
   card reach its own player, also after another one has started.

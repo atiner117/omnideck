@@ -209,6 +209,16 @@ describe("nowPlayingCards", () => {
     expect(overlayCard(cards, info(), null)?.id).toBe("media");
     expect(nowPlayingCards(three, null)).toHaveLength(3);
   });
+  it("keeps the card of a music app when three apps were opened after it, also once it is paused", () => {
+    const four = [...["g#3", "g#2", "g#1"].map((id) => ({ ...game, id })), music];
+    const playing = nowPlayingCards(four, info());
+    expect(playing.map((c) => [c.id, c.media?.title])).toEqual([["g#3", undefined], ["g#2", undefined], ["m#1", "T"]]);
+    const opened = overlayCard(playing, info(), null)!;
+    expect(opened.id).toBe("m#1");
+    const paused = info({ status: "Paused" });
+    expect(overlayCard(nowPlayingCards(four, paused), paused, opened)?.media?.status).toBe("Paused");
+    expect(nowPlayingCards(four, null).map((c) => c.id)).toEqual(["g#3", "g#2", "g#1"]);
+  });
 });
 
 describe("overlayCard — what the pad overlay controls", () => {

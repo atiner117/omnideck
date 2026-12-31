@@ -28,7 +28,10 @@ export function nowPlayingCards(list: Omit<NowCard, "media">[], media: MediaInfo
   // Three fit. The music that plays is always one of them: with three apps opened after it, its card
   // was the fourth, and neither the card nor L1 could pause it.
   if (media?.status === "Playing" && !mediaShown) return [...out.slice(0, 2), playerCard(media)];
-  return out.slice(0, 3);
+  // An app's own card keeps its place while paused too: it would go on the press that pauses it,
+  // and take the open pad controls with it.
+  const song = out.findIndex((c) => c.media);
+  return song > 2 ? [...out.slice(0, 2), out[song]] : out.slice(0, 3);
 }
 
 /** The card the pad overlay controls. Closed (`opened` null): the one it would open on, also a
