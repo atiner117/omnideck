@@ -461,6 +461,8 @@ fn close_app(group: u32) -> bool {
     // from the switcher right after this one: Chromium quits cleanly on the first and dies on the
     // second, before it has saved.
     crate::switcher::thaw_hidden(&[group]);
+    // Nor does a game of this Lutris or Heroic that is paused by itself (`pause_hidden_games`).
+    crate::pause::resume_any_of(&launcher_games(group));
     let Some(app) = live_apps().into_iter().find(|a| a.group == group) else { return signal_group(group) };
     // All of it: its first process may have ended since, and left the one that hangs.
     if told_before(&crate::switcher::group_members(group)) {
@@ -1611,6 +1613,35 @@ mod tests {
         assert!(super::end_game_group(group));
         assert!(wait_for(|| app.try_wait().ok().flatten().is_some()), "the launcher survived");
         assert!(wait_for(|| super::proc_start_time(game.0) != Some(game.1)), "its game survived");
+        super::forget_group_for_test(group);
+    }
+
+    /// Two games of an open Lutris, the second has ended, and the first is paused behind Home by
+    /// itself. Closing Lutris asks it to close, and a stopped game would not hear that.
+    #[test]
+    fn a_game_paused_by_itself_hears_that_its_launcher_is_closed() {
+        use std::os::unix::process::CommandExt;
+        let _serial = crate::sync::lock_or_recover(&TEST_REGISTRIES, "watchdog.TEST_REGISTRIES");
+        let name = format!("paused-{}", std::process::id());
+        let mut app = std::process::Command::new("sh")
+            .args(["-c", "LUTRIS_GAME_UUID=x GAME_NAME=$0 setsid -w sleep 30 & sleep 30; sleep 30", &name])
+            .process_group(0).spawn().expect("spawn sh");
+        let group = app.id();
+        let own_session = || super::launcher_games(group).into_iter().find(|&(p, _)| crate::switcher::pgid_of(p) == p);
+        assert!(wait_for(|| own_session().is_some()), "the game never started");
+        let game = own_session().unwrap();
+        super::track_group_for_test(group);
+        HANDOFF.lock().unwrap().push((name.clone(), lutris_marker(&name)));
+        let stopped = || std::fs::read_to_string(format!("/proc/{}/stat", game.0)).is_ok_and(|s| s.contains(") T "));
+
+        assert_eq!(super::pause_handed_off_game(game.0), Some(game.0));
+        assert!(wait_for(stopped), "control: it is paused");
+        assert!(super::close_app(group));
+        assert!(wait_for(|| !stopped()), "it is still paused and hears nothing");
+
+        HANDOFF.lock().unwrap().retain(|(k, _)| *k != name);
+        signal_pid_verified(game.0, game.1, libc::SIGKILL);
+        assert!(wait_for(|| app.try_wait().ok().flatten().is_some()), "the launcher survived");
         super::forget_group_for_test(group);
     }
 

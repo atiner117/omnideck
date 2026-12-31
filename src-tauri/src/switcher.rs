@@ -2170,7 +2170,9 @@ pub(crate) fn pause_hidden_games() {
     let _transition = crate::sync::lock_or_recover(&TRANSITION, "switcher.TRANSITION");
     let hidden: Vec<u32> = with_x11(|conn, root| {
         if !deck_is_focused(conn, root) { return Vec::new(); }
-        crate::watchdog::live_groups().into_iter().flat_map(|g| hidden_of_group(conn, root, g))
+        // Not what was told to close a moment ago: it may be saving.
+        crate::watchdog::live_groups().into_iter().filter(|&g| !crate::watchdog::group_is_closing(g))
+            .flat_map(|g| hidden_of_group(conn, root, g))
             .filter_map(|w| window_pid(conn, w)).collect()
     }).unwrap_or_default();
     for pid in hidden {

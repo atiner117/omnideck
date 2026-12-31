@@ -662,7 +662,8 @@ All notable changes to OmniDeck are documented here. Format follows
   Enter that had opened the app.
 - **A Lutris or Heroic game that ends goes back to Home**, also when Guide brought it back before.
   The launcher's own window came back with the game then, and was in front once the game had gone.
-  Another game of that launcher, paused behind Home, stays paused after it.
+  Another game of that launcher, paused behind Home, stays paused after it, and still gets to save
+  when it is closed there.
 - **VRR**: a tile without a `category` that shows under Games counts as a game, and if the focus
   watcher loses its X connection VRR is turned back on while it reconnects.
 - **Play/Pause in the Now Playing controls stays Play/Pause**: when the music stopped by itself,
