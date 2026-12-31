@@ -829,6 +829,7 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
             end_repeat_card(app, id);
             return Ok(());
         }
+        watchdog::wait_if_just_ended(&appid);
         return launch_game_now(app, appid, name, id);
     }
     let name = name.unwrap_or_default();
