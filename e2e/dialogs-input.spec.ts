@@ -116,3 +116,25 @@ test("Shift+Tab out of the Power dialog cannot reach a tile, so Space launches n
   await page.keyboard.press("Space");
   expect((await sent(page)).filter((c) => c.startsWith("launch"))).toEqual([]);
 });
+
+test("the focus goes back to the button that opened a dialog, once the page is no longer inert", async ({ page }) => {
+  await boot(page);
+  const opener = (name: string) => page.getByRole("button", { name, exact: true }).first();
+  for (const [name, dialog] of [["Power menu", "#dlg-power"], ["Add apps", "#dlg-catalog"], ["Search", "#dlg-search"]]) {
+    await opener(name).focus();
+    await page.keyboard.press("Space");
+    await expect(page.locator(dialog)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(dialog)).toHaveCount(0);
+    await expect(opener(name)).toBeFocused();
+  }
+  // From one dialog to the next: the second one has the focus, not the button behind it.
+  await opener("Power menu").focus();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Enter"); // Exit asks first
+  await expect(page.locator("#dlg-confirm")).toBeVisible();
+  await expect(page.locator('[aria-labelledby="dlg-confirm"]')).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#dlg-confirm")).toHaveCount(0);
+  await expect(opener("Power menu")).toBeFocused();
+});
