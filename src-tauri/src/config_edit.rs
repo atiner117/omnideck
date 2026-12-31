@@ -186,18 +186,24 @@ fn edit_apps(doc: &mut Document, before: &[App], after: &[App]) -> Result<(), St
 /// above it. When one of those goes, that would be a different id at the next start, and its star
 /// and its place in the recent apps would be lost. So such a tile gets the id it has written down.
 fn keep_ids(doc: &mut Document, apps: &[App]) -> Result<(), String> {
-    let mut read = toml::from_str::<Config>(&doc.to_string()).map_err(|e| format!("not saved, config.toml would break: {e}"))?;
-    crate::apps::normalize(&mut read.apps);
-    for (i, app) in apps.iter().enumerate() {
-        if read.apps.get(i).is_none_or(|r| r.id == app.id) {
-            continue;
+    // Writing one down can free an id that a tile above would take then, so look again after it.
+    for _ in 0..=apps.len() {
+        let mut read = toml::from_str::<Config>(&doc.to_string()).map_err(|e| format!("not saved, config.toml would break: {e}"))?;
+        crate::apps::normalize(&mut read.apps);
+        let mut same = true;
+        for (i, app) in apps.iter().enumerate() {
+            if read.apps.get(i).is_none_or(|r| r.id == app.id) {
+                continue;
+            }
+            let Some(tile) = tile_at(doc, i) else { continue };
+            let mut id = Value::from(app.id.as_str());
+            if let Some(old) = tile.get("id").and_then(Item::as_value) {
+                *id.decor_mut() = old.decor().clone(); // the comment behind it
+            }
+            tile.insert("id", Item::Value(id));
+            same = false;
         }
-        let Some(tile) = tile_at(doc, i) else { continue };
-        let mut id = Value::from(app.id.as_str());
-        if let Some(old) = tile.get("id").and_then(Item::as_value) {
-            *id.decor_mut() = old.decor().clone(); // the comment behind it
-        }
-        tile.insert("id", Item::Value(id));
+        if same { break; }
     }
     Ok(())
 }
@@ -317,6 +323,25 @@ mod tests {
             last_gone.apps.pop();
             assert!(!apply(&text, &before, &last_gone).unwrap().contains("kodi-2\"\n"), "{text}");
         }
+    }
+
+    /// The last "kodi" gets its id written down, and that frees the one the first would take then.
+    #[test]
+    fn a_tile_keeps_its_id_when_one_below_gets_its_own() {
+        let loaded = |text: &str| {
+            let mut c: Config = toml::from_str(text).unwrap();
+            crate::apps::normalize(&mut c.apps);
+            c
+        };
+        let ids = |c: &Config| c.apps.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
+        let tile = |line: &str| format!("[[apps]]\n{line}name = \"Kodi\"\nexec = [\"a\"]\n");
+        let text = tile("") + &tile("id = \"kodi\"\n") + &tile("id = \"kodi\"\n");
+        let before = loaded(&text);
+        assert_eq!(ids(&before), ["kodi-2", "kodi", "kodi-3"]);
+        let mut after = before.clone();
+        after.apps.remove(1);
+        let out = apply(&text, &before, &after).unwrap();
+        assert_eq!(ids(&loaded(&out)), ["kodi-2", "kodi-3"], "{out}");
     }
 
     #[test]
