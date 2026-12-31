@@ -39,6 +39,8 @@ profiles when the hardware can handle it.
 
 - 🎮 **Steam library** — scans `libraryfolders.vdf` + appmanifests (incl. network-mounted
   libraries), launches games, sorts by name/recent.
+- 📚 **Lutris and Heroic games** — installed ones (Epic, GOG and Amazon through Heroic) appear beside
+  the Steam games, with their own art.
 - 🖼️ **Box art** — uses Steam's local art, with optional **SteamGridDB** fallback for
   missing covers (cached locally).
 - 📺 **Media & app catalog** — auto-detects installed apps (Feishin, VLC, Spotify,
@@ -110,8 +112,10 @@ profiles when the hardware can handle it.
 - ⏻ **Power menu** — Exit / Suspend / Restart / Shut down (with confirm) via `systemctl`. In a
   session, what is open is closed first, so that a game can save.
 - ⭐ **Dashboard** — pinned favorites plus a configurable recently-played row.
-- 🎨 **Theming** — config-driven accent color, UI scale, background blur/brightness,
-  optional navigation sounds, clock.
+- 🎨 **Theming** — six themes, accent color, UI scale, background blur/brightness, and the library
+  as a rail, a poster grid or a list; optional navigation sounds, clock.
+- 📺 **Made for an OLED TV** — a screensaver that dims, then goes black with a moving clock, and an
+  overscan calibration screen.
 - ⚙️ **Config** — everything lives in a hand-editable `~/.config/omnideck/config.toml`,
   also editable from an in-app preferences panel.
 - 🧠 **Capability tiers** — detects the GPU and picks: gamescope session, `cage` media
@@ -418,7 +422,8 @@ Good to know:
 ## Roadmap
 
 - ✅ Real gamescope **session boot** validated on NVIDIA hardware (M2, 2026-07-02: boots from
-  SDDM, renders, keyboard input + app launch work — full A–E matrix in `packaging/M2-RESULTS.md`)
+  SDDM, renders, keyboard input + app launch work; the record, with what is still pending there, is
+  in `packaging/M2-RESULTS.md`)
 - App/streaming **icons** (favicons + bundled icon set) for non-game tiles
 - Native/flatpak catalog expansion (verified Flathub IDs)
 - **Packaging** (AUR, Flatpak, AppImage)
