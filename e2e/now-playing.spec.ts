@@ -48,6 +48,14 @@ test("music that stops by itself does not turn Play/Pause into Close", async ({ 
   expect(await sent(page)).toEqual(["media_control"]);
 });
 
+test("a song and its artist are not run together, and neither are the hints", async ({ page }) => {
+  await boot(page, PLAYING);
+  await expect(page.locator(".np-label")).toHaveText(/Nightcall — Kavinsky/);
+  await press(page, "LeftTrigger");
+  await expect(page.locator(".np-t-title")).toHaveText(/Nightcall — Kavinsky/);
+  await expect(hint(page)).toHaveText(/activate · \S+ close/);
+});
+
 test("music starting under the controls does not move the focus", async ({ page }) => {
   await boot(page, null);
   await press(page, "DPadRight");
