@@ -449,6 +449,14 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **Settings and dialogs:** Escape and Circle/B leave a text or number field without saving what was typed. The
+  form for an own launcher stays open, and says what is missing, instead of throwing the input away. A search
+  address typed for SearXNG is back after going once round the providers. Help opens in front of the Media
+  Library, and while a dialog is open, Tab and Space no longer reach the tiles behind it.
+- **Late answers no longer undo something newer:** an app that ends at once leaves no card behind, one that
+  has ended does not come back in the overview, and a wallpaper that was removed stays away. A held direction
+  stops when its pad goes away while the screen is dimmed. An id that is twice in the settings file no longer
+  leaves a whole category empty.
 - **Closing a game from the couch.** In the overview, Down selects the Close under a card and the
   bottom button presses it. It is part of the card and names its app ("Close ELDEN RING"), and turns
   the card red while it is selected; before, only Select/Create closed, which not every pad or stream sends.

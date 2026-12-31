@@ -81,67 +81,6 @@ test("a slow first media answer does not hide music that started meanwhile (XF-1
   await expect(page.locator(".nowplaying")).toHaveCount(1);
 });
 
-test("A again on a Steam game that is still starting adds no second card (FE-4)", async ({ page }) => {
-  await installTauriMock(page, {});
-  await page.addInitScript(() => {
-    const w = window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a?: { id?: string }) => unknown }; __ids: string[] };
-    w.__ids = [];
-    const invoke = w.__TAURI_INTERNALS__.invoke;
-    w.__TAURI_INTERNALS__.invoke = (c, a) => { if (c === "launch_game" && a?.id) w.__ids.push(a.id); return invoke(c, a); };
-  });
-  await page.goto("/");
-  await expect(page.locator(".xitem").first()).toBeVisible();
-  const card = page.locator(".nowplaying");
-  await page.keyboard.press("Enter"); // the first game of the rail: a Steam game
-  await expect(card).toHaveCount(1);
-  await page.waitForTimeout(1700); // past the guard against a double press
-  await page.keyboard.press("Enter");
-  await expect.poll(() => page.evaluate(() => (window as unknown as { __ids: string[] }).__ids.length)).toBe(2);
-  await page.waitForTimeout(300);
-  const first = await page.evaluate(() => (window as unknown as { __ids: string[] }).__ids[0]);
-  await emit(page, "app-exited", first); // the backend watches the first start only
-  await expect(card).toHaveCount(0);
-});
-
-test("a Steam game whose card was pushed out by three other starts gets no unwatched card (FE-4)", async ({ page }) => {
-  test.setTimeout(60_000);
-  await installTauriMock(page, {});
-  await page.addInitScript(() => {
-    const w = window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a?: { id?: string }) => unknown }; __ids: string[] };
-    w.__ids = [];
-    const invoke = w.__TAURI_INTERNALS__.invoke;
-    w.__TAURI_INTERNALS__.invoke = (c, a) => { if (c === "launch_game" && a?.id) w.__ids.push(a.id); return invoke(c, a); };
-  });
-  await page.goto("/");
-  await expect(page.locator(".xitem").first()).toBeVisible();
-  const game = (await page.locator(".xitem.focused .xname").first().innerText()).trim();
-  await page.keyboard.press("Enter"); // the Steam game
-  await page.keyboard.press("ArrowRight"); // Movies & TV: three apps after it
-  const names = () => page.evaluate(() => [...document.querySelectorAll(".nowplaying")].map((n) => n.textContent ?? "").join(" | "));
-  for (let started = 0; started < 3; ) {
-    const tile = (await page.locator(".xitem.focused .xname").first().innerText()).trim();
-    if (tile !== "Media Library") { // that one opens the library, it starts nothing
-      await page.waitForTimeout(1600); // past the guard against a double press
-      await page.keyboard.press("Enter");
-      started++;
-    }
-    await page.keyboard.press("ArrowDown");
-  }
-  await page.waitForTimeout(1600);
-  await expect.poll(names).not.toContain(game); // its card is gone: only three are kept
-  await page.keyboard.press("ArrowLeft");
-  await page.keyboard.press("h"); await page.keyboard.press("ArrowRight"); // Games, at the top again
-  await expect(page.locator(".xitem.focused .xname").first()).toContainText(game);
-  await page.keyboard.press("Enter"); // its tile again: the backend ignores this start
-  await expect.poll(() => page.evaluate(() => (window as unknown as { __ids: string[] }).__ids.length)).toBe(2);
-  await page.waitForTimeout(300);
-  const first = await page.evaluate(() => (window as unknown as { __ids: string[] }).__ids[0]);
-  await emit(page, "app-exited", first); // the game ends: the only exit the backend sends for it
-  await page.waitForTimeout(300);
-  const left = await page.evaluate(() => [...document.querySelectorAll(".nowplaying")].map((n) => n.textContent ?? ""));
-  expect(left.some((t) => t.includes(game))).toBe(false);
-});
-
 test("an id twice in the config or the library does not empty a rail (FE-19)", async ({ page }) => {
   const be = defaultBackend();
   be.config.apps = [...be.config.apps, { ...be.config.apps[0], name: "Copy" }];

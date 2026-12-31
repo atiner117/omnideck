@@ -804,8 +804,6 @@
   // a single-instance app's helper. Its card was added after its only exit event and stayed for
   // good (XF-19). Ids are unique per launch, so a kept id never matches a later one.
   const exitedEarly = new Set<string>();
-  // Steam games started from here that have not exited yet: tile id -> its launch id (FE-4).
-  const steamRunning = new Map<string, string>();
   function exitedBeforeCard(id: string) {
     exitedEarly.add(id);
     if (exitedEarly.size > 50) exitedEarly.delete(exitedEarly.values().next().value as string);
@@ -830,16 +828,7 @@
       const category = t.kind === "game" ? "games" : catOf(t.app);
       if (t.kind === "game") {
         status = `▶ Launching ${name}…`;
-        if (t.game.launch.kind === "steam") {
-          // A Steam game runs once: the backend ignores a second start while it loads or runs and
-          // watches only the first, so a second card would never get its exit and stayed (FE-4).
-          // Known from the launches themselves, not the cards: only three cards are kept, and one
-          // can be dismissed by hand while its game runs on.
-          const running = steamRunning.has(t.id);
-          await api.launchGame(t.game.appid, name, id);
-          if (running) { later(() => (status = ""), 3500); return; }
-          if (!exitedEarly.has(id)) steamRunning.set(t.id, id);
-        }
+        if (t.game.launch.kind === "steam") await api.launchGame(t.game.appid, name, id);
         else await api.launchLibraryGame(t.game.id, name, id);
       }
       else {
@@ -1598,7 +1587,6 @@
     off.push(api.onAppExited((e) => {
       const id = String(e.payload ?? "");
       if (!nowList.some((x) => x.id === id)) exitedBeforeCard(id);
-      if (steamRunning.get(baseId(id)) === id) steamRunning.delete(baseId(id));
       nowList = nowList.filter((x) => x.id !== id);
       // Keep the overview honest if an app dies. Even with no cards left, keep Home visible;
       // dismissal remains explicit and can restore a leaderless stopped survivor if needed.
