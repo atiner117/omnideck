@@ -182,11 +182,17 @@ pub async fn control(action: &str) -> Result<(), String> {
         _ => return Err(format!("unknown media action: {action}")),
     };
     let conn = current_conn().ok_or("media controls temporarily unavailable (reconnecting to D-Bus)")?;
-    let name = crate::sync::lock_or_recover(state(), "mpris.players")
+    let (name, owner, playing) = crate::sync::lock_or_recover(state(), "mpris.players")
         .iter()
         .max_by_key(|(_, p)| rank(p))
-        .map(|(name, _)| name.clone())
+        .map(|(name, p)| (name.clone(), p.owner.clone(), p.status == "Playing"))
         .ok_or("no media player is running")?;
+    // A paused music app is frozen behind Home, and its Play button then did nothing for two
+    // seconds and failed. If it said "Playing" when it was frozen, waking it is all it needs:
+    // it plays on, and a play-pause would pause it.
+    if wake(&conn, &owner).await && playing && matches!(verb, Verb::PlayPause) {
+        return Ok(());
+    }
     let player = PlayerProxy::builder(&conn)
         .destination(name)
         .build()
@@ -200,14 +206,24 @@ pub async fn control(action: &str) -> Result<(), String> {
             Verb::Stop => player.stop().await,
         }
     };
-    // Bounded: zbus sets NO method timeout by default, and a deck-frozen (SIGSTOPped)
-    // paused player keeps its bus connection open but never replies — without this, every
+    // Bounded: zbus sets NO method timeout by default, and a player that hangs (or was stopped by
+    // something else) keeps its bus connection open but never replies — without this, every
     // transport press pended forever (dead button, no toast) and then all fired at once
-    // when the app was thawed.
+    // when it went on.
     match tokio::time::timeout(Duration::from_secs(2), call).await {
         Ok(r) => r.map_err(|e| e.to_string()),
-        Err(_) => Err("player did not respond (it may be frozen while hidden)".into()),
+        Err(_) => Err("player did not respond".into()),
     }
+}
+
+/// Wake the app that the player `owner` (unique bus name) belongs to, if it is frozen behind Home.
+async fn wake(conn: &zbus::Connection, owner: &str) -> bool {
+    let pid = async {
+        let dbus = zbus::fdo::DBusProxy::new(conn).await.ok()?;
+        dbus.get_connection_unix_process_id(zbus::names::BusName::try_from(owner).ok()?).await.ok()
+    };
+    let Some(pid) = pid.await else { return false };
+    tauri::async_runtime::spawn_blocking(move || crate::switcher::wake_player(crate::proc::behind_proxy(pid))).await.unwrap_or(false)
 }
 
 /// Pause every player that is currently Playing (the sleep timer's expiry action). Unlike
@@ -230,9 +246,11 @@ pub async fn pause_all() -> usize {
     let mut paused = 0;
     for name in playing {
         let Ok(player) = PlayerProxy::builder(&conn).destination(name.clone()).build().await else { continue };
-        match player.pause().await {
-            Ok(()) => paused += 1,
-            Err(e) => tracing::warn!("sleep timer: pausing {name} failed: {e}"),
+        // One that is frozen with its app never answers, and is silent.
+        match tokio::time::timeout(Duration::from_secs(2), player.pause()).await {
+            Ok(Ok(())) => paused += 1,
+            Ok(Err(e)) => tracing::warn!("sleep timer: pausing {name} failed: {e}"),
+            Err(_) => tracing::warn!("sleep timer: {name} does not answer"),
         }
     }
     paused
