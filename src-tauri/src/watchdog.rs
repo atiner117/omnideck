@@ -1149,12 +1149,17 @@ pub(crate) fn close_steam_game(appid: &str) -> bool {
     true
 }
 
-/// SIGTERM one Steam game's launch tree (see `close_steam_games`).
+/// SIGTERM one Steam game's launch tree (see `close_steam_games`). Steam's wrapper is left to end by
+/// itself, as it does when the game has gone. A game that hangs can be deaf to the signal (SDL makes
+/// an event of it that nobody reads). Without the wrapper it had no card any more, and no second
+/// Close could end it.
 fn end_steam_game(appid: &str) -> bool {
-    let tree = steam_app_process_tree(appid);
+    let mut tree = steam_app_process_tree(appid);
     if tree.is_empty() {
         return false;
     }
+    let wrapper = |pid: u32| steam_game_of(pid).is_some();
+    if tree.iter().any(|&(pid, _)| !wrapper(pid)) { tree.retain(|&(pid, _)| !wrapper(pid)); }
     tracing::info!(appid, procs = tree.len(), "watchdog: ending the Steam game's process tree");
     signal_all(&tree, libc::SIGTERM)
 }
@@ -1347,7 +1352,7 @@ mod tests {
         let _serial = crate::sync::lock_or_recover(&TEST_REGISTRIES, "watchdog.TEST_REGISTRIES");
         let appid = format!("7{}", std::process::id());
         let mut sh = std::process::Command::new("sh")
-            .args(["-c", "sleep 30; sleep 30", "SteamLaunch", &format!("AppId={appid}")])
+            .args(["-c", "sleep 30; :", "SteamLaunch", &format!("AppId={appid}")])
             .stdin(std::process::Stdio::null())
             .spawn()
             .expect("spawn sh");
@@ -1387,7 +1392,7 @@ mod tests {
         let _guard = SteamWatchGuard::claim(&appid, "Game", None).expect("appid not yet watched");
         // Two commands, so sh must stay resident as the parent (a lone `sleep` gets exec'd).
         let mut sh = std::process::Command::new("sh")
-            .args(["-c", "sleep 30; sleep 30", "SteamLaunch", &format!("AppId={appid}")])
+            .args(["-c", "sleep 30; :", "SteamLaunch", &format!("AppId={appid}")])
             .stdin(std::process::Stdio::null())
             .spawn()
             .expect("spawn sh");
@@ -1398,12 +1403,36 @@ mod tests {
         assert_ne!(tree[0].0, sh.id());
 
         assert!(close_steam_games(), "no signal landed");
-        // sh dies on SIGTERM (default action) — reap it so the pid can't linger as a zombie.
-        assert!(wait_for(|| sh.try_wait().ok().flatten().is_some()), "sh survived SIGTERM");
+        // sh ends with its game, like Steam's wrapper — reap it so the pid can't linger as a zombie.
+        assert!(wait_for(|| sh.try_wait().ok().flatten().is_some()), "sh survived its game");
         let (kid, kid_start) = tree[0];
         assert!(wait_for(|| proc_start_time(kid) != Some(kid_start)), "the forked sleep survived SIGTERM");
         // The launch tree is gone: a second close is a no-op, not a blind kill.
         assert!(!close_steam_games());
+    }
+
+    /// A game that hangs and is deaf to SIGTERM keeps its card, and the second Close ends it.
+    #[test]
+    fn a_steam_game_that_ignores_the_first_close_can_be_closed_again() {
+        let _serial = crate::sync::lock_or_recover(&TEST_REGISTRIES, "watchdog.TEST_REGISTRIES");
+        let appid = format!("5{}", std::process::id());
+        let mut sh = std::process::Command::new("sh")
+            .args(["-c", "sh -c \"trap '' TERM; while :; do sleep .1; done\"; :", "SteamLaunch", &format!("AppId={appid}")])
+            .stdin(std::process::Stdio::null()).spawn().expect("spawn sh");
+        assert!(wait_for(|| steam_app_process_tree(&appid).len() >= 3), "the game never started");
+        let game = children_of(sh.id())[0];
+        let start = proc_start_time(game);
+
+        assert!(super::close_steam_game(&appid));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(proc_start_time(game), start, "control: it does not listen");
+        assert!(sh.try_wait().unwrap().is_none() && steam_games().iter().any(|g| g.appid == appid), "its card is gone");
+
+        super::TOLD.lock().unwrap().iter_mut().filter(|((pid, _), _)| *pid == sh.id())
+            .for_each(|t| t.1 = std::time::Instant::now() - super::CLOSE_GRACE * 2);
+        assert!(super::close_steam_game(&appid));
+        assert!(wait_for(|| proc_start_time(game) != start), "it survived the second Close");
+        assert!(wait_for(|| sh.try_wait().ok().flatten().is_some()));
     }
 
     /// Close ends the game, never the Steam client. A `steam://` handoff from inside a game
