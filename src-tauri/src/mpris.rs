@@ -248,7 +248,7 @@ async fn fetch_player(conn: &zbus::Connection, name: &str, owner: String) -> Opt
         _ => name.trim_start_matches(MPRIS_PREFIX).to_string(),
     };
     let pid = match (zbus::fdo::DBusProxy::new(conn).await, zbus::names::BusName::try_from(owner.as_str())) {
-        (Ok(dbus), Ok(bus)) => dbus.get_connection_unix_process_id(bus).await.ok(),
+        (Ok(dbus), Ok(bus)) => dbus.get_connection_unix_process_id(bus).await.ok().map(crate::proc::behind_proxy),
         _ => None,
     };
     Some(PlayerState { owner, identity, status, title, artist, last_change: Instant::now(), pid })
