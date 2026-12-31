@@ -5,10 +5,13 @@
  * "per-game launch options"), hand-editable ("config is king"):
  *
  * ```toml
- * [launch_overrides."app:retroarch"]
+ * [launch_overrides.retroarch]
  * env = { MANGOHUD = "1" }
  * args = ["--verbose"]
  * ```
+ *
+ * The key is the tile's `id` in `[[apps]]`; an imported game's has its store in front and
+ * needs quotes (`"lutris:12"`).
  *
  * `env` is applied to the spawned process, `args` are appended to the tile's argv —
  * custom launchers and catalog apps only (launch_command). Steam titles don't go through
