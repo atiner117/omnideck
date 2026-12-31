@@ -55,7 +55,6 @@ fn remember(seen: Seen) {
     recent.truncate(200); // windows are not forgotten when they close
 }
 fn remember_group(group: u32) {
-    crate::film::go_on(group);
     if let Some(f) = crate::sync::lock_or_recover(&FOREIGN, "switcher.FOREIGN").as_mut() {
         (f.newest, f.under_overview) = (false, false);
     }
@@ -1815,6 +1814,7 @@ fn deck_cancel_body(aside: &mut crate::aside::Aside) -> bool {
             return false; // retain LAST_HIDE for retry
         }
         crate::sync::lock_or_recover(&STOPPED, "switcher.STOPPED").retain(|f| f.group != group);
+        crate::film::go_on(group);
         remember_group(group);
         *crate::sync::lock_or_recover(&LAST_HIDE, "switcher.LAST_HIDE") = (Vec::new(), Vec::new(), None);
         crate::sync::lock_or_recover(&HIDDEN, "switcher.HIDDEN").retain(|w| !restore.contains(w));
@@ -2227,6 +2227,7 @@ fn show_group_body(group: u32, over_app: bool, front: Option<Window>, aside: &mu
             return false;
         }
         crate::sync::lock_or_recover(&STOPPED, "switcher.STOPPED").retain(|f| f.group != group);
+        crate::film::go_on(group);
         remember_group(group);
         *crate::sync::lock_or_recover(&LAST_HIDE, "switcher.LAST_HIDE") = (Vec::new(), Vec::new(), None);
         crate::sync::lock_or_recover(&HIDDEN, "switcher.HIDDEN")
@@ -3042,6 +3043,23 @@ mod tests {
         super::deck_home();
         for g in [u32::MAX - 1, u32::MAX - 2] { super::forget_recent(g); }
         assert_eq!(recent[..2], [super::Seen::Group(u32::MAX - 2), super::Seen::Group(u32::MAX - 1)]);
+    }
+
+    /// Home notes which app it came from after it has let the film wait. That must not start it again.
+    #[test]
+    fn a_film_still_waits_once_home_is_there() {
+        let _g = GUARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut film, paused) = crate::film::tests::player("home", serde_json::json!(false), false);
+        crate::film::wait(film.id());
+        super::HideOps::snapshot(&mut super::XHide, Vec::new(), Vec::new(), Some(film.id()));
+        super::deck_home();
+        super::forget_recent(film.id());
+        let waits = *paused.lock().unwrap();
+        crate::film::go_on(film.id());
+        let went_on = !*paused.lock().unwrap();
+        unsafe { libc::kill(-(film.id() as i32), libc::SIGKILL) };
+        let _ = film.wait();
+        assert!(waits && went_on, "waits: {waits}, went on: {went_on}");
     }
 
     /// A fake window/process side for the REAL `hide_flow`. Each `on_*` hook runs inside that

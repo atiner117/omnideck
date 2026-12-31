@@ -137,14 +137,14 @@ impl Mpv {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::os::unix::process::CommandExt;
     use std::sync::Arc;
 
     /// A made-up mpv: a process with the socket on its command line, and somebody who answers.
     /// Every answer comes after an event, as mpv does it.
-    fn player(tag: &str, albumart: Value, paused: bool) -> (std::process::Child, Arc<Mutex<bool>>) {
+    pub(crate) fn player(tag: &str, albumart: Value, paused: bool) -> (std::process::Child, Arc<Mutex<bool>>) {
         let socket = std::env::temp_dir().join(format!("omnideck-mpv-test-{tag}-{}.sock", std::process::id()));
         let _ = std::fs::remove_file(&socket);
         let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
