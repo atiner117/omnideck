@@ -2161,6 +2161,32 @@ pub fn show_group(group: u32) -> bool {
 #[cfg(test)]
 static SHOW_BODY_RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// A game that an open Lutris or Heroic ran has ended. If Home is in front now: pause the other
+/// games of theirs behind it. The launcher was woken for the one that ended, and they with it. The
+/// launcher itself runs on, it may be starting the next one.
+pub(crate) fn pause_hidden_games() {
+    if !session_ok() { return; }
+    // No Guide press or launch may show one of them between the look and the pause.
+    let _transition = crate::sync::lock_or_recover(&TRANSITION, "switcher.TRANSITION");
+    let hidden: Vec<u32> = with_x11(|conn, root| {
+        if !deck_is_focused(conn, root) { return Vec::new(); }
+        // Not what was told to close a moment ago: it may be saving.
+        crate::watchdog::live_groups().into_iter().filter(|&g| !crate::watchdog::group_is_closing(g))
+            .flat_map(|g| hidden_of_group(conn, root, g))
+            .filter_map(|w| window_pid(conn, w)).collect()
+    }).unwrap_or_default();
+    for pid in hidden {
+        // One that Home was put in front of is stopped already, with its whole group.
+        if !is_stopped(pid) { crate::watchdog::pause_handed_off_game(pid); }
+    }
+}
+
+fn is_stopped(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| {
+        s.rsplit_once(')').is_some_and(|(_, rest)| rest.trim_start().starts_with('T'))
+    })
+}
+
 /// `show_group` body. Caller holds TRANSITION (`deliberate`) for generation `gen`.
 ///
 /// The body maps the app AND, on failure, `rollback_show` re-maps what was visible before. Both
@@ -2194,6 +2220,15 @@ fn show_group_body(group: u32, over_app: bool, front: Option<Window>, aside: &mu
         let mut wins = app_windows(conn, root, group);
         if wins.is_empty() { return false; }
         wins.reverse(); // gamescope focuses the one mapped last
+        // A game that an open Lutris or Heroic runs comes back alone. The launcher's own window was
+        // behind Home before the game; brought back with it, it would be in front after the game.
+        let game = front.or(wins.last().copied()).and_then(|w| window_pid(conn, w))
+            .and_then(crate::watchdog::handed_off_processes);
+        if let Some(game) = game {
+            crate::pause::resume_any_of(&game); // paused by itself, see `pause_hidden_games`
+            wins.retain(|&w| visible.iter().any(|&(v, _)| v == w)
+                || window_pid(conn, w).is_some_and(|pid| game.iter().any(|&(p, _)| p == pid)));
+        }
         let already_focused = foreground_group(conn, root, &visible) == Some(group);
         let on_deck = deck_is_focused(conn, root);
         let on_app = over_app && foreground_group(conn, root, &visible).is_some();

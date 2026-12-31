@@ -533,6 +533,8 @@ All notable changes to OmniDeck are documented here. Format follows
   nothing while a game was in front and counted the whole session as idle. A game exiting, the
   Guide button, window focus and a resume from suspend now reset it, and a pad press on a dimmed
   or blanked screen only wakes it. Before, that press also launched the focused tile.
+- **The tile of a Steam game works right after the game has ended.** For up to three seconds it
+  did nothing, because OmniDeck was still making sure that the game was gone.
 - **The media library works with Jellyfin 12**: OmniDeck logged in with `X-Emby-Token`, which
   Jellyfin 12 refuses by default, so the library, posters, watched marks and playback all got a
   401. It now sends `Authorization: MediaBrowser Token="…"`, which 10.x accepts too.
@@ -658,6 +660,10 @@ All notable changes to OmniDeck are documented here. Format follows
 - **Keyboard and mouse**: an idle controller no longer dims the screen under someone typing, and
   the first Enter on Home after an app was open works. It was taken for the auto-repeat of the
   Enter that had opened the app.
+- **A Lutris or Heroic game that ends goes back to Home**, also when Guide brought it back before.
+  The launcher's own window came back with the game then, and was in front once the game had gone.
+  Another game of that launcher, paused behind Home, stays paused after it, and still gets to save
+  when it is closed there.
 - **VRR**: a tile without a `category` that shows under Games counts as a game, and if the focus
   watcher loses its X connection VRR is turned back on while it reconnects.
 - **Play/Pause in the Now Playing controls stays Play/Pause**: when the music stopped by itself,
