@@ -2,4 +2,8 @@
 import type { MediaItem } from "./MediaItem";
 import type { MediaLibrary } from "./MediaLibrary";
 
-export type MediaSections = { server_name: string, resume: Array<MediaItem>, latest: Array<MediaItem>, libraries: Array<MediaLibrary>, };
+export type MediaSections = { server_name: string, resume: Array<MediaItem>, 
+/**
+ * The next episode of every show someone is in the middle of.
+ */
+next_up: Array<MediaItem>, latest: Array<MediaItem>, libraries: Array<MediaLibrary>, };

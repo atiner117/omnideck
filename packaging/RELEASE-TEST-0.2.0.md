@@ -8,8 +8,11 @@ Before you start: `sudo ./packaging/install-session.sh` (launcher changed since 
 last install), then log out → pick **OmniDeck** at SDDM.
 
 ## 1. Boot & display
-- [ ] UI appears (no black screen) with the **wave wallpaper** flowing
-- [ ] fps meter reads **well above 60** (GPU compositing — expect ~150+ at idle)
+- [ ] UI appears (no black screen) with the **wave wallpaper** on screen. It flows only
+      when the webview paints on the GPU; on NVIDIA that needs `OMNIDECK_GPU_COMPOSITING=1`
+      in `~/.config/omnideck/session.conf`, otherwise the waves are a still picture (by design)
+- [ ] F3 (or click the clock) shows the fps meter: **above 60** with GPU compositing,
+      at most 60 when the webview paints in software
 - [ ] After the session: `grep "session display mode" ~/.local/state/omnideck/omnideck.$(date +%F).log` says `2560x1440 @ 165 Hz`
 - [ ] Navigation feels *snappy* — the original complaint this release set out to kill
 
@@ -33,9 +36,10 @@ last install), then log out → pick **OmniDeck** at SDDM.
 ## 5. App switcher & chords (launch a PWA like YouTube first)
 - [ ] **Guide press** → back to OmniDeck, app *keeps running* (audio continues)
 - [ ] **Guide press** again → app returns, exactly where it was
-- [ ] **Guide hold (~1 s)** → app closes *while you're still holding*
-- [ ] Same three with `Ctrl+Alt+Home` / `Ctrl+Alt+End` on the keyboard
-- [ ] Launch TWO apps, then close → **both** die, launcher front (close-all fix)
+- [ ] **Guide hold (~1 s)** → the task overview opens *while you're still holding*;
+      Select there closes the chosen app
+- [ ] Same three on the keyboard: `Ctrl+Alt+Home` (press), `Ctrl+Alt+Insert` (overview)
+- [ ] Launch TWO apps, then `Ctrl+Alt+End` → **both** die, launcher front (close-all fix)
 
 ## 6. Media Library — the headline
 - [ ] Media Library tile is first in Movies & TV; opens your real server
@@ -44,7 +48,8 @@ last install), then log out → pick **OmniDeck** at SDDM.
 - [ ] Posters fill in as you scroll
 - [ ] **Play a movie** → mpv fullscreen, hardware decode
       (`Shift+I` in mpv → hwdec active, not "no")
-- [ ] Guide-hold during playback closes mpv, launcher front, Now Playing clears
+- [ ] `Ctrl+Alt+End` (or Select in the overview) during playback closes mpv, launcher
+      front, Now Playing clears
 
 ### 6b. Auto-generated playback profiles (new — test with `mpv_args` REMOVED from
 config.toml **and** `auto_profiles` not set to `false`, so the auto path runs; put your
@@ -57,7 +62,9 @@ custom set back afterwards if you prefer it. If `pgrep` shows `--hwdec=auto-safe
       says `display 2560x1440 @ 165.0 Hz`
 - [ ] **F4 once** (smooth) → mpv stats (`i`, page 1) show the filter output near the
       panel rate (~165 fps, NOT 60 — the display-detection fix)
-- [ ] **F4 again** (ultra) → output ~82.5 fps on a 1080p source; watch 15+ min: **audio
+- [ ] **F4 again** (ai, GPU RIFE; falls back with the reason on screen when it can't
+      run) → note what it shows
+- [ ] **F4 a third time** (ultra) → output ~82.5 fps on a 1080p source; watch 15+ min: **audio
       stays in sync** (ultra caps at display/2 above 100 Hz AND a per-CPU pixel-rate
       budget; on a **4K source** it deliberately passes through at native rate — smooth
       still takes those to the full rate). If on LDAC headphones and it drifts:
@@ -70,14 +77,14 @@ custom set back afterwards if you prefer it. If `pgrep` shows `--hwdec=auto-safe
 
 ### 6c. Controller in launched apps + hidden-app freeze (new)
 - [ ] Launch the Jellyfin PWA (or any web app) → **dpad/left stick moves the focus**,
-      A selects, B goes back (log line at boot: "navpad: virtual keyboard/mouse ready")
+      X activates (Enter), A left-clicks where the pointer is, B goes back (log line at boot: "navpad: virtual keyboard/mouse ready")
 - [ ] **Right stick moves a mouse pointer**; R2 clicks (hold R2 = press-and-hold);
       L1/R1 scroll a page
 - [ ] Guide back to dashboard while a SILENT app is open → power draw drops to idle
       within seconds (log: "switcher: froze silent hidden group"); Guide again →
       app resumes exactly where it was
 - [ ] Start music (YT Music / Feishin), Guide to dashboard → **music keeps playing**
-      (audible apps are never frozen); Guide-hold still closes a hidden frozen app
+      (audible apps are never frozen); `Ctrl+Alt+End` still closes a hidden frozen app
 - [ ] Dashboard idle power/fps re-check: with no apps launched, is the UI smooth and
       the draw sane? (If not: comment `OMNIDECK_GPU_COMPOSITING=1` out of session.conf
       and compare — the GPU-compositing win was validated on the previous driver)
@@ -92,8 +99,10 @@ custom set back afterwards if you prefer it. If `pgrep` shows `--hwdec=auto-safe
 
 ## 8. Power & stability
 - [ ] **Suspend** → resume → session alive, controller reconnects, clock correct
-- [ ] Restart/Shut down ask for confirm; cancel works
-- [ ] Leave it idle 10 min → no crash, waves still moving, fps steady
+- [ ] Log out (Exit), Restart and Shut down each ask first; Cancel works
+- [ ] Leave it idle 10+ min → dims at 1 min, near-black with a slow drift at 3 min,
+      black with a wandering clock at 10 min; any button restores at once; no crash,
+      fps steady after wake
 - [ ] **Exit OmniDeck** → clean return to SDDM (note if gamescope segfault-noise
       appears in the journal — known cosmetic, upstream)
 

@@ -5,6 +5,7 @@
 import * as api from "./backend";
 import type { MediaInfo } from "./backend";
 import type { IconName } from "./icons";
+import { pad } from "./pad.svelte";
 
 /** One Now Playing entry: a launch-tracked app/game/media instance, enriched with live
  * MPRIS metadata when it's a media app (or the standalone unlaunched-media card). */
@@ -33,7 +34,7 @@ export function nowPlayingCards(list: Omit<NowCard, "media">[], media: MediaInfo
  * Null then means that the app has exited. */
 export function overlayCard(cards: NowCard[], media: MediaInfo | null, opened: NowCard | null): NowCard | null {
   // Music that plays comes first: with a game launched over it, the game's card is first in the
-  // stack, and the pad got only "Dismiss card" while pause and skip sat on a card it could not
+  // stack, and the pad got only "Hide card" while pause and skip sat on a card it could not
   // reach (FE-6). Up/down in the overlay goes to the other cards.
   if (!opened) return cards.find((c) => c.media?.status === "Playing") ?? cards[0] ?? (media ? playerCard(media) : null);
   const stopped = opened.media && { ...opened.media, status: "Stopped" };
@@ -43,7 +44,7 @@ export function overlayCard(cards: NowCard[], media: MediaInfo | null, opened: N
 }
 
 export type NpAction = {
-  /** media = transport group; app = switch/close; dismiss = the ✕ (styled apart on the card) */
+  /** media = transport group; app = switch/close; dismiss = hide the card (styled apart on it) */
   kind: "media" | "app" | "dismiss";
   icon: IconName;
   /** short name — the overlay's rows and focus hint */
@@ -95,22 +96,27 @@ export function cardActions(
         if (result !== "app") o.onerror("Couldn't switch app", "The app is no longer available.");
       }).catch((e) => o.onerror("Couldn't switch app", e)); after(); },
     });
-  if (c.kind === "app")
+  // The ✕ closes. It used to be on "Dismiss card", next to an arrow for this one: a game that was
+  // "closed" with it stayed open behind Home, and its tile brought it back. A Steam game's card
+  // had only that ✕, though the backend closes those too.
+  if (c.kind === "app" || c.kind === "game")
     a.push({
       kind: "app",
-      icon: "return",
+      icon: "cross",
       label: "Close & return",
-      title: "Close & return (Ctrl+Alt+End; Guide hold opens recent apps)",
+      title: `Close & return: ends every app OmniDeck opened (Ctrl+Alt+End). ${pad.hints.guide} hold closes one of them`,
       aria: "Close app and return",
-      run: () => { api.closeCurrentApp().catch((e) => o.onerror("Couldn't close app", e)); after(); },
+      run: () => { api.closeCurrentApp().then((reached) => {
+        if (!reached) o.onerror("Couldn't close app", "It is not running any more, or OmniDeck did not open it.");
+      }).catch((e) => o.onerror("Couldn't close app", e)); after(); },
     });
   if (c.kind !== "media")
     a.push({
       kind: "dismiss",
-      icon: "cross",
-      label: "Dismiss card",
-      title: "Dismiss (doesn't close the app)",
-      aria: "Dismiss card",
+      icon: "hide",
+      label: "Hide card",
+      title: "Hide this card (the app stays open)",
+      aria: "Hide card",
       run: () => { o.ondismiss(c.id); after(); },
     });
   return a;

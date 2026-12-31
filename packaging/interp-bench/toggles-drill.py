@@ -17,8 +17,9 @@ Drills:
             next press must still reach ultra (selected vs running mode).
   fallback  OMNIDECK_RIFE_FORCE_MISSING=1: select ai, wait for the fallback, then 3 seeks. The chain
             must stay CPU smooth and no new ai status may appear (RIFE never re-runs).
-  seeks     smooth: two relative seeks 1 s apart, both healed (entry removed and re-added twice);
-            then pause, seek, unpause: healed on unpause; no vf churn while paused.
+  seeks     smooth: two relative seeks 1 s apart, then pause, seek, unpause. repo: the script leaves
+            the chain alone (its fps filter keeps the sync). host: both seeks healed (entry removed
+            and re-added twice), healed on unpause, no vf churn while paused.
   ai        GPU (run it inside `llm-guard acquire bench`): select ai, wait for the engine, seek, and
             check the script re-read the status the re-created .vpy wrote (repo flavor only).
 
@@ -151,12 +152,12 @@ class Run:
                 seg, removed = m.group(1), False
                 out.setdefault(seg, {"vf_cmds": 0, "heals": 0})
                 continue
-            if "Run command: vf," not in line or f'"@{label}' not in line:
+            if "Run command: vf," not in line or f"@{label}" not in line:
                 continue
             out[seg]["vf_cmds"] += 1
             if 'operation="remove"' in line:
                 removed = True
-            elif 'operation="append"' in line and removed:
+            elif re.search('operation="(append|add)"', line) and removed:
                 out[seg]["heals"] += 1
                 removed = False
         return out
@@ -248,13 +249,13 @@ def seeks(r):
     return {"chain": r.chain()}
 
 
-def seeks_verdict(seg):
+def seeks_verdict(seg, heals):
     g = lambda k, f: seg.get(k, {}).get(f, -1)
     res = {"quick_seeks_heals": g("quick", "heals"), "paused_vf_cmds": g("paused", "vf_cmds"),
            "heals_on_unpause": g("unpause", "heals"), "idle_4s_vf_cmds": g("idle", "vf_cmds"),
            "segments": seg}
-    res["pass"] = (res["quick_seeks_heals"] == 2 and res["paused_vf_cmds"] == 0
-                   and res["heals_on_unpause"] == 1 and res["idle_4s_vf_cmds"] == 0)
+    res["pass"] = (res["quick_seeks_heals"] == (2 if heals else 0) and res["paused_vf_cmds"] == 0
+                   and res["heals_on_unpause"] == (1 if heals else 0) and res["idle_4s_vf_cmds"] == 0)
     return res
 
 
@@ -328,7 +329,7 @@ def main():
         res.update(r.close())
         res["killed_by_watcher"] = r.killed_by
     if a.drill == "seeks":
-        res.update(seeks_verdict(r.segments))
+        res.update(seeks_verdict(r.segments, a.flavor == "host"))
     print(json.dumps(res))
     return 0 if res.get("pass") and not r.killed_by else 1
 

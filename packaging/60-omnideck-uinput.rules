@@ -1,0 +1,5 @@
+# OmniDeck's controller bridge (navpad) drives launched apps through a virtual keyboard and
+# mouse on /dev/uinput. Give that node to the user at the seat, as steam-devices does; the
+# `input` group alone does not open it on a stock system (systemd gives `input` to the input
+# subsystem only, and uinput is a misc device).
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"

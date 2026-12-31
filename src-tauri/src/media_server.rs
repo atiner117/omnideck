@@ -24,6 +24,7 @@ use reqwest::header::{HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, RwLock};
+use crate::tracks::Film;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
@@ -55,6 +56,9 @@ pub struct MediaItem {
     /// the exact thing `toggleWatched` documents it must never do. None = the server didn't
     /// say, and the frontend falls back to the name list.
     pub is_folder: Option<bool>,
+    /// Season and episode number of an episode, as far as the server knows them.
+    pub season: Option<u32>,
+    pub episode: Option<u32>,
 }
 
 /// One `browse` request's page size, and the most items one folder shows. The cap is far
@@ -73,6 +77,8 @@ fn ticks_to_secs(ticks: u64) -> u64 {
 pub struct MediaSections {
     pub server_name: String,
     pub resume: Vec<MediaItem>,
+    /// The next episode of every show someone is in the middle of.
+    pub next_up: Vec<MediaItem>,
     pub latest: Vec<MediaItem>,
     pub libraries: Vec<MediaLibrary>,
 }
@@ -326,8 +332,8 @@ impl JellyfinServer {
 
     pub async fn sections(&self) -> Result<MediaSections, String> {
         let user = self.user().await?;
-        // The four fetches are independent — run them concurrently instead of stacking
-        // four serial LAN round-trips on every media-screen open. join! (not try_join!):
+        // The five fetches are independent — run them concurrently instead of stacking
+        // five serial LAN round-trips on every media-screen open. join! (not try_join!):
         // resume/latest/server-name degrade per-section below; only Views failing fails
         // the whole screen.
         let views_url = format!("/Users/{user}/Views");
@@ -335,9 +341,12 @@ impl JellyfinServer {
             format!("/Users/{user}/Items/Resume?Limit=12&MediaTypes=Video&Fields=Overview");
         let latest_url =
             format!("/Users/{user}/Items/Latest?Limit=16&IncludeItemTypes=Movie,Series");
-        let (views, resume_res, latest_res, info_res) = tokio::join!(
+        // An episode that was started is in Continue Watching already.
+        let next_url = format!("/Shows/NextUp?UserId={user}&Limit=12&Fields=Overview&EnableResumable=false");
+        let (views, resume_res, next_res, latest_res, info_res) = tokio::join!(
             self.get(&views_url),
             self.get(&resume_url),
+            self.get(&next_url),
             self.get(&latest_url),
             self.get("/System/Info/Public"),
         );
@@ -371,6 +380,13 @@ impl JellyfinServer {
                 Vec::new()
             }
         };
+        let next_up = match next_res {
+            Ok(v) => items_of(&v["Items"]),
+            Err(e) => {
+                tracing::warn!("media: Next Up unavailable ({e}) — showing none");
+                Vec::new()
+            }
+        };
         let latest = match latest_res {
             Ok(v) => items_of(&v), // /Latest returns a bare array
             Err(e) => {
@@ -382,7 +398,7 @@ impl JellyfinServer {
             .ok()
             .and_then(|v| v["ServerName"].as_str().map(str::to_string))
             .unwrap_or_else(|| "Jellyfin".into());
-        Ok(MediaSections { server_name: name, resume, latest, libraries })
+        Ok(MediaSections { server_name: name, resume, next_up, latest, libraries })
     }
 
     /// Children of a library or series/season — one call covers every drill-down level.
@@ -590,28 +606,51 @@ pub fn mpv_ipc_path(seq: u64) -> Option<PathBuf> {
     Some(dir.join(format!("omnideck-mpv-{}-{seq}.sock", std::process::id())))
 }
 
+/// The credits count as the end: from 90 % on, where Jellyfin marks an item watched too.
+fn watched_to_the_end(pos: Option<f64>, length: Option<f64>) -> bool {
+    matches!((pos, length), (Some(p), Some(l)) if p >= l * 0.9)
+}
+
 /// One report body. Jellyfin reads positions in ticks (100 ns).
-fn report_body(id: &str, session: &str, pos_secs: f64, paused: bool) -> serde_json::Value {
-    serde_json::json!({
+fn report_body(id: &str, session: &str, pos_secs: f64, paused: bool, film: Option<&Film>) -> serde_json::Value {
+    let mut body = serde_json::json!({
         "ItemId": id,
         "PlaySessionId": session,
         "PositionTicks": (pos_secs.max(0.0) * 10_000_000.0) as u64,
         "IsPaused": paused,
         "CanSeek": true,
         "PlayMethod": "DirectPlay",
-    })
+    });
+    if let Some(f) = film {
+        for (key, index) in [("AudioStreamIndex", f.told_audio), ("SubtitleStreamIndex", f.told_subs)] {
+            if let Some(i) = index { body[key] = i.into() }
+        }
+    }
+    body
 }
 
-/// What one line from mpv's IPC socket changes: a new position, a pause state, or nothing.
+/// What one line from mpv's IPC socket says: a new position, a pause state, the track that plays
+/// (`audio` or subtitles, null for none), the picture options, a refused command, the end, or nothing.
 #[derive(Debug, PartialEq)]
 enum MpvEvent {
     Pos(f64),
     Paused(bool),
+    Refused(String),
+    Length(f64),
+    Track { audio: bool, now: serde_json::Value },
+    Picture(serde_json::Value),
+    End,
     Other,
 }
 
 fn mpv_event(line: &str) -> MpvEvent {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { return MpvEvent::Other };
+    if let Some(e) = v["error"].as_str().filter(|e| *e != "success") {
+        return MpvEvent::Refused(e.into());
+    }
+    if v["event"] == "end-file" {
+        return MpvEvent::End;
+    }
     if v["event"] != "property-change" {
         return MpvEvent::Other;
     }
@@ -620,7 +659,11 @@ fn mpv_event(line: &str) -> MpvEvent {
         (Some("time-pos"), d) if d.as_f64().is_some_and(|p| p.is_finite() && p >= 0.0) => {
             MpvEvent::Pos(d.as_f64().unwrap_or(0.0))
         }
+        (Some("duration"), d) if d.as_f64().is_some_and(|l| l.is_finite() && l > 0.0) => MpvEvent::Length(d.as_f64().unwrap_or(0.0)),
         (Some("pause"), serde_json::Value::Bool(b)) => MpvEvent::Paused(*b),
+        (Some("current-tracks/audio"), now) => MpvEvent::Track { audio: true, now: now.clone() },
+        (Some("current-tracks/sub"), now) => MpvEvent::Track { audio: false, now: now.clone() },
+        (Some("user-data/omnideck-toggles"), now) => MpvEvent::Picture(now.clone()),
         _ => MpvEvent::Other,
     }
 }
@@ -640,13 +683,23 @@ impl JellyfinServer {
         Ok(())
     }
 
-    /// Report one mpv playback of item `id` to the server until mpv goes away. Returns at once;
+    /// Report one mpv playback of item `id` to the server until mpv goes away. `film` is None if the
+    /// server had not answered when mpv started; it is asked again then. Returns at once;
     /// the work is a thread of its own. `every` is the progress interval ([`PROGRESS_EVERY`]).
-    pub fn report_playback(self: &Arc<Self>, id: String, sock: PathBuf, every: std::time::Duration) {
+    /// An episode that was watched to its end calls `next` with the one after it, if there is one.
+    pub fn report_playback(
+        self: &Arc<Self>, id: String, film: Option<Film>, sock: PathBuf, every: std::time::Duration, next: impl FnOnce(MediaItem) + Send + 'static,
+    ) {
         let srv = self.clone();
         let spawned = std::thread::Builder::new().name("media-report".into()).spawn(move || {
-            if let Err(e) = srv.report_blocking(&id, &sock, every) {
-                tracing::warn!("media: playback of {id} not reported to the server ({e})");
+            match srv.report_blocking(&id, film, &sock, every) {
+                Err(e) => tracing::warn!("media: playback of {id} not reported to the server ({e})"),
+                Ok(false) => {}
+                Ok(true) => match tauri::async_runtime::block_on(srv.next_episode(&id)) {
+                    Ok(Some(item)) => next(item),
+                    Ok(None) => {}
+                    Err(e) => tracing::warn!("media: no next episode after {id} ({e})"),
+                },
             }
         });
         if let Err(e) = spawned {
@@ -654,7 +707,14 @@ impl JellyfinServer {
         }
     }
 
-    fn report_blocking(&self, id: &str, sock: &Path, every: std::time::Duration) -> Result<(), String> {
+    /// The tracks of a film and which of them to start with.
+    pub async fn film(&self, id: &str) -> Result<Film, String> {
+        let user = self.user().await?;
+        Ok(Film::new(id, &self.get(&format!("/Users/{user}/Items/{id}")).await?))
+    }
+
+    /// True if it was watched to its end.
+    fn report_blocking(self: &Arc<Self>, id: &str, film: Option<Film>, sock: &Path, every: std::time::Duration) -> Result<bool, String> {
         use std::io::{BufRead, BufReader, Write};
         use std::time::{Duration, Instant};
         // mpv makes the socket while it starts; a slow first start (cold cache, a big profile
@@ -668,19 +728,34 @@ impl JellyfinServer {
             }
         };
         stream
-            .write_all(b"{\"command\":[\"observe_property\",1,\"time-pos\"]}\n{\"command\":[\"observe_property\",2,\"pause\"]}\n")
+            .write_all(b"{\"command\":[\"observe_property\",1,\"time-pos\"]}\n{\"command\":[\"observe_property\",2,\"pause\"]}\n{\"command\":[\"observe_property\",3,\"duration\"]}\n")
             .map_err(|e| e.to_string())?;
         // Wake at least once a second, so a paused film still reports on time.
         stream.set_read_timeout(Some(Duration::from_secs(1))).map_err(|e| e.to_string())?;
         let session = format!("omnideck-{}-{}", std::process::id(), sock.file_name().and_then(|f| f.to_str()).unwrap_or(""));
-        let post = |path: &str, pos: f64, paused: bool| {
-            let body = report_body(id, &session, pos, paused);
+        let post = |path: &str, pos: f64, paused: bool, film: Option<&Film>| {
+            let body = report_body(id, &session, pos, paused, film);
             if let Err(e) = tauri::async_runtime::block_on(self.post_report(path, &body)) {
                 tracing::warn!("media: {path} for {id} failed: {e}");
             }
         };
+        // Asked on the side: a server that takes its time must not hold up the reports.
+        let (tell, answer) = std::sync::mpsc::channel();
+        let late = film.is_none();
+        match film {
+            Some(f) => drop(tell.send(Ok(f))),
+            None => {
+                let (srv, id) = (self.clone(), id.to_string());
+                tauri::async_runtime::spawn(async move { tell.send(srv.film(&id).await) });
+            }
+        }
+        let mut film = None::<Film>;
+        // mpv's first word about a track is where the film started, any later one is a choice.
+        let mut heard = [false; 2];
         let mut reader = BufReader::new(stream);
         let (mut pos, mut paused, mut started) = (None::<f64>, false, false);
+        let mut length = None::<f64>;
+        let mut ended_file = false;
         let mut last = Instant::now();
         let mut line = String::new();
         loop {
@@ -701,34 +776,73 @@ impl JellyfinServer {
             }
             match event {
                 MpvEvent::Pos(p) => pos = Some(p),
+                MpvEvent::Length(l) => length = Some(l),
                 MpvEvent::Paused(p) if p != paused => {
                     paused = p;
                     // A pause is reported at once, as Jellyfin's clients do, so the place is
                     // saved even if the box loses power while the film sits paused.
                     if let (true, Some(p)) = (started, pos) {
-                        post("/Sessions/Playing/Progress", p, paused);
+                        post("/Sessions/Playing/Progress", p, paused, film.as_ref());
                         last = Instant::now();
                     }
                 }
+                MpvEvent::Track { audio, now } if !ended_file => {
+                    let first = !std::mem::replace(&mut heard[usize::from(audio)], true);
+                    let told = !first && film.as_mut().is_some_and(|f| f.changed(audio, &now));
+                    if let (true, true, Some(p)) = (told, started, pos) {
+                        post("/Sessions/Playing/Progress", p, paused, film.as_ref());
+                        last = Instant::now();
+                    }
+                }
+                MpvEvent::Picture(now) => {
+                    if let Some(f) = &film { f.picture(&now) }
+                }
+                // Then mpv puts the tracks away, which nobody chose.
+                MpvEvent::End => ended_file = true,
+                MpvEvent::Refused(e) => tracing::warn!("media: mpv could not load a subtitle file of {id}: {e}"),
                 _ => {}
+            }
+            // mpv takes them only once the film runs. If it is gone, the next read says so.
+            if pos.is_some() {
+                match answer.try_recv() {
+                    Ok(Ok(f)) => {
+                        let base = self.direct_base.get().unwrap_or(&self.base);
+                        drop(reader.get_mut().write_all(f.commands(base, late).as_bytes()));
+                        film = Some(f);
+                    }
+                    Ok(Err(e)) => tracing::warn!("media: no answer about the tracks of {id}: {e}"),
+                    Err(_) => {} // not yet, or done
+                }
             }
             // Start is reported once the file is really playing (the first real position).
             if let (false, Some(p)) = (started, pos) {
-                post("/Sessions/Playing", p, paused);
+                post("/Sessions/Playing", p, paused, film.as_ref());
                 started = true;
                 last = Instant::now();
             } else if let (true, Some(p)) = (started, pos) {
                 if last.elapsed() >= every {
-                    post("/Sessions/Playing/Progress", p, paused);
+                    post("/Sessions/Playing/Progress", p, paused, film.as_ref());
                     last = Instant::now();
                 }
             }
         }
         if let (true, Some(p)) = (started, pos) {
-            post("/Sessions/Playing/Stopped", p, paused);
+            post("/Sessions/Playing/Stopped", p, paused, None);
         }
         let _ = std::fs::remove_file(sock); // mpv removes it on a clean exit, not on a crash
-        Ok(())
+        Ok(watched_to_the_end(pos, length))
+    }
+
+    /// The episode after `id` in its show, over the end of a season too. None for a film, and
+    /// after the last one.
+    async fn next_episode(&self, id: &str) -> Result<Option<MediaItem>, String> {
+        let user = self.user().await?;
+        let item = self.get(&format!("/Users/{user}/Items/{id}")).await?;
+        let Some(show) = item["SeriesId"].as_str().filter(|s| item["Type"] == "Episode" && valid_id(s)) else { return Ok(None) };
+        let two = self.get(&format!("/Shows/{show}/Episodes?UserId={user}&StartItemId={id}&Limit=2&IsMissing=false&Fields=Overview")).await?;
+        let mut after = items_of(&two["Items"]).into_iter().skip_while(|i| i.id != id);
+        after.next(); // `id` itself
+        Ok(after.next())
     }
 }
 
@@ -797,6 +911,8 @@ fn items_of(v: &serde_json::Value) -> Vec<MediaItem> {
                             .filter(|s| *s > 0),
                         played: ud["Played"].as_bool(),
                         is_folder: i["IsFolder"].as_bool(),
+                        season: i["ParentIndexNumber"].as_u64().and_then(|n| n.try_into().ok()),
+                        episode: i["IndexNumber"].as_u64().and_then(|n| n.try_into().ok()),
                     })
                 })
                 .collect()
@@ -951,22 +1067,68 @@ mod tests {
         assert_eq!(ev(r#"{"event":"property-change","id":1,"name":"time-pos"}"#), MpvEvent::Other);
         assert_eq!(ev(r#"{"event":"property-change","id":1,"name":"time-pos","data":-3}"#), MpvEvent::Other);
         assert_eq!(ev(r#"{"data":null,"request_id":0,"error":"success"}"#), MpvEvent::Other);
-        assert_eq!(ev(r#"{"event":"end-file","reason":"eof"}"#), MpvEvent::Other);
+        assert_eq!(ev(r#"{"event":"end-file","reason":"eof"}"#), MpvEvent::End);
+        assert_eq!(ev(r#"{"event":"property-change","id":5,"name":"current-tracks/sub"}"#), MpvEvent::Track { audio: false, now: serde_json::Value::Null });
+        assert_eq!(ev(r#"{"request_id":0,"error":"error running command"}"#), MpvEvent::Refused("error running command".into()));
         assert_eq!(ev("not json"), MpvEvent::Other);
+        assert_eq!(ev(r#"{"event":"property-change","id":3,"name":"duration","data":1320.0}"#), MpvEvent::Length(1320.0));
+        assert_eq!(ev(r#"{"event":"property-change","id":3,"name":"duration"}"#), MpvEvent::Other);
+        let end = super::watched_to_the_end;
+        assert!(end(Some(1200.0), Some(1320.0)) && !end(Some(600.0), Some(1320.0)));
+        assert!(!end(Some(1200.0), None) && !end(None, Some(1320.0)));
+    }
+
+    #[test]
+    fn the_next_episode_is_the_one_after_it_in_its_show() {
+        let (base, seen) = mock("127.0.0.1", |head| {
+            let path = head.split(' ').nth(1).unwrap_or("");
+            let ep = |id: &str, n: u32| format!(r#"{{"Id":"{id}","Name":"Part {n}","Type":"Episode","SeriesId":"show","SeriesName":"Show","ParentIndexNumber":2,"IndexNumber":{n}}}"#);
+            let body = match path {
+                p if p.contains("/Shows/show/Episodes") && p.contains("StartItemId=e1&") => format!(r#"{{"Items":[{},{}]}}"#, ep("e1", 1), ep("e2", 2)),
+                p if p.contains("/Shows/show/Episodes") => format!(r#"{{"Items":[{}]}}"#, ep("e2", 2)),
+                p if p.ends_with("/Items/film") => r#"{"Id":"film","Name":"Film","Type":"Movie"}"#.into(),
+                p if p.ends_with("/Items/e1") => ep("e1", 1),
+                _ => ep("e2", 2),
+            };
+            ("200 OK", String::new(), body)
+        });
+        let srv = JellyfinServer::new(&base, "tok", Some("u1".into())).unwrap();
+        let next = |id| tauri::async_runtime::block_on(srv.next_episode(id)).unwrap();
+        let e2 = next("e1").expect("there is one");
+        assert_eq!((e2.id.as_str(), e2.season, e2.episode), ("e2", Some(2), Some(2)));
+        assert!(next("e2").is_none(), "it was the last one");
+        seen.lock().unwrap().clear();
+        assert!(next("film").is_none());
+        assert_eq!(seen.lock().unwrap().len(), 1, "a film asks nothing about a show");
     }
 
     #[test]
     fn report_body_carries_ticks_and_state() {
-        let b = super::report_body("f1", "s", 2400.25, true);
+        let b = super::report_body("f1", "s", 2400.25, true, None);
         assert_eq!(b["ItemId"], "f1");
         assert_eq!(b["PositionTicks"], 24_002_500_000u64);
         assert_eq!(b["IsPaused"], true);
-        assert_eq!(super::report_body("f1", "s", -1.0, false)["PositionTicks"], 0);
+        assert_eq!(super::report_body("f1", "s", -1.0, false, None)["PositionTicks"], 0);
+    }
+
+    /// Two versions; the one that plays has the item's id. Its streams: one inside the file, four beside it.
+    fn film_with_subtitles() -> serde_json::Value {
+        serde_json::json!({ "Id": "f1", "MediaSources": [
+            { "Id": "f1-4k", "MediaStreams": [{ "Type": "Subtitle", "Index": 9, "Codec": "subrip", "IsExternal": true }] },
+            { "Id": "f1", "DefaultSubtitleStreamIndex": 3, "MediaStreams": [
+                { "Type": "Video", "Index": 0, "Codec": "hevc", "IsExternal": false },
+                { "Type": "Subtitle", "Index": 2, "Codec": "subrip", "IsExternal": false, "Language": "fre" },
+                { "Type": "Subtitle", "Index": 3, "Codec": "subrip", "IsExternal": true, "Language": "eng", "DisplayTitle": "English - SUBRIP - External" },
+                { "Type": "Subtitle", "Index": 4, "Codec": "ass", "IsExternal": true, "Language": "ger", "Title": "Signs", "DisplayTitle": "Signs - German - ASS - External" },
+                { "Type": "Subtitle", "Index": 5, "Codec": "PGSSUB", "IsExternal": true, "Language": "eng" },
+                { "Type": "Subtitle", "Index": 6, "Codec": "webvtt", "IsExternal": true },
+            ] },
+        ] })
     }
 
     /// The whole loop against a stand-in mpv socket and a server that keeps request bodies:
-    /// start once the file plays, a progress report on pause, one on the interval, and the last
-    /// position when mpv goes away.
+    /// start once the file plays, a progress report on pause, one on another track, one on the
+    /// interval, and the last position when mpv goes away.
     #[test]
     fn a_playback_is_reported_from_start_to_stop() {
         use std::io::{BufRead, BufReader, Read, Write};
@@ -986,6 +1148,11 @@ mod tests {
                 }
                 let mut body = vec![0; len];
                 let _ = r.read_exact(&mut body);
+                if head == "/Users/u1/Items/f1" {
+                    let item = film_with_subtitles().to_string();
+                    let _ = write!(r.get_mut(), "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{item}", item.len());
+                    continue;
+                }
                 log.lock().unwrap().push((head, serde_json::from_slice(&body).unwrap_or_default()));
                 let _ = r.get_mut().write_all(b"HTTP/1.1 204 No Content\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
             }
@@ -996,15 +1163,27 @@ mod tests {
         let _ = std::fs::remove_file(&sock);
         let mpv = std::os::unix::net::UnixListener::bind(&sock).unwrap();
         let srv = Arc::new(JellyfinServer::new(&base, "tok", Some("u1".into())).unwrap());
-        srv.report_playback("f1".into(), sock.clone(), std::time::Duration::from_millis(300));
+        srv.report_playback("f1".into(), None, sock.clone(), std::time::Duration::from_millis(300), |_| {});
         let (mut c, _) = mpv.accept().unwrap();
-        let mut asked = String::new();
-        BufReader::new(c.try_clone().unwrap()).read_line(&mut asked).unwrap();
+        let mut orders = BufReader::new(c.try_clone().unwrap()).lines().map_while(Result::ok);
+        let asked = orders.next().unwrap();
         assert!(asked.contains("observe_property") && asked.contains("time-pos"), "{asked}");
+        assert!(orders.next().unwrap().contains("pause") && orders.next().unwrap().contains("duration"));
         let say = |c: &mut std::os::unix::net::UnixStream, s: &str| { c.write_all(s.as_bytes()).unwrap(); c.flush().unwrap(); };
         say(&mut c, "{\"event\":\"property-change\",\"id\":1,\"name\":\"time-pos\",\"data\":null}\n");
         say(&mut c, "{\"event\":\"property-change\",\"id\":2,\"name\":\"pause\",\"data\":false}\n");
         say(&mut c, "{\"event\":\"property-change\",\"id\":1,\"name\":\"time-pos\",\"data\":1200.0}\n");
+        // The film runs: now it gets its subtitle files, and is asked what plays.
+        let mut order = || serde_json::from_str::<serde_json::Value>(&orders.next().unwrap()).unwrap()["command"].clone();
+        assert_eq!(order(), serde_json::json!(["set_property", "sid", "no"]), "it had started without the server's answer");
+        let url = format!("{base}/Videos/f1/f1/Subtitles/3/0/Stream.srt");
+        assert_eq!(order(), serde_json::json!(["sub-add", url, "select", "English - SUBRIP - External", "eng"]));
+        assert_eq!((order()[2].clone(), order()[2].clone()), ("auto".into(), "auto".into()));
+        assert_eq!([order(), order(), order()].map(|o| o[0].clone()), ["observe_property"; 3]);
+        // Where it started is no news. The French ones inside the file are, but not the end.
+        let sub = |now: &str| format!("{{\"event\":\"property-change\",\"id\":5,\"name\":\"current-tracks/sub\",\"data\":{now}}}\n");
+        say(&mut c, &sub(&format!("{{\"id\":2,\"external\":true,\"external-filename\":\"{url}\"}}")));
+        say(&mut c, &sub("{\"id\":1,\"external\":false}"));
         std::thread::sleep(std::time::Duration::from_millis(150));
         // Half a line, a pause in the middle of it, then the rest: must still parse.
         say(&mut c, "{\"event\":\"property-change\",\"id\":1,\"name\":");
@@ -1014,7 +1193,8 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(400));
         say(&mut c, "{\"event\":\"property-change\",\"id\":1,\"name\":\"time-pos\",\"data\":1261.0}\n");
         std::thread::sleep(std::time::Duration::from_millis(1300)); // paused: the interval still fires
-        drop(c); // mpv quits
+        say(&mut c, &format!("{{\"event\":\"end-file\"}}\n{}", sub("null")));
+        drop((c, orders)); // mpv quits
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while !got.lock().unwrap().iter().any(|(p, _)| p.ends_with("/Stopped")) && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(50));
@@ -1027,6 +1207,9 @@ mod tests {
         assert_eq!(got[0].1["PositionTicks"], 12_000_000_000u64); // the first real position, not null
         let pause = got.iter().find(|(p, b)| p.ends_with("/Progress") && b["IsPaused"] == true).expect("pause reported");
         assert_eq!(pause.1["PositionTicks"], 12_605_000_000u64); // the split line was parsed
+        assert!(got[0].1["SubtitleStreamIndex"].is_null(), "the server's own choice is not reported back");
+        let subs: Vec<_> = got.iter().filter(|(p, _)| p.ends_with("/Progress")).map(|(_, b)| b["SubtitleStreamIndex"].as_i64()).skip_while(Option::is_none).collect();
+        assert!(subs.len() >= 3 && subs.iter().all(|s| *s == Some(2)), "{subs:?}");
         let stop = &got.last().unwrap().1;
         assert_eq!((stop["ItemId"].as_str(), stop["PositionTicks"].as_u64()), (Some("f1"), Some(12_610_000_000)));
         assert!(!sock.exists(), "the socket file is cleaned up");

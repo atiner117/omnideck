@@ -8,9 +8,9 @@
 //   volume    → wpctl (PipeWire), pactl fallback — spawn-and-wait like commands::power_action
 //   nav       → gamepad::emit_synthetic_button: the SAME `gamepad-event` a physical pad
 //               press emits, so the webview's existing input handling drives the UI with
-//               zero new frontend paths. (Limitation, stated in the PR: while a launched
-//               app is fullscreened in front, the webview ignores pad events — remote nav
-//               steers OmniDeck's own UI, not the launched app.)
+//               zero new frontend paths. It steers OmniDeck's own UI, not a launched app:
+//               while one is in front the press is refused, because the webview behind it
+//               would still act on it.
 //
 // SECURITY (threat model: a LAN attacker without the token gets nothing):
 //   * Off by default: `[remote] enabled = false`. Nothing listens until the user opts in.
@@ -135,6 +135,12 @@ impl Dispatch for AppDispatch {
             "back" => "East",
             _ => return Err(format!("unknown nav direction: {dir}")),
         };
+        // The gate a physical pad has in `gamepad_loop`: the dashboard behind an app must not
+        // move, or Select starts whatever tile it is on.
+        if !crate::switcher::omnideck_in_front() {
+            crate::gamepad::notify_activity();
+            return Err("OmniDeck is not in front. The arrows, OK and Back only work there.".into());
+        }
         crate::gamepad::emit_synthetic_button(&self.app, code);
         Ok(())
     }

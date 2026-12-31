@@ -175,6 +175,8 @@ test("an app tile can be removed from its info sheet with the pad, after a confi
   for (let i = 0; i < 10 && (await cur()) !== "Spotify"; i++) await page.keyboard.press("ArrowDown");
   await page.keyboard.press("i");
   const remove = page.getByRole("dialog").getByRole("button", { name: "Remove" });
+  await tap("DPadRight"); // a web tile has Enhancement between Launch and Remove
+  await expect(page.getByRole("dialog").getByRole("button", { name: /^Enhancement/ })).toHaveClass(/padfocus/);
   await tap("DPadRight");
   await expect(remove).toHaveClass(/padfocus/);
   await tap("South");
@@ -184,6 +186,7 @@ test("an app tile can be removed from its info sheet with the pad, after a confi
   const removed = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c === "remove_app").length);
   expect(await removed()).toBe(0);
   await page.keyboard.press("i");
+  await tap("DPadRight");
   await tap("DPadRight");
   await tap("South");
   await tap("South");
@@ -223,6 +226,65 @@ test("Delete in the overview closes the card Tab is on, not the one selected bef
   await page.keyboard.press("Delete");
   await expect(page.locator(".deck-card", { hasText: "Spotify" })).toHaveCount(0);
   await expect(page.locator(".deck-card", { hasText: "ELDEN RING" })).toHaveCount(1);
+});
+
+test("Down and A close an app in the overview, without Select on the pad", async ({ page }) => {
+  await boot(page, { liveApps: LIVE_APPS, inSession: true });
+  const press = async (code: string) => {
+    await emit(page, "gamepad-event", { kind: "button_pressed", code });
+    await emit(page, "gamepad-event", { kind: "button_released", code });
+  };
+  const deck = () => page.evaluate(() => window.__omnideckMock.calls.splice(0).filter((c) => /^deck_(show|close|home|cancel)/.test(c)));
+  await emit(page, "guide-hold", null);
+  await expect(page.locator('[data-deck="1"]')).toBeFocused();
+  await press("DPadDown");
+  await expect(page.locator('[data-deck-close="1"]')).toBeFocused();
+  await expect(page.locator(".deck-x.sel")).toHaveCount(1);
+  await expect(page.locator(".deck-card.sel")).toHaveCount(0); // only one thing is lit: what A does
+  // It says which app, or "Close" reads as closing this menu.
+  await expect(page.locator(".deck-x.sel")).toHaveText("Close ELDEN RING");
+  await expect(page.locator(".deck-card.closing")).toContainText("ELDEN RING");
+  await expect(page.locator(".deck-hint")).toContainText("close ELDEN RING");
+  await press("DPadUp"); // back to the card
+  await expect(page.locator('[data-deck="1"]')).toBeFocused();
+  await press("DPadDown");
+  await press("South");
+  await expect(page.locator(".deck-card", { hasText: "ELDEN RING" })).toHaveCount(0);
+  await expect(page.locator("section.deck")).toBeVisible();
+  // The next app took its place: the same press again must not close that one too.
+  await expect(page.locator(".deck-x.sel")).toHaveCount(0);
+  await expect(page.locator('[data-deck="1"]')).toBeFocused();
+  expect(await deck()).toEqual(["deck_close"]);
+  await press("DPadLeft"); // Home has no Close
+  await press("DPadDown");
+  await expect(page.locator('[data-deck="0"]')).toBeFocused();
+});
+
+test("web tiles that share one browser have a card each, and Close takes only one", async ({ page }) => {
+  const web = [{ group: 700, window: 2, name: "Jellyfin", id: "jellyfin#2" }, { group: 700, window: 1, name: "Hulu", id: "hulu#1" }];
+  await boot(page, { liveApps: web, inSession: true });
+  const press = (code: string) => emit(page, "gamepad-event", { kind: "button_pressed", code });
+  await emit(page, "guide-hold", null);
+  await expect(page.locator(".deck-card")).toHaveCount(3);
+  await press("DPadRight");
+  await emit(page, "gamepad-event", { kind: "button_released", code: "DPadRight" });
+  await expect(page.locator(".deck-card.sel")).toContainText("Hulu");
+  await press("Select");
+  await expect(page.locator(".deck-card", { hasText: "Hulu" })).toHaveCount(0);
+  await expect(page.locator(".deck-card.sel")).toContainText("Jellyfin");
+});
+
+test("the ✕ on a running game's card closes it, and hiding the card does not look like it", async ({ page }) => {
+  await boot(page, { inSession: true });
+  await emit(page, "gamepad-event", { kind: "button_pressed", code: "South" }); // starts the selected tile
+  const card = page.locator(".nowplaying").first();
+  await expect(card).toBeVisible();
+  await page.evaluate(() => window.__omnideckMock.calls.splice(0));
+  await card.getByRole("button", { name: "Close app and return" }).click();
+  expect(await page.evaluate(() => window.__omnideckMock.calls.filter((c) => c.startsWith("close_current_app")).length)).toBe(1);
+  await expect(card).toBeVisible(); // it goes when the game has ended
+  await card.getByRole("button", { name: "Hide card" }).click();
+  await expect(page.locator(".nowplaying")).toHaveCount(0);
 });
 
 test("the overview closes Now Playing's transport instead of opening under it (XF-3)", async ({ page }) => {
