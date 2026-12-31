@@ -400,8 +400,81 @@ test("a pointer resting over a list does not pull the pad cursor back (FE-2)", a
   const first = (await page.locator(".crow").first().boundingBox())!;
   await page.locator(".crow").first().scrollIntoViewIfNeeded();
   const now = (await page.locator(".crow").first().boundingBox())!;
-  await page.mouse.move(now.x + now.width / 2, now.y + now.height / 2 + (first ? 1 : 0));
+  await page.mouse.move(now.x + now.width / 2, now.y + now.height / 2 + (first ? 1 : 0), { steps: 3 }); // as a hand does
   await expect.poll(at).toBe(0);
+});
+
+test("a click or a turn of the wheel that wakes a dimmed screen does nothing else (XF-12)", async ({ page }) => {
+  await page.clock.install();
+  const { config } = defaultBackend();
+  Object.assign(config.screensaver, { enabled: true, idle_dim_secs: 1, ken_burns_secs: 2, blank_secs: 3 });
+  await boot(page, { config });
+  const saver = page.getByTestId("screensaver");
+  const started = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => /^launch/.test(c)).length);
+  const tile = page.locator(".xitem.focused");
+  const name = await tile.locator(".xname").innerText();
+  const box = (await tile.boundingBox())!;
+  await page.mouse.move(box.x + 40, box.y + box.height / 2); // resting on a tile
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 5000));
+  const dim = async () => { await page.clock.runFor(4000); await expect(saver).toHaveCount(1); };
+  await dim();
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(saver).toHaveCount(0);
+  expect(await started()).toBe(0); // it only woke the screen
+  await dim();
+  await page.mouse.wheel(0, 100);
+  await expect(saver).toHaveCount(0);
+  await page.clock.runFor(200);
+  expect(await tile.locator(".xname").innerText()).toBe(name);
+  await page.mouse.down(); // the next click is meant
+  await page.mouse.up();
+  await expect.poll(started).toBe(1);
+});
+
+test("a pointer resting where the overview, Now Playing or Power opens picks nothing (FE-2)", async ({ page }) => {
+  await boot(page, { liveApps: LIVE_APPS, nowPlaying: PLAYING, inSession: true });
+  const pad = (code: string) => emit(page, "gamepad-event", { kind: "button_pressed", code, value: 1 });
+  const middle = async (sel: string, nth = 0) => {
+    const b = (await page.locator(sel).nth(nth).boundingBox())!;
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  };
+  const hold = () => emit(page, "guide-hold", null);
+  const power = async () => { // by key, so that the pointer stays where it is
+    await page.getByRole("button", { name: "Power menu" }).focus();
+    await page.keyboard.press("Space");
+  };
+  const deck = page.locator("section.deck"), now = page.locator(".np-transport"), dlg = page.locator("#dlg-power");
+  // [open, what opens, what the pointer rests on, what is selected, its text]
+  const cases = [
+    [hold, deck, '[data-deck-close="1"]', 0, ".deck-card.sel .deck-name", LIVE_APPS[0].name],
+    [hold, deck, '[data-deck="2"]', 0, ".deck-card.sel .deck-name", LIVE_APPS[0].name],
+    [() => pad("LeftTrigger"), now, ".np-t-btn", 2, ".np-t-btn.sel", ""],
+    [power, dlg, ".crow", 3, ".crow.focused", "Log out"],
+  ] as const;
+  for (const [open, shown, over, nth, sel, text] of cases) {
+    await open();
+    await expect(shown).toBeVisible();
+    const first = await page.locator(sel).getAttribute("aria-label");
+    const at = await middle(over, nth);
+    await pad("East");
+    await expect(shown).toHaveCount(0);
+    await page.mouse.move(at.x, at.y); // and nobody touches it any more
+    await open();
+    await expect(shown).toBeVisible();
+    await page.waitForTimeout(150); // the browser tells the new element about the pointer
+    await page.mouse.move(at.x, at.y); // as X does when OmniDeck's window comes in front
+    await expect(page.locator(sel)).toContainText(text);
+    expect(await page.locator(sel).getAttribute("aria-label")).toBe(first);
+    // A real move still picks what is under the pointer.
+    await page.mouse.move(at.x + 2, at.y);
+    const picked = page.locator(over).nth(nth);
+    if (over === '[data-deck="2"]') await expect(picked).toHaveAttribute("aria-current", "true");
+    else await expect(picked).toHaveClass(/sel|focused/);
+    await pad("East");
+    await expect(shown).toHaveCount(0);
+  }
+  expect(await page.evaluate(() => window.__omnideckMock.calls.filter((c) => /^(deck_close|power_action|quit)/.test(c)))).toEqual([]);
 });
 
 test("narrowing a search keeps a local match picked, not the web row (XF-13)", async ({ page }) => {
@@ -444,4 +517,3 @@ test("down on an empty search, then typing, still picks a game; the picked row i
   await expect(picked).toContainText("Search the web");
   await expect(picked).toBeInViewport();
 });
-

@@ -449,6 +449,12 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **A pointer that only rests there picks nothing.** When the overview, Now Playing's buttons, an
+  information sheet or the Power menu opened under a mouse pointer, that spot was selected: over a
+  card's Close, A closed the game instead of opening it. Hover now needs a real move, as it
+  already did in the lists.
+- **A click that wakes a dimmed screen only wakes it.** It also started the tile under the pointer;
+  a turn of the wheel moved the cursor.
 - **Closing a game from the couch.** In the overview, Down selects the Close under a card and the
   bottom button presses it. It is part of the card and names its app ("Close ELDEN RING"), and turns
   the card red while it is selected; before, only Select/Create closed, which not every pad or stream sends.

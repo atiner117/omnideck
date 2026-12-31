@@ -6,6 +6,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { dialogFocus } from "./dialog";
+  import { pointerRests } from "./pointer";
 
   let {
     labelledby,
@@ -22,6 +23,8 @@
     onclose: () => void;
     children: Snippet;
   } = $props();
+
+  pointerRests();
 </script>
 
 <button class="prefs-backdrop" aria-label={backdropLabel} onclick={onclose}></button>

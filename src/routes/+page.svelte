@@ -9,6 +9,7 @@
   import { mintLaunchId, baseId } from "$lib/launchId";
   import { HeldKeys, waited } from "$lib/heldKeys";
   import { artUrl } from "$lib/art";
+  import { pointerMoved, pointerRests } from "$lib/pointer";
   import { cardActions, nowPlayingCards, overlayCard, type NowCard, type NpAction } from "$lib/npActions";
   import Modal from "$lib/Modal.svelte";
   import NowPlaying from "$lib/NowPlaying.svelte";
@@ -110,6 +111,7 @@
     holdStop();
     npOpened = npCard;
     npSel = npActions[0]?.label ?? "";
+    pointerRests();
     npOpen = true;
   }
   function npMove(d: number) { if (npActions.length) npSel = npActions[clamp(npFocus + d, 0, npActions.length - 1)].label; }
@@ -1894,7 +1896,7 @@
       <div class="np-t-row">
         {#each npActions as a, i (a.label)}
           <button class="np-t-btn" class:sel={i === npFocus} title={a.label} aria-label={a.label}
-            onclick={() => { npSel = a.label; a.run(); }} onmouseenter={() => (npSel = a.label)}><Icon name={a.icon} /></button>
+            onclick={() => { npSel = a.label; a.run(); }} onmousemove={(e) => { if (pointerMoved(e)) npSel = a.label; }}><Icon name={a.icon} /></button>
         {/each}
       </div>
       <p class="np-t-hint">{#if npActions.length}{npActions[npFocus]?.label ?? ""} · {pad.hints.south} activate · {/if}{#if nowCards.length > 1}↑↓ other card · {/if}{pad.hints.east} close</p>
@@ -1918,9 +1920,9 @@
           <dt>Status</dt><dd>{infoTile.game.installed ? "Installed" : "Not installed"}</dd>
         </dl>
         <div class="confirm-btns">
-          <button class="cbtn danger" class:padfocus={infoFocus === 0} onmouseenter={() => (infoFocus = 0)} onclick={infoLaunch}>▶ Launch</button>
+          <button class="cbtn danger" class:padfocus={infoFocus === 0} onmousemove={(e) => { if (pointerMoved(e)) infoFocus = 0; }} onclick={infoLaunch}>▶ Launch</button>
           {#if steam}
-            <button class="cbtn" class:padfocus={infoFocus === 1} onmouseenter={() => (infoFocus = 1)} onclick={infoProperties}>Steam properties</button>
+            <button class="cbtn" class:padfocus={infoFocus === 1} onmousemove={(e) => { if (pointerMoved(e)) infoFocus = 1; }} onclick={infoProperties}>Steam properties</button>
           {/if}
         </div>
         {#if steam}
@@ -1935,12 +1937,12 @@
           <dt>Source</dt><dd>{appSource(infoTile.app)}</dd>
         </dl>
         <div class="confirm-btns">
-          <button class="cbtn danger" class:padfocus={infoFocus === 0} onmouseenter={() => (infoFocus = 0)} onclick={infoLaunch}>▶ Launch</button>
+          <button class="cbtn danger" class:padfocus={infoFocus === 0} onmousemove={(e) => { if (pointerMoved(e)) infoFocus = 0; }} onclick={infoLaunch}>▶ Launch</button>
           {#if infoCanEnhance}
-            <button class="cbtn" class:padfocus={infoFocus === 1} onmouseenter={() => (infoFocus = 1)} onclick={cycleEnhancement}>Enhancement: {enhancementLabel(infoEnhancement)}</button>
+            <button class="cbtn" class:padfocus={infoFocus === 1} onmousemove={(e) => { if (pointerMoved(e)) infoFocus = 1; }} onclick={cycleEnhancement}>Enhancement: {enhancementLabel(infoEnhancement)}</button>
           {/if}
           {#if infoCanRemove}
-            <button class="cbtn" class:padfocus={infoFocus === infoButtons - 1} onmouseenter={() => (infoFocus = infoButtons - 1)} onclick={infoRemove}>Remove</button>
+            <button class="cbtn" class:padfocus={infoFocus === infoButtons - 1} onmousemove={(e) => { if (pointerMoved(e)) infoFocus = infoButtons - 1; }} onclick={infoRemove}>Remove</button>
           {/if}
         </div>
         {#if infoCanEnhance}
@@ -1960,7 +1962,7 @@
       <h2 id="dlg-power">Power</h2>
       <div class="catlist">
         {#each POWER as p, i}
-          <button type="button" class="crow" class:focused={i === powerFocus} onmouseenter={() => (powerFocus = i)} onclick={() => { powerFocus = i; powerActivate(); }}>
+          <button type="button" class="crow" class:focused={i === powerFocus} onmousemove={(e) => { if (pointerMoved(e)) powerFocus = i; }} onclick={() => { powerFocus = i; powerActivate(); }}>
             <span class="cicon" style="background:#22304a"><Icon name={p.icon} /></span>
             <span class="cname">{powerLabel(p)}</span>
           </button>
