@@ -14,7 +14,7 @@
 //   * one bus-wide match on `PropertiesChanged` at `/org/mpris/MediaPlayer2` (matched back to
 //     a player via its unique owner name), so there are no per-player tasks to cancel.
 // Shared state maps well-known name -> PlayerState; "the" player is the most recently active
-// Playing one, else the most recently active. `media_now_playing` reads the same state (no
+// Playing one, else the most recently paused (see `rank`). `media_now_playing` reads the same state (no
 // I/O), covering the frontend's initial fetch before its event listener attaches.
 use futures_util::StreamExt;
 use serde::Serialize;
@@ -40,7 +40,7 @@ struct PlayerState {
     status: String,
     title: String,
     artist: String,
-    last_change: Instant, // recency decides which player the Now Playing card shows
+    last_change: Instant, // when it last started, paused or stopped (see `rank`)
 }
 
 static STATE: OnceLock<Mutex<HashMap<String, PlayerState>>> = OnceLock::new();
@@ -87,29 +87,50 @@ trait MediaPlayer2 {
     fn identity(&self) -> zbus::Result<String>;
 }
 
-/// `xesam:title` / first `xesam:artist` out of an MPRIS Metadata dict (`a{sv}`; artist is `as`).
+/// `xesam:title` / first `xesam:artist` out of an MPRIS Metadata dict (`a{sv}`; artist is `as`, and
+/// some players send plain text). A title of blanks is none: it left the card empty.
 fn title_artist(md: &HashMap<String, OwnedVariant>) -> (String, String) {
     let title = md
         .get("xesam:title")
         .and_then(|v| <&str>::try_from(v).ok())
         .unwrap_or_default()
+        .trim()
         .to_string();
     let artist = md
         .get("xesam:artist")
-        .and_then(|v| <Vec<String>>::try_from(v.clone()).ok())
-        .and_then(|a| a.into_iter().next())
+        .and_then(|v| match <&str>::try_from(v) {
+            Ok(text) => Some(text.to_string()),
+            Err(_) => <Vec<String>>::try_from(v.clone()).ok()?.into_iter().find(|a| !a.trim().is_empty()),
+        })
+        .map(|a| a.trim().to_string())
         .unwrap_or_default();
     (title, artist)
 }
 
-/// The player the Now Playing card should show: most recently active among Playing ones,
-/// else most recently active overall. None when there's no player or it has no metadata
-/// (matches the old playerctl behavior of returning nothing for a title-less player).
+impl PlayerState {
+    fn has_song(&self) -> bool {
+        !self.title.is_empty() || !self.artist.is_empty()
+    }
+}
+
+/// Which player the card, the phone and the buttons mean, highest first: one that plays, one that
+/// can go on (Paused), then the rest. Among equals one with a song before one without (an idle
+/// player, a page's silent preview), then the one that last started or paused.
+fn rank(p: &PlayerState) -> (u8, bool, Instant) {
+    let state = match p.status.as_str() {
+        "Playing" => 2,
+        "Paused" => 1,
+        _ => 0,
+    };
+    (state, p.has_song(), p.last_change)
+}
+
+/// The player the Now Playing card should show (see `rank`). None when there's no player, or one
+/// without a title that is not playing. While it plays (a radio stream) the card has its name, and
+/// the page has to know: it dims the screen by itself when nothing plays.
 fn best_info(players: &HashMap<String, PlayerState>) -> Option<MediaInfo> {
-    let p = players
-        .values()
-        .max_by_key(|p| (p.status == "Playing", p.last_change))?;
-    if p.title.is_empty() && p.artist.is_empty() {
+    let p = players.values().max_by_key(|p| rank(p))?;
+    if !p.has_song() && p.status != "Playing" {
         return None;
     }
     Some(MediaInfo {
@@ -122,8 +143,8 @@ fn best_info(players: &HashMap<String, PlayerState>) -> Option<MediaInfo> {
 
 /// True while any MPRIS player reports `Playing` — the screensaver idle detector
 /// (gamepad.rs) uses this to suppress `idle` during playback (roadmap: the dim/blank must
-/// never trigger mid-movie). Unlike `now_playing()` this counts a title-less player too:
-/// something is audibly/visibly playing even without metadata.
+/// never trigger mid-movie). A title-less player counts too: something is audibly/visibly
+/// playing even without metadata.
 pub fn any_playing() -> bool {
     crate::sync::lock_or_recover(state(), "mpris.players")
         .values()
@@ -163,7 +184,7 @@ pub async fn control(action: &str) -> Result<(), String> {
     let conn = current_conn().ok_or("media controls temporarily unavailable (reconnecting to D-Bus)")?;
     let name = crate::sync::lock_or_recover(state(), "mpris.players")
         .iter()
-        .max_by_key(|(_, p)| (p.status == "Playing", p.last_change))
+        .max_by_key(|(_, p)| rank(p))
         .map(|(name, _)| name.clone())
         .ok_or("no media player is running")?;
     let player = PlayerProxy::builder(&conn)
@@ -424,6 +445,11 @@ async fn run_session(app: &tauri::AppHandle) -> zbus::Result<()> {
             let mut players = crate::sync::lock_or_recover(state(), "mpris.players");
             if let Some((name, p)) = players.iter_mut().find(|(_, p)| p.owner == sender) {
                 if let Some(s) = changed.get("PlaybackStatus").and_then(|v| <&str>::try_from(v).ok()) {
+                    // Only this moves it up: players also report their volume, or the next song of
+                    // music behind a film, and the buttons would then jump to that one.
+                    if p.status != s {
+                        p.last_change = Instant::now();
+                    }
                     p.status = s.to_string();
                 }
                 if let Some(v) = changed.get("Metadata") {
@@ -431,15 +457,18 @@ async fn run_session(app: &tauri::AppHandle) -> zbus::Result<()> {
                         (p.title, p.artist) = title_artist(&md);
                     }
                 }
-                p.last_change = Instant::now();
                 if invalidated.iter().any(|i| i == "Metadata" || i == "PlaybackStatus") {
                     refetch = Some(name.clone());
                 }
             }
         }
         if let Some(name) = refetch {
-            if let Some(p) = fetch_player(&conn, &name, sender.clone()).await {
-                crate::sync::lock_or_recover(state(), "mpris.players").insert(name, p);
+            if let Some(mut p) = fetch_player(&conn, &name, sender.clone()).await {
+                let mut players = crate::sync::lock_or_recover(state(), "mpris.players");
+                if let Some(old) = players.get(&name).filter(|old| old.status == p.status) {
+                    p.last_change = old.last_change;
+                }
+                players.insert(name, p);
             }
         }
         emit_current(app);
@@ -469,6 +498,9 @@ mod tests {
         let (t, a) = title_artist(&md(Some("Song"), &["First", "Second"]));
         assert_eq!(t, "Song");
         assert_eq!(a, "First"); // xesam:artist is an array — take the first
+        let mut text = md(Some("  "), &[]);
+        text.insert("xesam:artist".into(), OwnedVariant::try_from(Variant::from("Just text")).unwrap());
+        assert_eq!(title_artist(&text), (String::new(), "Just text".into()));
         let (t, a) = title_artist(&md(None, &[]));
         assert!(t.is_empty() && a.is_empty());
     }
@@ -502,20 +534,37 @@ mod tests {
         assert_eq!(best_info(&players).unwrap().title, "Older But Playing");
     }
 
+    fn player(status: &str, title: &str, ago: u64) -> PlayerState {
+        PlayerState {
+            owner: ":1.3".into(),
+            identity: "Radio".into(),
+            status: status.into(),
+            title: title.into(),
+            artist: String::new(),
+            last_change: Instant::now() - Duration::from_secs(ago),
+        }
+    }
+    /// Who is shown, of players given as (status, title, seconds since it changed).
+    fn shown(players: &[(&str, &str, u64)]) -> Option<String> {
+        let all = players.iter().enumerate().map(|(i, (s, t, ago))| (i.to_string(), player(s, t, *ago))).collect();
+        best_info(&all).map(|i| i.title)
+    }
+
     #[test]
-    fn empty_metadata_yields_none() {
-        let mut players = HashMap::new();
-        players.insert(
-            "org.mpris.MediaPlayer2.blank".to_string(),
-            PlayerState {
-                owner: ":1.3".into(),
-                identity: "Blank".into(),
-                status: "Playing".into(),
-                title: String::new(),
-                artist: String::new(),
-                last_change: Instant::now(),
-            },
-        );
-        assert!(best_info(&players).is_none());
+    fn a_player_without_a_title_counts_while_it_plays() {
+        let blank = |status| best_info(&HashMap::from([("radio".to_string(), player(status, "", 0))])).map(|i| i.player);
+        assert_eq!(blank("Playing").as_deref(), Some("Radio"));
+        assert_eq!(blank("Paused"), None);
+    }
+
+    #[test]
+    fn an_idle_player_does_not_take_the_buttons_from_the_song() {
+        let song = Some("Song".to_string());
+        assert_eq!(shown(&[("Playing", "Song", 60), ("Playing", "", 0)]), song);
+        assert_eq!(shown(&[("Paused", "Song", 60), ("Paused", "", 0)]), song);
+        assert_eq!(shown(&[("Paused", "Song", 60), ("Stopped", "", 0)]), song);
+        assert_eq!(shown(&[("Paused", "Song", 60), ("Stopped", "Film", 0)]), song);
+        assert_eq!(shown(&[("Paused", "Song", 60), ("Playing", "", 0)]).as_deref(), Some("")); // but one that plays does
+        assert_eq!(shown(&[("Playing", "Song", 60), ("Playing", "Film", 0)]).as_deref(), Some("Film"));
     }
 }
