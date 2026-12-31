@@ -187,31 +187,52 @@ pub fn players() -> Vec<MediaInfo> {
     all.into_iter().map(|(_, info, pid)| MediaInfo { apps: crate::switcher::launch_ids_of(pid), ..info }).collect()
 }
 
-/// Of `playing` (bus name, app, when it started), those that have to stop: one app plays at a time,
-/// the one that started last. An app can have several names on the bus (a browser and its Plasma
-/// extension), and those are the same music.
-fn outplayed(playing: &[(String, u32, Instant)]) -> Vec<String> {
-    let Some(&(_, last, _)) = playing.iter().max_by_key(|(_, _, since)| *since) else { return Vec::new() };
-    playing.iter().filter(|(_, app, _)| *app != last).map(|(name, ..)| name.clone()).collect()
+/// A player that plays, of an app that OmniDeck opened.
+struct Playing {
+    name: String, // on the bus
+    app: u32,     // process group
+    since: Instant,
+    song: bool,
+}
+
+/// Players that OmniDeck did not open (a phone, a player on the desktop) are left alone.
+fn playing_here() -> Vec<Playing> {
+    let playing: Vec<_> = crate::sync::lock_or_recover(state(), "mpris.players")
+        .iter()
+        .filter(|(_, p)| status_of(p) == "Playing")
+        .filter_map(|(name, p)| Some((name.clone(), p.pid?, p.last_change, p.has_song())))
+        .collect();
+    let apps = if playing.is_empty() { Vec::new() } else { crate::watchdog::live_groups() };
+    playing.into_iter()
+        .filter_map(|(name, pid, since, song)| Some(Playing { name, app: crate::switcher::owning_group(pid, &apps)?, since, song }))
+        .collect()
+}
+
+/// Which of `playing` have to stop: all that started before the last one. One without a song (a
+/// silent preview on a page) stops nobody. An app can have several names on the bus (a browser and
+/// its Plasma extension), and those are the same music.
+fn outplayed(playing: &[Playing]) -> impl Iterator<Item = &Playing> {
+    let last = playing.iter().filter(|p| p.song).max_by_key(|p| p.since);
+    playing.iter().filter(move |p| last.is_some_and(|last| p.app != last.app && p.since < last.since))
 }
 
 /// One music player at a time: when an app that OmniDeck opened starts to play, the others that it
-/// opened are paused. They keep their cards, and Play there changes over. A player without a song (a
-/// silent preview on a page) stops nobody, and one that OmniDeck did not open is left alone.
+/// opened are paused. They keep their cards, and Play there changes over.
 fn one_at_a_time(conn: &zbus::Connection) {
-    let playing: Vec<_> = crate::sync::lock_or_recover(state(), "mpris.players")
-        .iter()
-        .filter(|(_, p)| p.has_song() && status_of(p) == "Playing")
-        .filter_map(|(name, p)| Some((name.clone(), p.pid?, p.last_change)))
-        .collect();
-    if playing.len() < 2 { return; }
-    let apps = crate::watchdog::live_groups();
-    let playing: Vec<_> = playing.into_iter()
-        .filter_map(|(name, pid, since)| Some((name, crate::switcher::owning_group(pid, &apps)?, since)))
-        .collect();
-    for name in outplayed(&playing) {
-        tracing::info!("mpris: pausing {name}, another player has started");
-        let conn = conn.clone();
+    pause_all_of(conn, outplayed(&playing_here()));
+}
+
+/// A film of the Media Library starts, or goes on: the music stops. mpv tells the bus only with an
+/// extra plugin, and then it is one of the players itself.
+pub fn film_plays() {
+    let Some(conn) = current_conn() else { return };
+    pause_all_of(&conn, playing_here().iter().filter(|p| !crate::film::is_film(p.app)));
+}
+
+fn pause_all_of<'a>(conn: &zbus::Connection, players: impl Iterator<Item = &'a Playing>) {
+    for p in players {
+        tracing::info!("mpris: pausing {}, something else has started", p.name);
+        let (conn, name) = (conn.clone(), p.name.clone());
         tauri::async_runtime::spawn(async move { pause(&conn, &name).await });
     }
 }
@@ -880,12 +901,16 @@ mod tests {
     /// Spotify plays, then a video starts in the browser, which has two names on the bus.
     #[test]
     fn the_app_that_started_last_plays_alone() {
-        let (now, ago) = (Instant::now(), |s| Instant::now() - Duration::from_secs(s));
-        let p = |name: &str, app, since| (name.to_string(), app, since);
-        assert!(outplayed(&[]).is_empty());
-        assert!(outplayed(&[p("spotify", 1, now)]).is_empty());
-        assert_eq!(outplayed(&[p("spotify", 1, ago(60)), p("brave", 2, now), p("plasma-browser", 2, ago(1))]), ["spotify"]);
-        assert_eq!(outplayed(&[p("spotify", 1, now), p("brave", 2, ago(5)), p("plasma-browser", 2, ago(6))]), ["brave", "plasma-browser"]);
+        let now = Instant::now();
+        let p = |name: &str, app, ago| Playing { name: name.trim_end_matches('?').into(), app, since: now - Duration::from_secs(ago), song: !name.ends_with('?') };
+        let stop = |all: &[Playing]| outplayed(all).map(|p| p.name.clone()).collect::<Vec<_>>();
+        assert!(stop(&[]).is_empty());
+        assert!(stop(&[p("spotify", 1, 0)]).is_empty());
+        assert_eq!(stop(&[p("spotify", 1, 60), p("brave", 2, 0), p("plasma-browser", 2, 1)]), ["spotify"]);
+        assert_eq!(stop(&[p("spotify", 1, 0), p("brave", 2, 5), p("plasma-browser", 2, 6)]), ["brave", "plasma-browser"]);
+        // `?`: without a song. A preview stops nothing and is not stopped; a radio stream makes room.
+        assert!(stop(&[p("spotify", 1, 60), p("preview?", 2, 0)]).is_empty());
+        assert_eq!(stop(&[p("radio?", 1, 60), p("spotify", 2, 0)]), ["radio"]);
     }
 
     #[test]
