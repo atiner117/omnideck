@@ -260,6 +260,20 @@ test("Down and A close an app in the overview, without Select on the pad", async
   await expect(page.locator('[data-deck="0"]')).toBeFocused();
 });
 
+test("web tiles that share one browser have a card each, and Close takes only one", async ({ page }) => {
+  const web = [{ group: 700, window: 2, name: "Jellyfin", id: "jellyfin#2" }, { group: 700, window: 1, name: "Hulu", id: "hulu#1" }];
+  await boot(page, { liveApps: web, inSession: true });
+  const press = (code: string) => emit(page, "gamepad-event", { kind: "button_pressed", code });
+  await emit(page, "guide-hold", null);
+  await expect(page.locator(".deck-card")).toHaveCount(3);
+  await press("DPadRight");
+  await emit(page, "gamepad-event", { kind: "button_released", code: "DPadRight" });
+  await expect(page.locator(".deck-card.sel")).toContainText("Hulu");
+  await press("Select");
+  await expect(page.locator(".deck-card", { hasText: "Hulu" })).toHaveCount(0);
+  await expect(page.locator(".deck-card.sel")).toContainText("Jellyfin");
+});
+
 test("the ✕ on a running game's card closes it, and hiding the card does not look like it", async ({ page }) => {
   await boot(page, { inSession: true });
   await emit(page, "gamepad-event", { kind: "button_pressed", code: "South" }); // starts the selected tile

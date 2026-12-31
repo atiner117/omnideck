@@ -23,6 +23,7 @@
   import { takeScan } from "$lib/rescan";
   import SearchModal from "$lib/SearchModal.svelte";
   import DeckSwitcher from "$lib/DeckSwitcher.svelte";
+  import { cardKey } from "$lib/backend";
   import CatalogModal from "$lib/CatalogModal.svelte";
   import LauncherForm from "$lib/LauncherForm.svelte";
   import { canEnhance, enhancementLabel, nextEnhancement } from "$lib/enhance";
@@ -749,7 +750,7 @@
     if (index > 0 && !a) return;
     deckBusy = true;
     try {
-      if (a) await api.deckShow(a.group);
+      if (a) await api.deckShow(a.group, a.window);
       else { await api.deckHome(); goHome(); }
       deckOpen = false;
     } catch (e) { reportError(a ? "Couldn't open app" : "Couldn't go Home", e); }
@@ -760,8 +761,8 @@
     if (!deckOpen || deckBusy || !a) return; // Home cannot be closed
     deckBusy = true;
     try {
-      await api.deckClose(a.group);
-      deckApps = deckApps.filter((x) => x.group !== a.group);
+      await api.deckClose(a.group, a.window);
+      deckApps = deckApps.filter((x) => cardKey(x) !== cardKey(a));
       deckFocus = clamp(index, 0, deckApps.length);
       deckOnClose = false; // or the next press would close the app that took its place
     } catch (e) {
@@ -1552,8 +1553,8 @@
       // dismissal remains explicit and can restore a leaderless stopped survivor if needed.
       // The selection stays on the same app (FE-5), not on whatever card took its slot.
       if (deckOpen) api.deckList().then((a) => {
-        const sel = deckFocus > 0 ? deckApps[deckFocus - 1]?.group : undefined;
-        const i = sel === undefined ? -1 : a.findIndex((x) => x.group === sel);
+        const sel = deckFocus > 0 && deckApps[deckFocus - 1] ? cardKey(deckApps[deckFocus - 1]) : undefined;
+        const i = sel === undefined ? -1 : a.findIndex((x) => cardKey(x) === sel);
         deckApps = a;
         deckFocus = i >= 0 ? i + 1 : clamp(deckFocus, 0, a.length);
         if (i < 0) deckOnClose = false; // the selected app is gone: never on to the next one's Close

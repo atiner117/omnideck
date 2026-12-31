@@ -101,6 +101,18 @@ fn has(bin: &str) -> bool {
 }
 
 /// First available browser, preferring Chromium-family (needed for `--app=` PWA mode).
+/// Browsers that name an `--app` window after its page.
+const CHROMIUM: [&str; 9] = ["brave", "brave-browser", "chromium", "chromium-browser", "google-chrome-stable", "google-chrome",
+    "vivaldi-stable", "vivaldi", "microsoft-edge"];
+
+pub fn is_chromium(program: &str) -> bool { CHROMIUM.contains(&program) }
+
+/// What to call a window of `program`: "Brave", "Google Chrome".
+pub fn browser_name(program: &str) -> String {
+    program.trim_end_matches("-stable").trim_end_matches("-browser").split('-')
+        .map(|w| w[..1].to_uppercase() + &w[1..]).collect::<Vec<_>>().join(" ")
+}
+
 pub fn detect_browser() -> Option<String> {
     for b in [
         "brave", "brave-browser", "chromium", "google-chrome-stable", "google-chrome",

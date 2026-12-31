@@ -458,6 +458,11 @@ All notable changes to OmniDeck are documented here. Format follows
 - **A game that is still closing does not come back.** Until it has saved and gone (5 seconds at
   most, then it is ended), Back in the overview and a Guide tap stay on Home, and its tile waits
   and then starts it anew instead of showing the old one just before it ended.
+- **Web tiles have a card each in the overview.** They share one browser, and it had one card, with
+  the name of the tile that was opened first: opening "Hulu" brought up Jellyfin, and Jellyfin or a
+  plain browser tile was not listed at all. Each card now shows and closes its own window, the rest
+  of the browser stays, and the corner cards last as long as their window. Not with Firefox, whose
+  windows do not say which page they were opened for.
 - The log says what was chosen in the overview.
 - **The controller while an app is in front**: leaving an app with the right stick held no longer
   makes the pointer drift by itself in the next app; a controller that disconnects mid-press no
