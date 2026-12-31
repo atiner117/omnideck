@@ -10,6 +10,8 @@
 //                      the harness exists to test. argv is whitespace-split, no shell.
 //   tap | hold         what a Guide tap or hold does, without a pad or a key grab
 //   close              what Ctrl+Alt+End does
+//   keyboard <what>    the on-screen keyboard: open | close | up | down | left | right | select |
+//                      shift | symbols | erase | enter | flip
 //   quit               exit OmniDeck (same as the power-menu Exit).
 //
 // Same-user trust domain only: the harness creates the FIFO 0600 in $XDG_RUNTIME_DIR and
@@ -45,6 +47,24 @@ pub fn spawn_if_enabled(app: tauri::AppHandle) {
                 Some("tap") => drop(app.emit("guide-tap", ())),
                 Some("hold") => drop(app.emit("guide-hold", ())),
                 Some("close") => if crate::watchdog::return_home() { drop(app.emit("app-closed", ())) },
+                Some("keyboard") => {
+                    use crate::keyboard::{self, Act, Press};
+                    match words.next().as_deref().unwrap_or("") {
+                        "open" => keyboard::open(),
+                        "close" => keyboard::close(),
+                        "up" => keyboard::press(Press::Up),
+                        "down" => keyboard::press(Press::Down),
+                        "left" => keyboard::press(Press::Left),
+                        "right" => keyboard::press(Press::Right),
+                        "select" => keyboard::press(Press::Select),
+                        "shift" => keyboard::press(Press::Do(Act::Shift)),
+                        "symbols" => keyboard::press(Press::Do(Act::Symbols)),
+                        "erase" => keyboard::press(Press::Do(Act::Erase)),
+                        "enter" => keyboard::press(Press::Do(Act::Enter)),
+                        "flip" => keyboard::press(Press::Flip),
+                        other => tracing::warn!("testhook: keyboard {other:?}?"),
+                    }
+                }
                 Some("quit") => tauri::async_runtime::block_on(crate::commands::quit(app.clone())),
                 Some(other) => tracing::warn!("testhook: unknown command {other:?}"),
                 None => {}

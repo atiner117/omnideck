@@ -12,13 +12,40 @@ name: packaging
 # real artifact. (No `tags:` trigger on purpose: combined with `paths:` filters GitHub
 # skips tag pushes of already-pushed commits — the post-tag push is the reliable hook.)
 
+# The paths are everything makepkg reads besides the sources CI builds anyway: the lockfiles it
+# installs from, the Tauri config it builds with and the files package() copies (PK-8).
 on:
   push:
     branches: [main]
-    paths: ['packaging/**', '.github/workflows/packaging.yml']
+    paths:
+      - 'packaging/**'
+      - '.github/workflows/packaging.yml'
+      - 'package.json'
+      - 'bun.lock'
+      - 'src-tauri/Cargo.toml'
+      - 'src-tauri/Cargo.lock'
+      - 'src-tauri/tauri.conf.json'
+      - 'src-tauri/icons/**'
+      - 'icon.svg'
+      - 'LICENSE'
   pull_request:
-    paths: ['packaging/**', '.github/workflows/packaging.yml']
+    paths:
+      - 'packaging/**'
+      - '.github/workflows/packaging.yml'
+      - 'package.json'
+      - 'bun.lock'
+      - 'src-tauri/Cargo.toml'
+      - 'src-tauri/Cargo.lock'
+      - 'src-tauri/tauri.conf.json'
+      - 'src-tauri/icons/**'
+      - 'icon.svg'
+      - 'LICENSE'
   workflow_dispatch:
+
+# Read-only token: no job writes to the repository or uses a secret (PK-15). Artifact uploads
+# go through the Actions runtime, not this token.
+permissions:
+  contents: read
 
 jobs:
   # install-session.sh's SDDM SessionDir resolution, against fake config trees (no root).
@@ -89,10 +116,7 @@ jobs:
         run: |
           docker run --rm -e MAKEPKG_EXTRA -v "$PWD:/repo:ro" archlinux:latest bash -euo pipefail -c '
             pacman -Syu --noconfirm --needed \
-              base-devel sudo rust pkgconf webkit2gtk-4.1 hicolor-icon-theme namcap curl ca-certificates unzip
-            # bun is declared as the AUR makedep bun-bin; install the official binary for CI.
-            curl -fsSL https://bun.sh/install | bash
-            install -m755 /root/.bun/bin/bun /usr/local/bin/bun
+              base-devel sudo rust bun pkgconf webkit2gtk-4.1 hicolor-icon-theme namcap
 
             # makepkg refuses to run as root.
             useradd -m builder

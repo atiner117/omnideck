@@ -116,6 +116,14 @@ sddm_read_session_dir() {
   return 0
 }
 
+# The login manager in use, by the name of its service (sddm, gdm, lightdm, ly), or nothing.
+login_manager() {
+  local unit
+  unit="$(readlink "$SDDM_ROOT/etc/systemd/system/display-manager.service" 2>/dev/null)" || return 0
+  unit="${unit##*/}"
+  printf '%s' "${unit%.service}"
+}
+
 # Resolve everything the installer needs from SDDM's config, into globals:
 #   SDDM_FILES[]            config files in read order
 #   SDDM_SESSIONDIR_SOURCE  file that sets the effective SessionDir ("" = built-in default)
@@ -146,6 +154,11 @@ sddm_resolve() {
     SDDM_DIRS+=("$entry")
     [ "$entry" = "$CANONICAL_SESSION_DIR" ] && SDDM_SCANS_CANONICAL=1
   done
+  case "$(login_manager)" in
+    '' | sddm* | gdm* | plasmalogin*) ;;
+    # LightDM and ly never look in /usr/local, and SDDM's settings mean nothing to them.
+    *) SDDM_SCANS_CANONICAL=1 SDDM_LINK_DIRS=(/usr/share/wayland-sessions); return 0 ;;
+  esac
   [ "$SDDM_SCANS_CANONICAL" = 1 ] && return 0
   for entry in "${SDDM_DIRS[@]}"; do
     case "$entry" in /*) SDDM_LINK_DIRS+=("$entry") ;; esac  # SDDM can't use a relative one either
@@ -198,6 +211,16 @@ print_session_dirs() {
   return 0
 }
 
+# The OmniDeck binary: the one given, else the one on PATH, else this checkout's build. Always a
+# whole path, because the session starts in another folder; a link stays a link, so that a later
+# build behind it is used.
+find_binary() { # [path]
+  local bin="${1:-}"
+  [ -n "$bin" ] || bin="$(command -v omnideck 2>/dev/null || true)"
+  [ -n "$bin" ] || bin="$(dirname "${BASH_SOURCE[0]}")/../src-tauri/target/release/omnideck"
+  [ -f "$bin" ] && [ -x "$bin" ] && realpath -s -- "$bin"
+}
+
 # Sourced (packaging/test-install-session.sh does this): provide the functions only.
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 
@@ -208,14 +231,7 @@ case "${1:-}" in
 esac
 
 # --- locate the OmniDeck binary ---
-BIN="${1:-}"
-[ -z "$BIN" ] && BIN="$(command -v omnideck 2>/dev/null || true)"
-if [ -z "$BIN" ]; then
-  here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-  cand="$here/src-tauri/target/release/omnideck"
-  [ -x "$cand" ] && BIN="$cand"
-fi
-[ -n "$BIN" ] && [ -x "$BIN" ] || { echo "✗ OmniDeck binary not found. Pass it: ./install-session.sh /path/to/omnideck"; exit 1; }
+BIN="$(find_binary "${1:-}")" || { echo "✗ OmniDeck binary not found. Pass it: ./install-session.sh /path/to/omnideck"; exit 1; }
 
 command -v gamescope >/dev/null || {
   echo "✗ gamescope not found. Install it (Arch: pacman -S gamescope)."; exit 1; }
@@ -248,6 +264,8 @@ if [ "$SDDM_SCANS_CANONICAL" = 0 ]; then
   echo "                   the entry is also symlinked into the first of those that accepts it"
 fi
 
+# Everybody has to read these, the login screen too. sudo adds the user's umask to its own.
+umask 022
 sudo mkdir -p "$WAYLAND_SESSIONS" "$(dirname "$LAUNCHER")"
 sudo install -m755 "$CHILD_SRC" "$CHILD"
 
@@ -281,7 +299,7 @@ mkdir -p "\$(dirname "\$GSLOG")"
 exec gamescope -f --force-windows-fullscreen --adaptive-sync \\
   --xwayland-count 1 --hide-cursor-delay 3000 \$GAMESCOPE_FLAGS -- "$CHILD" "$BIN" > "\$GSLOG" 2>&1
 EOF
-sudo chmod +x "$LAUNCHER"
+sudo chmod 755 "$LAUNCHER"
 
 # wayland-sessions entry — makes "OmniDeck" appear in the display-manager session list.
 sudo tee "$WAYLAND_SESSIONS/omnideck.desktop" >/dev/null <<EOF
@@ -292,6 +310,7 @@ Exec=$LAUNCHER
 Type=Application
 DesktopNames=gamescope
 EOF
+sudo chmod 644 "$WAYLAND_SESSIONS/omnideck.desktop"
 
 # SDDM doesn't scan the canonical dir on this system (e.g. CachyOS): link the entry into the
 # first dir SDDM does scan that accepts it, so the greeter lists it and autologin finds it.
@@ -305,6 +324,8 @@ for d in "${SDDM_LINK_DIRS[@]}"; do
 done
 if [ "$SDDM_SCANS_CANONICAL" = 0 ] && [ -z "$SESSION_LINK" ]; then
   sddm_fix_advice >&2
+elif [ "${#SDDM_LINK_DIRS[@]}" -gt 0 ] && [ -z "$SESSION_LINK" ]; then
+  echo "⚠ ${SDDM_LINK_DIRS[0]} accepted no link, so $(login_manager) may not list OmniDeck." >&2
 fi
 
 RM_LINK=""

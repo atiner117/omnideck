@@ -4,15 +4,17 @@
 // user-editable ~/.config/omnideck/config.toml is the source of truth at runtime.
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub struct App {
-    // Optional in a hand-written entry: `fill_missing_ids` derives it from `name` on load.
+    // Optional in a hand-written entry: `normalize` derives it from `name` on load.
     #[serde(default)]
     pub id: String,
     pub name: String,
+    #[serde(default)]
     pub icon: String,
     pub exec: Vec<String>,
+    #[serde(default)]
     pub accent: String,
     #[serde(default)]
     pub category: String, // "video" | "music" | "games" | "apps"
@@ -26,14 +28,20 @@ pub struct App {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional = nullable))]
     pub art_hero: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub enhancement: Option<crate::enhance::Enhancement>,
 }
 
 /// Give every entry without an `id` one made from its name ("Big Picture" → "big-picture"), so
 /// one forgotten line does not make the whole config unreadable. The same name always gets the
-/// same id, because favorites and recents refer to it. Ids that are already set never change.
-pub fn fill_missing_ids(apps: &mut [App]) {
+/// same id, because favorites and recents refer to it. An id that is already set only changes if
+/// an entry above has it too.
+pub fn normalize(apps: &mut [App]) {
     for i in 0..apps.len() {
-        if !apps[i].id.trim().is_empty() {
+        apps[i].category = apps[i].category.trim().to_lowercase();
+        let taken = apps[..i].iter().any(|a| a.id == apps[i].id);
+        if !apps[i].id.trim().is_empty() && !taken {
             continue;
         }
         let words: Vec<String> = apps[i]
@@ -42,7 +50,7 @@ pub fn fill_missing_ids(apps: &mut [App]) {
             .filter(|w| !w.is_empty())
             .map(str::to_lowercase)
             .collect();
-        let base = if words.is_empty() { "app".to_string() } else { words.join("-") };
+        let base = if taken { apps[i].id.clone() } else if words.is_empty() { "app".to_string() } else { words.join("-") };
         let mut id = base.clone();
         let mut n = 2;
         while apps.iter().any(|a| a.id == id) {
@@ -64,16 +72,22 @@ fn app(id: &str, name: &str, icon: &str, accent: &str, category: &str, exec: Vec
         art_icon: None,
         art_box: None,
         art_hero: None,
+        enhancement: None,
     }
 }
 
-/// Persistent user-supplied artwork, independent of the evictable download caches.
-pub fn art_dir() -> Option<std::path::PathBuf> {
+/// OmniDeck's persistent data directory: `$XDG_DATA_HOME/omnideck`, else ~/.local/share/omnideck.
+pub fn data_dir() -> Option<std::path::PathBuf> {
     let base = std::env::var_os("XDG_DATA_HOME")
         .map(std::path::PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share")))?;
-    Some(base.join("omnideck/art"))
+    Some(base.join("omnideck"))
+}
+
+/// Persistent user-supplied artwork, independent of the evictable download caches.
+pub fn art_dir() -> Option<std::path::PathBuf> {
+    Some(data_dir()?.join("art"))
 }
 
 /// True when `bin` is on PATH (shared with commands::media_play's player pick).
@@ -87,6 +101,18 @@ fn has(bin: &str) -> bool {
 }
 
 /// First available browser, preferring Chromium-family (needed for `--app=` PWA mode).
+/// Browsers that name an `--app` window after its page.
+const CHROMIUM: [&str; 9] = ["brave", "brave-browser", "chromium", "chromium-browser", "google-chrome-stable", "google-chrome",
+    "vivaldi-stable", "vivaldi", "microsoft-edge"];
+
+pub fn is_chromium(program: &str) -> bool { CHROMIUM.contains(&program) }
+
+/// What to call a window of `program`: "Brave", "Google Chrome".
+pub fn browser_name(program: &str) -> String {
+    program.trim_end_matches("-stable").trim_end_matches("-browser").split('-')
+        .map(|w| w[..1].to_uppercase() + &w[1..]).collect::<Vec<_>>().join(" ")
+}
+
 pub fn detect_browser() -> Option<String> {
     for b in [
         "brave", "brave-browser", "chromium", "google-chrome-stable", "google-chrome",
@@ -289,11 +315,11 @@ mod artwork_tests {
         .into_iter()
         .map(|(id, name)| super::app(id, name, "", "", "", vec![]))
         .collect();
-        super::fill_missing_ids(&mut apps);
+        super::normalize(&mut apps);
         let ids = |apps: &[App]| apps.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
         assert_eq!(ids(&apps), ["big-picture", "kodi", "big-picture-2", "app", "kodi-2", "größe"]);
         let before = ids(&apps);
-        super::fill_missing_ids(&mut apps);
+        super::normalize(&mut apps);
         assert_eq!(ids(&apps), before, "a second load must not rename anything");
     }
 

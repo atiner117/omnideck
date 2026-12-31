@@ -17,11 +17,11 @@ const { MediaNav } = await import("./medianav.svelte");
 
 const item = (id: string, over: Partial<MediaItem> = {}): MediaItem => ({
   id, name: id, kind: "Movie", overview: null, played_pct: null, runtime_mins: 100n,
-  series: null, position_secs: null, played: false, is_folder: false, ...over,
+  series: null, position_secs: null, played: false, is_folder: false, season: null, episode: null, ...over,
 });
 const folder = (id: string) => item(id, { kind: "Series", is_folder: true });
 const ROOT: MediaSections = {
-  server_name: "srv", resume: [item("m5", { position_secs: 1200n, played_pct: 20 })], latest: [],
+  server_name: "srv", resume: [item("m5", { position_secs: 1200n, played_pct: 20 })], next_up: [], latest: [],
   libraries: [{ id: "movies", name: "Movies", kind: "movies" }, { id: "tv", name: "TV", kind: "tvshows" }],
 };
 const shows = Array.from({ length: 200 }, (_, n) => folder(`s${n}`));
@@ -39,6 +39,18 @@ async function openTv(m: InstanceType<typeof MediaNav>) {
 }
 
 beforeEach(() => { calls.length = 0; });
+
+describe("The root", () => {
+  it("lists the next episodes after what was started, and nothing twice", async () => {
+    const m = nav();
+    void m.openLibrary();
+    const next = item("e2", { kind: "Episode", series: "Show", season: 1, episode: 2 });
+    await answer("sections", { ...ROOT, next_up: [next, item("m5")], latest: [item("e2"), item("m9")] });
+    expect(m.view?.rows.map((r) => `${r.group}:${r.id}`)).toEqual(
+      ["Continue watching:m5", "Next episodes:e2", "Latest:m9", "Libraries:movies", "Libraries:tv"]);
+    expect(m.view?.rows[1].sub).toBe("Show · S1 E2");
+  });
+});
 
 describe("Back keeps your place (FE-8)", () => {
   it("returns to the row you opened, at every level", async () => {
