@@ -7,7 +7,7 @@ function item(over: Partial<MediaItem>): MediaItem {
   return {
     id: "x", name: "X", kind: "Movie", overview: null,
     played_pct: null, runtime_mins: null, series: null,
-    position_secs: null, played: null, is_folder: null,
+    position_secs: null, played: null, is_folder: null, season: null, episode: null,
     ...over,
   };
 }

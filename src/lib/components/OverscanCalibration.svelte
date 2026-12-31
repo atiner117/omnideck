@@ -11,6 +11,7 @@
      markers and frame are fully visible on their panel. -->
 <script lang="ts">
   import { dialogFocus } from "../dialog";
+  import { pad } from "../pad.svelte";
 
   let {
     pct: initial = 0,
@@ -83,7 +84,7 @@
       <button class="cbtn save" onclick={confirm}>Save</button>
       <button class="cbtn" onclick={cancel}>Cancel</button>
     </div>
-    <p class="hint"><b>▲▶</b> grow · <b>▼◀</b> shrink · <b>Enter/✕</b> save · <b>Esc/◯</b> cancel</p>
+    <p class="hint"><b>▲▶</b> grow · <b>▼◀</b> shrink · <b>Enter/{pad.hints.south}</b> save · <b>Esc/{pad.hints.east}</b> cancel</p>
   </div>
 </div>
 
@@ -117,23 +118,23 @@
   .mark.bl { bottom: 12px; left: 12px; }
   .mark.br { bottom: 12px; right: 12px; }
   .card {
-    max-width: min(560px, 80vw); text-align: center;
+    max-width: min(calc(max(560px, min(51.9vh, 29.2vw)) * var(--scale, 1.6) / 1.6), 80vw); text-align: center;
     background: #121826; border: 1px solid color-mix(in srgb, var(--accent, #4cc2ff) 40%, transparent);
-    border-radius: 18px; padding: 26px 34px; box-shadow: 0 30px 80px #000c;
+    border-radius: 18px; padding: calc(max(26px, min(2.41vh, 1.35vw)) * var(--scale, 1.6) / 1.6) calc(max(34px, min(3.15vh, 1.77vw)) * var(--scale, 1.6) / 1.6); box-shadow: 0 30px 80px #000c;
   }
-  h2 { margin: 0; font-size: clamp(20px, 2.2vw, 26px); }
+  h2 { margin: 0; font-size: calc(max(20px, min(2.41vh, 1.35vw)) * var(--scale, 1.6) / 1.6); }
   .val {
-    margin: 10px 0 4px; font-size: clamp(34px, 4.5vw, 56px); font-weight: 800;
+    margin: 10px 0 4px; font-size: calc(max(34px, min(5.19vh, 2.92vw)) * var(--scale, 1.6) / 1.6); font-weight: 800;
     font-variant-numeric: tabular-nums; color: var(--accent, #4cc2ff);
   }
-  .lead { margin: 6px 0 14px; color: #cdd7e6; font-size: clamp(13px, 1.4vw, 17px); }
-  .btns { display: flex; justify-content: center; gap: 10px; margin-bottom: 12px; }
+  .lead { margin: 6px 0 14px; color: #cdd7e6; font-size: calc(max(13px, min(1.57vh, 0.885vw)) * var(--scale, 1.6) / 1.6); }
+  .btns { display: flex; justify-content: center; gap: calc(max(10px, min(0.926vh, 0.521vw)) * var(--scale, 1.6) / 1.6); margin-bottom: calc(max(12px, min(1.11vh, 0.625vw)) * var(--scale, 1.6) / 1.6); }
   .cbtn {
     background: #1b2540; border: 1px solid color-mix(in srgb, var(--accent, #4cc2ff) 40%, transparent);
-    color: #eef2f8; border-radius: 10px; padding: 8px 18px; min-width: 52px;
-    font: inherit; font-weight: 700; cursor: pointer;
+    color: #eef2f8; border-radius: 10px; padding: calc(max(8px, min(0.741vh, 0.417vw)) * var(--scale, 1.6) / 1.6) calc(max(18px, min(1.67vh, 0.938vw)) * var(--scale, 1.6) / 1.6); min-width: calc(max(52px, min(4.81vh, 2.71vw)) * var(--scale, 1.6) / 1.6);
+    font: inherit; font-size: calc(max(13px, min(1.57vh, 0.885vw)) * var(--scale, 1.6) / 1.6); font-weight: 700; cursor: pointer;
   }
   .cbtn:hover, .cbtn:focus-visible { border-color: var(--accent, #4cc2ff); }
   .cbtn.save { background: var(--accent, #4cc2ff); color: #04121f; border-color: transparent; }
-  .hint { margin: 0; color: #7e8aa0; font-size: clamp(11px, 1.1vw, 14px); }
+  .hint { margin: 0; color: #7e8aa0; font-size: calc(max(11px, min(1.3vh, 0.729vw)) * var(--scale, 1.6) / 1.6); }
 </style>

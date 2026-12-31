@@ -44,6 +44,17 @@ export function rowStartSecs(i: MediaItem, browse: boolean): number | undefined 
   return !browse && i.position_secs != null ? Number(i.position_secs) : undefined;
 }
 
+/** "S2 E5", or nothing when the server gives no episode number. */
+export function episodeLabel(i: MediaItem): string {
+  if (i.episode == null) return "";
+  return i.season == null ? `E${i.episode}` : `S${i.season} E${i.episode}`;
+}
+
+/** The show of an episode, with its number: "Some Show · S2 E5". Empty for anything else. */
+export function showLabel(i: MediaItem): string {
+  return i.series ? [i.series, episodeLabel(i)].filter(Boolean).join(" · ") : "";
+}
+
 /** The sub-label under the row name: watched %, series, and remaining/total runtime. */
 export function rowSub(i: MediaItem, browse: boolean): string {
   const pct = i.played_pct ? `${Math.round(i.played_pct)}% · ` : "";
@@ -52,10 +63,10 @@ export function rowSub(i: MediaItem, browse: boolean): string {
   if (startSecs !== undefined && runtime !== undefined) {
     const left = runtime - Math.floor(startSecs / 60);
     const leftLabel = left > 0 ? `${left} min left` : "<1 min left";
-    return i.series ? `${pct}${i.series} · ${leftLabel}` : `${pct}${leftLabel}`;
+    return i.series ? `${pct}${showLabel(i)} · ${leftLabel}` : `${pct}${leftLabel}`;
   }
   const mins = runtime ? `${runtime} min` : i.kind.toLowerCase();
-  return i.series ? `${pct}${i.series}` : `${pct}${mins}`;
+  return i.series ? `${pct}${showLabel(i)}` : `${pct}${mins}`;
 }
 
 /** The sub-label with all watch-progress decoration stripped — what a row should read
@@ -67,5 +78,5 @@ export function rowSubPlain(i: MediaItem): string {
   const mins = runtime ? `${runtime} min` : i.kind.toLowerCase();
   // Truthiness, not ??, to match rowSub: a SeriesName of "" must fall through to the
   // runtime, not blank the whole sub-line.
-  return i.series ? i.series : mins;
+  return showLabel(i) || mins;
 }
