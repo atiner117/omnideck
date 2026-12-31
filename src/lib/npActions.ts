@@ -14,15 +14,16 @@ export type NowCard = { id: string; kind: string; name: string; category: string
 /** The card for a player OmniDeck didn't launch (a phone via KDE Connect, a desktop player). */
 const playerCard = (media: MediaInfo): NowCard => ({ id: "media", kind: "media", name: media.player || "Media", category: "music", media });
 
-/** The corner cards: one per launch entry, a media app's card with its song, plus one for media
- * we didn't launch. That one only while it plays, so a paused player leaves no card lingering. */
+/** The corner cards: one per launch entry, a media app's card with its own song (never another
+ * app's), plus one for media we didn't launch. That one only while it plays, so a paused player leaves no card lingering. */
 export function nowPlayingCards(list: Omit<NowCard, "media">[], media: MediaInfo | null): NowCard[] {
   const out: NowCard[] = [];
   let mediaShown = false;
   for (const e of list) {
     const isMedia = e.category === "music" || e.category === "video";
-    if (isMedia && media) mediaShown = true;
-    out.push({ ...e, media: isMedia ? media : null });
+    const own = isMedia && media?.apps.includes(e.id) ? media : null;
+    if (own) mediaShown = true;
+    out.push({ ...e, media: own });
   }
   if (media?.status === "Playing" && !mediaShown) out.push(playerCard(media));
   return out.slice(0, 3);
@@ -30,7 +31,8 @@ export function nowPlayingCards(list: Omit<NowCard, "media">[], media: MediaInfo
 
 /** The card the pad overlay controls. Closed (`opened` null): the one it would open on, also a
  * paused player, or the pad could never resume it. Open: always the card it was opened on, and
- * its transport stays when playback stops, so a button never changes under the user's thumb.
+ * its transport stays when playback stops or another player takes over, so a button never changes
+ * under the user's thumb, and pressing it twice pauses and resumes the same music.
  * Null then means that the app has exited. */
 export function overlayCard(cards: NowCard[], media: MediaInfo | null, opened: NowCard | null): NowCard | null {
   // Music that plays comes first: with a game launched over it, the game's card is first in the
@@ -38,7 +40,7 @@ export function overlayCard(cards: NowCard[], media: MediaInfo | null, opened: N
   // reach (FE-6). Up/down in the overlay goes to the other cards.
   if (!opened) return cards.find((c) => c.media?.status === "Playing") ?? cards[0] ?? (media ? playerCard(media) : null);
   const stopped = opened.media && { ...opened.media, status: "Stopped" };
-  if (opened.kind === "media") return { ...opened, media: media ?? stopped };
+  if (opened.kind === "media") return { ...opened, media: media?.bus === opened.media?.bus ? media : stopped };
   const card = cards.find((c) => c.id === opened.id);
   return card ? { ...card, media: card.media ?? stopped } : null;
 }
@@ -69,7 +71,7 @@ export function cardActions(
 ): NpAction[] {
   const after = o.after ?? (() => {});
   // no re-poll needed: the player's PropertiesChanged fires a `media-changed` event
-  const ctl = (action: string) => api.mediaControl(action).catch((e) => o.onerror("Media control failed", e));
+  const ctl = (action: string) => api.mediaControl(action, c.media!.bus).catch((e) => o.onerror("Media control failed", e));
   const a: NpAction[] = [];
   if (c.media) {
     a.push({ kind: "media", icon: "previous", label: "Previous", title: "Previous", aria: "Previous track", run: () => ctl("previous") });

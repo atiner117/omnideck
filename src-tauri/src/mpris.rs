@@ -32,6 +32,11 @@ pub struct MediaInfo {
     pub title: String,
     pub artist: String,
     pub player: String,
+    /// The player's name on the bus, for `media_control`: the buttons of a card reach its own player.
+    pub bus: String,
+    /// Launch ids of the app it belongs to: none if OmniDeck did not open it, several if they share
+    /// one browser and it cannot be told which page plays.
+    pub apps: Vec<String>,
 }
 
 struct PlayerState {
@@ -41,6 +46,7 @@ struct PlayerState {
     title: String,
     artist: String,
     last_change: Instant, // recency decides which player the Now Playing card shows
+    pid: Option<u32>,     // the process behind the bus name
 }
 
 static STATE: OnceLock<Mutex<HashMap<String, PlayerState>>> = OnceLock::new();
@@ -106,9 +112,9 @@ fn title_artist(md: &HashMap<String, OwnedVariant>) -> (String, String) {
 /// else most recently active overall. None when there's no player or it has no metadata
 /// (matches the old playerctl behavior of returning nothing for a title-less player).
 fn best_info(players: &HashMap<String, PlayerState>) -> Option<MediaInfo> {
-    let p = players
-        .values()
-        .max_by_key(|p| (p.status == "Playing", p.last_change))?;
+    let (bus, p) = players
+        .iter()
+        .max_by_key(|(_, p)| (p.status == "Playing", p.last_change))?;
     if p.title.is_empty() && p.artist.is_empty() {
         return None;
     }
@@ -117,7 +123,21 @@ fn best_info(players: &HashMap<String, PlayerState>) -> Option<MediaInfo> {
         title: p.title.clone(),
         artist: p.artist.clone(),
         player: p.identity.clone(),
+        bus: bus.clone(),
+        apps: Vec::new(),
     })
+}
+
+/// `best_info` with the app it belongs to: two music apps each showed the song of whichever played.
+fn current() -> Option<MediaInfo> {
+    let (mut info, pid) = {
+        let players = crate::sync::lock_or_recover(state(), "mpris.players");
+        let info = best_info(&players)?;
+        let pid = players.get(&info.bus).and_then(|p| p.pid);
+        (info, pid)
+    };
+    info.apps = crate::switcher::launch_ids_of(pid); // asks X11, so not under the lock
+    Some(info)
 }
 
 /// True while any MPRIS player reports `Playing` — the screensaver idle detector
@@ -132,17 +152,16 @@ pub fn any_playing() -> bool {
 
 /// Snapshot for the `media_now_playing` command (frontend's initial fetch).
 pub fn now_playing() -> Option<MediaInfo> {
-    let players = crate::sync::lock_or_recover(state(), "mpris.players");
-    best_info(&players)
+    current()
 }
 
 fn emit_current(app: &tauri::AppHandle) {
-    let info = best_info(&crate::sync::lock_or_recover(state(), "mpris.players"));
-    let _ = app.emit("media-changed", info);
+    let _ = app.emit("media-changed", current());
 }
 
-/// Control the tracked player. Errs when no session bus / no player — the UI toasts it.
-pub async fn control(action: &str) -> Result<(), String> {
+/// Control the player with the bus name `bus`, or the tracked one. Errs when no session bus / no
+/// player — the UI toasts it.
+pub async fn control(action: &str, bus: Option<&str>) -> Result<(), String> {
     // ONE list owns both validation and dispatch: parse the verb up front (fail fast,
     // before any D-Bus work), then match the enum exhaustively below. Keeping two string
     // lists in sync was a footgun — a verb added to the guard but not the dispatch would
@@ -163,6 +182,7 @@ pub async fn control(action: &str) -> Result<(), String> {
     let conn = current_conn().ok_or("media controls temporarily unavailable (reconnecting to D-Bus)")?;
     let name = crate::sync::lock_or_recover(state(), "mpris.players")
         .iter()
+        .filter(|(name, _)| bus.is_none_or(|b| b == *name))
         .max_by_key(|(_, p)| (p.status == "Playing", p.last_change))
         .map(|(name, _)| name.clone())
         .ok_or("no media player is running")?;
@@ -227,7 +247,11 @@ async fn fetch_player(conn: &zbus::Connection, name: &str, owner: String) -> Opt
         Ok(id) if !id.is_empty() => id,
         _ => name.trim_start_matches(MPRIS_PREFIX).to_string(),
     };
-    Some(PlayerState { owner, identity, status, title, artist, last_change: Instant::now() })
+    let pid = match (zbus::fdo::DBusProxy::new(conn).await, zbus::names::BusName::try_from(owner.as_str())) {
+        (Ok(dbus), Ok(bus)) => dbus.get_connection_unix_process_id(bus).await.ok(),
+        _ => None,
+    };
+    Some(PlayerState { owner, identity, status, title, artist, last_change: Instant::now(), pid })
 }
 
 /// One-shot snapshot for the `omnideck media` debug CLI: list every MPRIS player on the
@@ -486,6 +510,7 @@ mod tests {
                 title: "Newer But Paused".into(),
                 artist: String::new(),
                 last_change: Instant::now(),
+                pid: None,
             },
         );
         players.insert(
@@ -497,9 +522,12 @@ mod tests {
                 title: "Older But Playing".into(),
                 artist: String::new(),
                 last_change: old,
+                pid: None,
             },
         );
-        assert_eq!(best_info(&players).unwrap().title, "Older But Playing");
+        let best = best_info(&players).unwrap();
+        assert_eq!(best.title, "Older But Playing");
+        assert_eq!(best.bus, "org.mpris.MediaPlayer2.playing");
     }
 
     #[test]
@@ -514,6 +542,7 @@ mod tests {
                 title: String::new(),
                 artist: String::new(),
                 last_change: Instant::now(),
+                pid: None,
             },
         );
         assert!(best_info(&players).is_none());
