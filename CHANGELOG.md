@@ -683,7 +683,8 @@ All notable changes to OmniDeck are documented here. Format follows
   was ended at once by the signal OmniDeck sent, without hearing of it. Its window is now asked
   to close first, and only what is still there after 5 seconds is ended. That includes the game
   of a Lutris or Heroic that is open as an app, when the launcher's own card is closed, and a
-  Windows game that Lutris runs in a session of its own, which the signal did not reach.
+  Windows game that Lutris runs in a session of its own, which the signal did not reach. A game
+  there whose window cannot be asked is ended with its launcher, and no longer runs on unseen.
 - **A browser closed while paused behind Home quits cleanly**: it got the signal to quit twice.
   Chromium saves on the first and dies on the second, and in half of the cases the second won.
 - **The controller no longer types into games**: in `games` tiles and imported games, which read
