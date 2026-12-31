@@ -2,10 +2,12 @@
   import { onMount, untrack } from "svelte";
   import * as api from "$lib/backend";
   import { padWake } from "$lib/saver";
-  import type { App, Game, Config, Capability, MediaInfo, Settings, LiveApp } from "$lib/backend";
+  import { pad, followPad } from "$lib/pad.svelte";
+  import { hintIcon } from "$lib/padHints";
+  import type { App, Game, Config, Capability, MediaInfo, MediaItem, Settings, LiveApp } from "$lib/backend";
   import { clamp, railWindow } from "$lib/nav";
   import { mintLaunchId, baseId } from "$lib/launchId";
-  import { HeldKeys } from "$lib/heldKeys";
+  import { HeldKeys, waited } from "$lib/heldKeys";
   import { artUrl } from "$lib/art";
   import { cardActions, nowPlayingCards, overlayCard, type NowCard, type NpAction } from "$lib/npActions";
   import Modal from "$lib/Modal.svelte";
@@ -17,15 +19,19 @@
   import Waves from "$lib/Waves.svelte";
   import MediaModal from "$lib/MediaModal.svelte";
   import { MediaNav } from "$lib/medianav.svelte";
+  import { rowStartSecs, showLabel } from "$lib/mediarow";
   import { takeScan } from "$lib/rescan";
   import SearchModal from "$lib/SearchModal.svelte";
   import DeckSwitcher from "$lib/DeckSwitcher.svelte";
+  import { cardKey } from "$lib/backend";
   import CatalogModal from "$lib/CatalogModal.svelte";
   import LauncherForm from "$lib/LauncherForm.svelte";
+  import { canEnhance, enhancementLabel, nextEnhancement } from "$lib/enhance";
   import { initSfx, blip, sfxMove, sfxEnter } from "$lib/sfx";
   import OverscanCalibration from "$lib/components/OverscanCalibration.svelte";
   import { ambientApply, ambientStop } from "$lib/ambient";
   import { OSK_ROWS, OSK_FLAT, OSK_COLS } from "$lib/osk";
+  import { drawKeyboard } from "$lib/keyboardPicture";
   import { splitArgv } from "$lib/argv";
   import { gameSourceLabel, type Tile } from "$lib/tiles";
   import { SETTING_DEFS, ACCENTS, normalizeNum, wavesConcealed, type SettingDef, type CycleDef, type NumDef, type TextDef } from "$lib/settings-defs";
@@ -134,6 +140,17 @@
   // user-facing error channel (separate from the transient `status` launch toast)
   let toastErr = $state("");
   let toastErrTimer: ReturnType<typeof setTimeout> | undefined;
+  // The app covers this within a second or two, so it waits until the user is back on Home:
+  // 7 s from the first press or Guide tap that reaches us, not from the launch.
+  let launchNote = $state("");
+  let noteCount = 0; // the same words can come twice; an old timer must not clear the new note
+  let noteSeen = false;
+  function seeNote() {
+    if (!launchNote || noteSeen) return;
+    noteSeen = true;
+    const mine = noteCount;
+    later(() => { if (mine === noteCount) launchNote = ""; }, 7000);
+  }
   function reportError(ctx: string, e: unknown) {
     console.warn(`[omnideck] ${ctx}:`, e);
     toastErr = ctx;
@@ -279,7 +296,7 @@
       ),
   );
   function catOf(a: App): string {
-    if (a.category) return a.category;
+    if (a.category && Object.hasOwn(CATORDER, a.category)) return a.category; // a misspelled one would hide the tile
     const m = catalog.find((c) => c.id === a.id);
     if (m?.category) return m.category;
     if (a.id === "steam-bpm" || a.id === "heroic") return "games";
@@ -649,23 +666,37 @@
   const mediaNav = new MediaNav({
     onerror: reportError,
     holdstop: holdStop,
-    onplay: (id, name, startSecs) => {
-      status = startSecs ? `▶ ${name} (resuming)…` : `▶ ${name}…`;
-      // The backend mints the per-LAUNCH key (media-<id>#<seq>) — keying the card on the
-      // item id let a replay of the same item share a key, and the first instance's exit
-      // then cleared the card of the one still playing.
-      api.mediaPlay(id, name, startSecs)
-        .then((key) => { nowList = [{ id: key, kind: "app", name, category: "video" }, ...nowList.filter((e) => e.id !== key)].slice(0, 3); })
-        .catch((e) => reportError("Playback failed", e));
-      later(() => (status = ""), 3500);
-    },
+    onplay: playMedia,
   });
+  function playMedia(id: string, name: string, startSecs?: number) {
+    lastFilm = ++starts;
+    status = startSecs ? `▶ ${name} (resuming)…` : `▶ ${name}…`;
+    // The backend mints the per-LAUNCH key (media-<id>#<seq>) — keying the card on the
+    // item id let a replay of the same item share a key, and the first instance's exit
+    // then cleared the card of the one still playing.
+    api.mediaPlay(id, name, startSecs)
+      .then((key) => { nowList = [{ id: key, kind: "app", name, category: "video" }, ...nowList.filter((e) => e.id !== key)].slice(0, 3); })
+      .catch((e) => reportError("Playback failed", e));
+    later(() => (status = ""), 3500);
+  }
+
+  // The episode after the one that was just watched to its end: offered, never started by itself.
+  let nextUp = $state<MediaItem | null>(null);
+  // Whoever started something else since has moved on, and would find the question behind it an
+  // evening later.
+  let starts = 0, lastFilm = 0;
+  function playNext() {
+    const n = nextUp;
+    nextUp = null;
+    if (n) playMedia(n.id, n.name, rowStartSecs(n, false));
+  }
 
   // Guide hold opens the overview; tap toggles Home / last owned foreground app.
   // Home is position 0, followed by live cards in the backend's most-recent-first order.
   let deckOpen = $state(false);
   let deckApps = $state<LiveApp[]>([]);
   let deckFocus = $state(0);
+  let deckOnClose = $state(false); // Down from a card: its Close is selected
   let deckBusy = false;
   // An app's launcher icon/emoji for its card, matched by launch id then name (games show 🎮).
   function deckIcon(a: LiveApp): string {
@@ -689,6 +720,7 @@
     try {
       deckApps = await api.deckOpen(); // backend owns MRU ordering; do not sort by card index
       deckFocus = deckApps.length ? 1 : 0;
+      deckOnClose = false;
       // Show Home even with no live cards. B/Guide dismisses via deck_cancel, which also
       // recovers stopped leaderless survivors that no longer have a card.
       deckOpen = true;
@@ -709,14 +741,16 @@
     } catch (e) { reportError("Couldn't dismiss overview", e); }
     finally { deckBusy = false; }
   }
-  function deckMove(d: number) { deckFocus = clamp(deckFocus + d, 0, deckApps.length); }
+  function deckMove(d: number) { deckFocus = clamp(deckFocus + d, 0, deckApps.length); deckOnClose = false; }
+  /** Down goes to the card's Close, up back to the card. Home has none. */
+  function deckRow(d: number) { deckOnClose = d > 0 && deckFocus > 0; }
   async function deckSelect(index = deckFocus) {
     if (!deckOpen || deckBusy) return;
     const a = index === 0 ? null : deckApps[index - 1];
     if (index > 0 && !a) return;
     deckBusy = true;
     try {
-      if (a) await api.deckShow(a.group);
+      if (a) await api.deckShow(a.group, a.window);
       else { await api.deckHome(); goHome(); }
       deckOpen = false;
     } catch (e) { reportError(a ? "Couldn't open app" : "Couldn't go Home", e); }
@@ -727,9 +761,10 @@
     if (!deckOpen || deckBusy || !a) return; // Home cannot be closed
     deckBusy = true;
     try {
-      await api.deckClose(a.group);
-      deckApps = deckApps.filter((x) => x.group !== a.group);
+      await api.deckClose(a.group, a.window);
+      deckApps = deckApps.filter((x) => cardKey(x) !== cardKey(a));
       deckFocus = clamp(index, 0, deckApps.length);
+      deckOnClose = false; // or the next press would close the app that took its place
     } catch (e) {
       // Keep the card on failure: silently dropping it would claim a close that never happened.
       reportError("Couldn't close app", e);
@@ -756,8 +791,8 @@
   async function launchTile(t: Tile) {
     if (t.kind === "app" && t.app.id === "media-library") { mediaNav.openLibrary(); return; }
     if (launchBusy) return;
-    launchBusy = true;
-    later(() => (launchBusy = false), 1500);
+    starts++; launchBusy = true;
+    const settled = new Promise<void>((r) => later(r, 1500));
     const name = t.kind === "game" ? t.game.name : t.app.name;
     // A UNIQUE per-launch id (not the tile id) — see $lib/launchId for the format contract.
     // The backend passes this straight back as the exit key; the tile id stays the
@@ -770,7 +805,11 @@
         if (t.game.launch.kind === "steam") await api.launchGame(t.game.appid, name, id);
         else await api.launchLibraryGame(t.game.id, name, id);
       }
-      else { status = `▶ ${name}…`; await api.launchCommand(t.app.exec, name, id); recordRecentApp(t.app.id); }
+      else {
+        status = `▶ ${name}…`;
+        await api.launchCommand(t.app.exec, name, id);
+        recordRecentApp(t.app.id);
+      }
       nowList = [{ id, kind: t.kind, name, category }, ...nowList.filter((e) => e.id !== id)].slice(0, 3);
     } catch (e) {
       // A toast that goes away, in the error colour: the status line kept "launch error: ..." on
@@ -778,6 +817,10 @@
       status = "";
       reportError(`Couldn't start ${name}: ${String(e).slice(0, 140)}`, e);
       return;
+    } finally {
+      // Not before the backend is done: it waits for a game that is still closing, and a second
+      // press meanwhile started it twice.
+      settled.then(() => (launchBusy = false));
     }
     later(() => (status = ""), 3500);
   }
@@ -793,15 +836,34 @@
   let helpOpen = $state(false); // controls reference (the old footer hint wall)
   let infoTile = $state<Tile | null>(null);
   // Pad focus across the sheet's buttons (pad audit D4: they were mouse-only, and Steam
-  // properties is the main reason to open info on a game). 0 = Launch, 1 = Steam properties.
+  // properties is the main reason to open info on a game). 0 = Launch, 1 = Steam properties
+  // (Steam games) or the streaming enhancement (web apps).
   let infoFocus = $state(0);
   // Steam properties exists only for Steam games (Lutris/Heroic imports have no appid in Steam).
   const infoIsSteam = $derived(infoTile?.kind === "game" && infoTile.game.source === "steam");
+  const infoCanEnhance = $derived(infoTile?.kind === "app" && canEnhance(infoTile.app, infoTile.cat));
+  const infoEnhancement = $derived(apps.find((a) => a.id === infoTile?.id)?.enhancement ?? "off");
+  function cycleEnhancement() {
+    const id = infoTile?.id;
+    if (!id) return;
+    const mode = nextEnhancement(infoEnhancement);
+    saveApps(apps.map((a) => (a.id === id ? { ...a, enhancement: mode } : a)), () => api.setEnhancement(id, mode));
+  }
+  // Would the choice do anything on this display and machine? Said here, before the launch.
+  let infoBlocker = $state<string | null>(null);
+  $effect(() => {
+    if (!infoOpen || !infoCanEnhance || infoEnhancement === "off") return;
+    let current = true;
+    api.enhancementBlocker(infoEnhancement)
+      .then((why) => { if (current) infoBlocker = why; })
+      .catch((e) => console.debug("[omnideck] enhancementBlocker failed", e));
+    return () => { current = false; };
+  });
   // Any app tile in the config can be removed from here (FE-16): a custom launcher with a typo
   // used to stay until config.toml was edited by hand, since the catalog lists built-ins only.
   // Not the Media Library tile, which comes from the server settings, not from the apps list.
   const infoCanRemove = $derived(infoTile?.kind === "app" && apps.some((a) => a.id === infoTile?.id));
-  const infoButtons = $derived(infoIsSteam || infoCanRemove ? 2 : 1);
+  const infoButtons = $derived(1 + [infoIsSteam, infoCanEnhance, infoCanRemove].filter(Boolean).length);
   function showInfo() { holdStop(); if (catId === "settings") return; const t = items[focus]; if (t) { infoTile = t; infoFocus = 0; infoOpen = true; } }
   function infoMove(d: number) { infoFocus = clamp(infoFocus + d, 0, infoButtons - 1); }
   function infoLaunch() { const t = infoTile; infoOpen = false; if (t) launchTile(t); }
@@ -817,7 +879,8 @@
   function infoActivate() {
     holdStop();
     if (infoFocus === 1 && infoIsSteam) infoProperties();
-    else if (infoFocus === 1 && infoCanRemove) infoRemove();
+    else if (infoFocus === 1 && infoCanEnhance) cycleEnhancement();
+    else if (infoFocus > 0 && infoCanRemove) infoRemove(); // the last button
     else infoLaunch();
   }
   function appSource(a: App): string {
@@ -1078,13 +1141,15 @@
       pad: () => {},
     },
     {
-      // Overview: Home (0) + MRU app cards. Arrows select; Enter/A opens;
-      // Delete/Select closes an app only; Esc/B/Guide dismisses to prior foreground.
+      // Overview: Home (0) + MRU app cards. Left/right select; Enter/A opens; Down, then Enter/A
+      // closes, as Delete/Select does at once; Esc/B/Guide dismisses to prior foreground.
       open: () => deckOpen,
       key: (e) => {
-        if (["ArrowLeft", "ArrowRight", "Enter", "Delete", "Backspace", "Escape"].includes(e.key)) e.preventDefault();
+        if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Enter", "Delete", "Backspace", "Escape"].includes(e.key)) e.preventDefault();
         if (e.key === "ArrowLeft") deckMove(-1);
         else if (e.key === "ArrowRight") deckMove(1);
+        else if (e.key === "ArrowUp") deckRow(-1);
+        else if (e.key === "ArrowDown") deckRow(1);
         else if (e.key === "Enter" || e.key === "Delete" || e.key === "Backspace") {
           // The card of the focused button: Tab moves the focus without moving the selection, so
           // the selection alone opened or closed the card Tab had left (XF-11). Enter on a
@@ -1093,18 +1158,21 @@
           const close = el?.closest<HTMLElement>("[data-deck-close]");
           const open = el?.closest<HTMLElement>("[data-deck]");
           const card = close ? Number(close.dataset.deckClose) : open ? Number(open.dataset.deck) : deckFocus;
-          if (e.key === "Enter" && !close) deckSelect(card); else deckKill(card);
+          if (e.key === "Enter" && !close && (open || !deckOnClose)) deckSelect(card); else deckKill(card);
         }
         else if (e.key === "Escape") closeDeck();
       },
       pad: (c) => {
         if (c === "DPadLeft") holdStart(c, () => deckMove(-1));
         else if (c === "DPadRight") holdStart(c, () => deckMove(1));
-        else if (c === "South" || c === "West") deckSelect();
+        else if (c === "DPadDown") deckRow(1);
+        else if (c === "DPadUp") deckRow(-1);
+        else if (c === "South" || c === "West") { if (deckOnClose) deckKill(); else deckSelect(); }
         else if (c === "Select") deckKill();
         else if (c === "East" || c === "Start") closeDeck();
       },
-      stickX: (d) => deckMove(d), // horizontal card row — vertical stick is meaningless here
+      stickX: (d) => deckMove(d), // the card row
+      stickY: (d) => deckRow(d), // a card and its Close
     },
     {
       // Now Playing transport (bcfeb03): L/R across the actions, A/Enter activates, B/Esc
@@ -1146,7 +1214,7 @@
       },
     },
     {
-      // Tile info sheet — arrows pick Launch / Steam properties, A/Enter runs it, B/Esc/I close
+      // Tile info sheet — arrows pick Launch / the second button, A/Enter runs it, B/Esc/I close
       open: () => infoOpen,
       key: (e) => {
         if (e.key === "ArrowLeft" || e.key === "ArrowUp") infoMove(-1);
@@ -1182,6 +1250,13 @@
         else if (c === "South") launcherForm?.padActivate();
       },
       stickY: (d) => launcherForm?.padMove(d),
+      allowHelp: true,
+    },
+    {
+      // Next episode
+      open: () => !!nextUp,
+      key: (e) => { if (e.key === "Enter") playNext(); else if (e.key === "Escape") nextUp = null; },
+      pad: (c) => { if (c === "South") playNext(); else if (c === "East") nextUp = null; },
       allowHelp: true,
     },
     {
@@ -1291,6 +1366,7 @@
   const keysElsewhere = () => held.clear();
 
   function onKey(e: KeyboardEvent) {
+    seeNote();
     // F5 retries a failed boot from anywhere (the panel's keyboard twin) — cheap and global,
     // independent of the XMB nav state.
     if (e.key === "F5" && Object.keys(bootErrors).length) { e.preventDefault(); retryBoot(); return; }
@@ -1319,6 +1395,7 @@
     // Allow hold-to-repeat for arrows (throttled by navGate); ignore auto-repeat for
     // action keys so holding Enter can't launch a dozen times.
     if (repeat && !arrow) return;
+    if (repeat && waited(e)) return; // a repeat that piled up behind a slow paint (see $lib/heldKeys)
     if (arrow && !navGate(repeat)) return;
     const ov = topOverlay();
     // "?" opens Help even on top of the list modals (which type their own charsets and never
@@ -1476,17 +1553,20 @@
       // dismissal remains explicit and can restore a leaderless stopped survivor if needed.
       // The selection stays on the same app (FE-5), not on whatever card took its slot.
       if (deckOpen) api.deckList().then((a) => {
-        const sel = deckFocus > 0 ? deckApps[deckFocus - 1]?.group : undefined;
-        const i = sel === undefined ? -1 : a.findIndex((x) => x.group === sel);
+        const sel = deckFocus > 0 && deckApps[deckFocus - 1] ? cardKey(deckApps[deckFocus - 1]) : undefined;
+        const i = sel === undefined ? -1 : a.findIndex((x) => cardKey(x) === sel);
         deckApps = a;
         deckFocus = i >= 0 ? i + 1 : clamp(deckFocus, 0, a.length);
+        if (i < 0) deckOnClose = false; // the selected app is gone: never on to the next one's Close
       }).catch(() => {});
     }).then((u) => off.push(u));
+    api.onLaunchNote((e) => { launchNote = e.payload; noteCount++; noteSeen = false; }).then((u) => off.push(u));
     // A tap dismisses an open overview, otherwise toggles Home / last owned app.
     api.onGuideTap(() => {
       if (overviewCovered()) deckOpen = false;
       if (deckOpen) closeDeck();
       else if (!deckBusy) api.switchApp().then((target) => {
+        if (target !== "app") seeNote();
         if (target === "home") goHome();
         // Nothing to go back to is a normal press on Home, not an error. Don't cover a launch toast.
         else if (target === "nothing") { if (!status) { status = "No app is open"; later(() => (status = ""), 2500); } }
@@ -1494,6 +1574,12 @@
       }).catch((e) => reportError("Couldn't switch app", e));
     }).then((u) => off.push(u));
     api.onGuideHold(() => { if (overviewCovered()) deckOpen = false; openDeck(); }).then((u) => off.push(u));
+    // The on-screen keyboard over an app: only its pictures come from here (keyboard.rs).
+    api.onKeyboardDraw((e) => {
+      const look = { accent, font: getComputedStyle(document.querySelector("main")!).fontFamily };
+      const draw = (lit: boolean) => drawKeyboard(e.payload, lit, look, pad.hints);
+      api.keyboardPictures(e.payload.layer, draw(false), draw(true)).catch((err) => console.warn("[omnideck] keyboard", err));
+    }).then((u) => off.push(u));
     // MPRIS Now Playing is event-driven (backend zbus watcher). One initial fetch covers the
     // window between mount and the listener attaching; after that, `media-changed` pushes
     // every track/status change in ms (works for native players + browser PWAs).
@@ -1503,6 +1589,9 @@
     };
     api.mediaNowPlaying().then(applyMedia).catch((e) => console.debug("[omnideck] media fetch failed", e));
     api.onMediaChanged((e) => applyMedia(e.payload)).then((u) => off.push(u));
+    // Not over something the user opened meanwhile, nor behind something they started.
+    api.onMediaNext((e) => { if (!topOverlay() && starts === lastFilm) { holdStop(); nextUp = e.payload; } }).then((u) => off.push(u));
+    followPad().then((u) => off.push(u));
     api.onGamepad((e) => {
       const p = e.payload;
       // A press on a blanked screen only wakes it; it must not launch the tile underneath.
@@ -1522,6 +1611,7 @@
       }
       if (p.kind === "disconnected") { holdStop(); return; } // no release follows: a held direction would repeat forever
       if (p.kind === "button_pressed") {
+        seeNote();
         const ov = topOverlay();
         if (ov) { ov.pad(p.code); return; }
         if (p.code === "North") { toggleCatalog(); return; }
@@ -1619,6 +1709,11 @@
   });
 </script>
 
+{#snippet face(hint: string)}
+  {@const icon = hintIcon(hint)}
+  {#if icon}<Icon name={icon} />{:else}<span class="letter">{hint}</span>{/if}
+{/snippet}
+
 <main class:overscan={overscanPct > 0} style="--accent:{accent}; --scale:{scaleNum}; --overscan:{overscanPct}; --bg-blur:{cfg?.settings?.bg_blur ?? 0}px; --bg-bright:{cfg?.settings?.bg_brightness ?? 0.82}; background-color:{pageBg}">
 
   {#if baseImageShown}<div class="xbg base has" style="background-image:url({bgImageUrl})"></div>{/if}
@@ -1633,7 +1728,7 @@
     <div class="brand"><Icon name="mark" size="1.55em" />OMNIDECK</div>
     <div class="meta">
       <button class="badge gear" onclick={openSearch} title="Search (/)" aria-label="Search"><Icon name="search" /></button>
-      <button class="badge gear" onclick={toggleCatalog} title="Add apps (A / Triangle)" aria-label="Add apps"><Icon name="plus" /></button>
+      <button class="badge gear" onclick={toggleCatalog} title="Add apps (A key / {pad.hints.north})" aria-label="Add apps"><Icon name="plus" /></button>
       <button class="badge gear" onclick={gotoSettings} title="Settings (P)" aria-label="Settings"><Icon name="settings" /></button>
       <button class="badge gear" onclick={openPower} title="Power" aria-label="Power menu"><Icon name="power" /></button>
       <button class="clock" title="Toggle frame diagnostics (F3)" aria-pressed={diagnostics} onclick={() => diagnostics = !diagnostics}>{clock}</button>
@@ -1688,9 +1783,9 @@
         </div>
       {:else if !items.length}
         <div class="xempty">
-          {#if catId === "dashboard"}Nothing pinned — press <b>□ / F</b> on a tile to add it here.
+          {#if catId === "dashboard"}Nothing pinned — press <b>{pad.hints.west} / F</b> on a tile to add it here.
           {:else if catId === "games"}No games found.
-          {:else}Empty — press <b>△ / A</b> to add apps & media.{/if}
+          {:else}Empty — press <b>{pad.hints.north} / A key</b> to add apps & media.{/if}
         </div>
       {:else if layout === "list"}
         <ListView {items} {focus} {art} {appIcons} {iconBg} {favorites}
@@ -1782,8 +1877,8 @@
   {/if}
 
   {#if deckOpen}
-    <DeckSwitcher apps={deckApps} focus={deckFocus} iconFor={deckIcon}
-      onfocus={(i) => (deckFocus = i)} onselect={deckSelect} onkill={deckKill} onclose={closeDeck} />
+    <DeckSwitcher apps={deckApps} focus={deckFocus} onClose={deckOnClose} iconFor={deckIcon}
+      onfocus={(i, onClose = false) => { deckFocus = i; deckOnClose = onClose; }} onselect={deckSelect} onkill={deckKill} onclose={closeDeck} />
   {/if}
 
   {#if npOpen}
@@ -1802,7 +1897,7 @@
             onclick={() => { npSel = a.label; a.run(); }} onmouseenter={() => (npSel = a.label)}><Icon name={a.icon} /></button>
         {/each}
       </div>
-      <p class="np-t-hint">{#if npActions.length}{npActions[npFocus]?.label ?? ""} · A activate · {/if}{#if nowCards.length > 1}↑↓ other card · {/if}B close</p>
+      <p class="np-t-hint">{#if npActions.length}{npActions[npFocus]?.label ?? ""} · {pad.hints.south} activate · {/if}{#if nowCards.length > 1}↑↓ other card · {/if}{pad.hints.east} close</p>
     </section>
   {/if}
 
@@ -1829,9 +1924,9 @@
           {/if}
         </div>
         {#if steam}
-          <p class="phint">Steam properties opens Steam (for launch options / verify). ←→ select · ✕ choose · ◯ close</p>
+          <p class="phint">Steam properties opens Steam (for launch options / verify). ←→ select · {pad.hints.south} choose · {pad.hints.east} close</p>
         {:else}
-          <p class="phint">✕ launch · ◯ close</p>
+          <p class="phint">{pad.hints.south} launch · {pad.hints.east} close</p>
         {/if}
       {:else}
         <h2 id="dlg-info">{infoTile.app.name}</h2>
@@ -1841,11 +1936,21 @@
         </dl>
         <div class="confirm-btns">
           <button class="cbtn danger" class:padfocus={infoFocus === 0} onmouseenter={() => (infoFocus = 0)} onclick={infoLaunch}>▶ Launch</button>
+          {#if infoCanEnhance}
+            <button class="cbtn" class:padfocus={infoFocus === 1} onmouseenter={() => (infoFocus = 1)} onclick={cycleEnhancement}>Enhancement: {enhancementLabel(infoEnhancement)}</button>
+          {/if}
           {#if infoCanRemove}
-            <button class="cbtn" class:padfocus={infoFocus === 1} onmouseenter={() => (infoFocus = 1)} onclick={infoRemove}>Remove</button>
+            <button class="cbtn" class:padfocus={infoFocus === infoButtons - 1} onmouseenter={() => (infoFocus = infoButtons - 1)} onclick={infoRemove}>Remove</button>
           {/if}
         </div>
-        <p class="phint">{infoCanRemove ? "←→ select · ✕ choose" : "✕ launch"} · ◯ close</p>
+        {#if infoCanEnhance}
+          {#if infoEnhancement !== "off" && infoBlocker}
+            <p class="phint">Opens without enhancement for now: {infoBlocker}.</p>
+          {:else if infoEnhancement !== "off"}
+            <p class="phint">Upscales a 1080p window to your display. Uses its own browser profile, so the first launch needs a new sign-in.</p>
+          {/if}
+        {/if}
+        <p class="phint">{infoButtons > 1 ? "←→ select · " : ""}{pad.hints.south} {infoButtons > 1 ? "choose" : "launch"} · {pad.hints.east} close</p>
       {/if}
     </Modal>
   {/if}
@@ -1861,7 +1966,19 @@
           </button>
         {/each}
       </div>
-      <p class="phint">↑↓ select · Enter/✕ choose · Esc/◯ close</p>
+      <p class="phint">↑↓ select · Enter/{pad.hints.south} choose · Esc/{pad.hints.east} close</p>
+    </Modal>
+  {/if}
+
+  {#if nextUp}
+    <Modal labelledby="dlg-next" backdropLabel="Not now" showClose={false} onclose={() => (nextUp = null)}>
+      <h2 id="dlg-next">Next episode</h2>
+      <p class="wlead"><b>{nextUp.name}</b>{#if showLabel(nextUp)}<br />{showLabel(nextUp)}{/if}</p>
+      <div class="confirm-btns">
+        <button class="cbtn" onclick={() => (nextUp = null)}>Not now</button>
+        <button class="cbtn danger" onclick={playNext}>Play</button>
+      </div>
+      <p class="phint">Enter/{pad.hints.south} play · Esc/{pad.hints.east} not now</p>
     </Modal>
   {/if}
 
@@ -1882,7 +1999,7 @@
         <button class="cbtn" onclick={cancelConfirm}>Cancel</button>
         <button class="cbtn danger" onclick={doConfirm}>{confirmAct.label}</button>
       </div>
-      <p class="phint">Enter/✕ confirm · Esc/◯ cancel</p>
+      <p class="phint">Enter/{pad.hints.south} confirm · Esc/{pad.hints.east} cancel</p>
       {/if}
     </Modal>
   {/if}
@@ -1904,7 +2021,7 @@
   <NowPlaying cards={nowCards} {inSession} onerror={reportError}
     ondismiss={(id) => (nowList = nowList.filter((x) => x.id !== id))} />
 
-  {#if status}<div class="toast">{status}</div>{/if}
+  {#if status || launchNote}<div class="toast">{status || launchNote}</div>{/if}
   {#if toastErr}<div class="toast err" role="alert" aria-live="assertive">⚠ {toastErr}</div>{/if}
 
   <!-- Durable boot-failure panel: persists (unlike the 5s toast) until the subsystem loads,
@@ -1916,7 +2033,7 @@
       <ul>
         {#each Object.entries(bootErrors) as [key, msg] (key)}<li>{msg}</li>{/each}
       </ul>
-      <button class="boot-retry" onclick={retryBoot}>Retry (Start / F5)</button>
+      <button class="boot-retry" onclick={retryBoot}>Retry ({pad.hints.start} / F5)</button>
     </div>
   {/if}
 
@@ -1928,10 +2045,10 @@
     {/if}
     <div class="fhints">
       {#if itemCount}
-        <button title="Enter" onclick={activate}><b><Icon name="cross" /></b>{catId === "settings" ? "Select" : "Open"}</button>
+        <button title="Enter" onclick={activate}><b>{@render face(pad.hints.south)}</b>{catId === "settings" ? "Select" : "Open"}</button>
         {#if catId !== "settings" && !diagnostics}
-          <button title="F" onclick={favCurrent}><b><Icon name="square" /></b>{isFav(items[focus].id) ? "Unfavorite" : "Favorite"}</button>
-          <button title="I" onclick={showInfo}><b class="shoulder">R1</b>Info</button>
+          <button title="F" onclick={favCurrent}><b>{@render face(pad.hints.west)}</b>{isFav(items[focus].id) ? "Unfavorite" : "Favorite"}</button>
+          <button title="I" onclick={showInfo}><b class="shoulder">{pad.hints.r1}</b>Info</button>
         {/if}
       {/if}
       <button title="F1" onclick={() => { holdStop(); helpOpen = true; }}><b>?</b>Controls</button>
@@ -2072,8 +2189,8 @@
   /* z-index 70: toasts are transient alerts and must clear every overlay — the deck (40/41),
      the Now Playing transport scrim (44/45), and the boot-error panel (60). At the old
      stacking (2) a media-control error fired behind the open transport's scrim. */
-  .toast { position: fixed; bottom: 7vh; left: 50%; transform: translateX(-50%); z-index: 70; background: var(--accent); color: #04121f; font-weight: 700; padding: 12px 28px; border-radius: 999px; box-shadow: 0 10px 40px color-mix(in srgb, var(--accent) 38%, transparent); font-size: clamp(14px, 1.6vw, 20px); }
-  .toast.err { background: var(--danger); color: #fff; bottom: calc(7vh + 58px); box-shadow: 0 10px 40px #c0392b66; }
+  .toast { position: fixed; bottom: 7vh; left: 50%; transform: translateX(-50%); z-index: 70; background: var(--accent); color: #04121f; font-weight: 700; padding: .6em 1.4em; border-radius: 999px; box-shadow: 0 10px 40px color-mix(in srgb, var(--accent) 38%, transparent); font-size: max(clamp(14px, 1.6vw, 20px), 1.04vw); /* keeps its size on a 4K TV */ }
+  .toast.err { background: var(--danger); color: #fff; bottom: calc(7vh + max(58px, 3.02vw)); box-shadow: 0 10px 40px #c0392b66; }
 
   /* Durable boot-failure panel (persists until retried, unlike the toasts above). */
   .boot-errors { position: fixed; top: 5vh; left: 50%; transform: translateX(-50%); z-index: 60;
@@ -2101,7 +2218,7 @@
      in $lib/LauncherForm.svelte. */
 
   /* wizard styles live in $lib/Wizard.svelte; .wlead stays — the confirm modal uses it too */
-  .wlead { margin: 0; color: #aab6c9; font-size: clamp(15px, 1.7vw, 21px); max-width: 34em; line-height: 1.5; }
+  .wlead { margin: 0; color: #aab6c9; font-size: calc(max(15px, min(1.94vh, 1.09vw)) * var(--scale, 1.6) / 1.6); max-width: 34em; line-height: 1.5; }
 
   footer { height: 9vh; min-height: 42px; font-size: max(13px, 2.15vh); color: var(--text-soft); gap: 1em; }
   .position, .fhints, .fhints button { display: flex; align-items: center; }
@@ -2111,6 +2228,7 @@
   .fhints { margin-left: auto; gap: 2vw; }
   .fhints button { padding: .25em 0; gap: .58em; border: 0; background: none; cursor: pointer; color: inherit; font: inherit; font-weight: 550; }
   .fhints b { display: grid; place-items: center; border: .085em solid; border-radius: 50%; width: 1.32em; height: 1.32em; }
+  .fhints .letter { font-size: .8em; font-weight: 700; line-height: 1; }
   .fhints .shoulder { font-size: .85em; width: 1.9em; border-radius: .45em; }
   .fhints button:hover, .clock:hover { color: var(--accent); }
   @media (max-aspect-ratio: 5/4) {

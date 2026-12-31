@@ -79,6 +79,15 @@ pub fn spawn_and_forget(cmd: Command) -> std::io::Result<u32> {
     Ok(pid)
 }
 
+/// The arguments in a `/proc/<pid>/cmdline`. They are separated by NUL bytes, but Chromium
+/// (seen with Brave 2026-12) rewrites its own as ONE string with spaces; that is split at the
+/// spaces, which is enough to find a flag or an address in it.
+pub(crate) fn cmdline_args(cmdline: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let cmdline = cmdline.strip_suffix(b"\0").unwrap_or(cmdline);
+    let separator = if cmdline.contains(&0) { 0 } else { b' ' };
+    cmdline.split(move |b| *b == separator)
+}
+
 /// Run `work` until it ends by itself: after a panic it starts again, a second later. For what
 /// nothing else can replace while it is gone (the controller).
 pub fn keep_running(what: &str, mut work: impl FnMut()) {
@@ -163,6 +172,14 @@ mod tests {
     fn a_program_that_is_not_there_is_still_reported() {
         let e = spawn_lasting(Command::new("/nonexistent/omnideck-test")).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn cmdline_args_reads_chromiums_own_title_too() {
+        let args = |c: &'static [u8]| super::cmdline_args(c).collect::<Vec<_>>();
+        assert_eq!(args(b"brave\0--app=https://a.example/x y\0"), [&b"brave"[..], b"--app=https://a.example/x y"]);
+        assert_eq!(args(b"/opt/brave --kiosk --app=https://a.example\0"), [&b"/opt/brave"[..], b"--kiosk", b"--app=https://a.example"]);
+        assert_eq!(args(b"kodi\0"), [&b"kodi"[..]]);
     }
 
     #[test]

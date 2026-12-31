@@ -17,11 +17,13 @@ pub fn state_dir() -> Option<std::path::PathBuf> {
         .map(|p| p.join("omnideck"))
 }
 
-pub fn init() {
+/// `to_file` is for the app itself. A subcommand that started today's file would make
+/// `omnideck logs` show that instead of the crash before midnight, and rotate old files away.
+pub fn init(to_file: bool) {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
 
-    let state_dir = state_dir();
+    let state_dir = state_dir().filter(|_| to_file);
 
     // Best-effort: no writable state dir (weird sandbox, $HOME-less service) just means no
     // file log — never a reason to refuse to start.

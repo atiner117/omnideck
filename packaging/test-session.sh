@@ -26,7 +26,7 @@
 # (STEAM_GAME atom), suspend, SDDM login. Everything else regresses HERE first.
 #
 # Needs: gamescope, xdotool, imagemagick, cargo (test tools), /dev/uinput write access
-# (input group). Optional: tesseract for visual Home dashboard assertions. Steam note: the virtual pad is a real evdev device — a running desktop
+# (packaging/60-omnideck-uinput.rules). Optional: tesseract for visual Home dashboard assertions. Steam note: the virtual pad is a real evdev device — a running desktop
 # Steam may also see its Guide presses; close Steam for a clean run.
 #
 # The virtual pad is a real input device for the whole desktop. OmniDeck's own virtual keyboard
@@ -405,7 +405,7 @@ elif [ -w /dev/uinput ]; then
     bad "term-thaw: stub app never appeared"
   fi
 else
-  echo "  – skipped: no write access to /dev/uinput (add yourself to the 'input' group)"
+  echo "  – skipped: no write access to /dev/uinput (see packaging/60-omnideck-uinput.rules)"
 fi
 
 echo
