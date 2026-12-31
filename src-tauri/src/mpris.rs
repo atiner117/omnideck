@@ -20,7 +20,7 @@ use futures_util::StreamExt;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::Emitter;
 use zbus::OwnedVariant;
@@ -217,17 +217,72 @@ pub async fn pause_all() -> usize {
     paused
 }
 
-/// Fetch a player's full state once (on appear / on a Metadata-invalidated signal).
+/// Fetch a player's full state once. None when it answers neither for its status nor its song.
 async fn fetch_player(conn: &zbus::Connection, name: &str, owner: String) -> Option<PlayerState> {
     let player = PlayerProxy::builder(conn).destination(name.to_string()).build().await.ok()?;
     let root = MediaPlayer2Proxy::builder(conn).destination(name.to_string()).build().await.ok()?;
-    let status = player.playback_status().await.unwrap_or_else(|_| "Stopped".into());
-    let (title, artist) = title_artist(&player.metadata().await.unwrap_or_default());
     let identity = match root.identity().await {
         Ok(id) if !id.is_empty() => id,
         _ => name.trim_start_matches(MPRIS_PREFIX).to_string(),
     };
+    let (status, song) = (player.playback_status().await, player.metadata().await);
+    if status.is_err() && song.is_err() {
+        return None;
+    }
+    let status = status.unwrap_or_else(|_| "Stopped".into());
+    let (title, artist) = title_artist(&song.unwrap_or_default());
     Some(PlayerState { owner, identity, status, title, artist, last_change: Instant::now() })
+}
+
+/// Every player on the bus: well-known name -> its unique name, and how many signals it has sent.
+static PRESENT: Mutex<Option<HashMap<String, (String, u64)>>> = Mutex::new(None);
+
+fn present<T>(f: impl FnOnce(&mut HashMap<String, (String, u64)>) -> T) -> T {
+    f(crate::sync::lock_or_recover(&PRESENT, "mpris.present").get_or_insert_default())
+}
+
+/// Tells the page what plays now.
+type Tell = Arc<dyn Fn() + Send + Sync>;
+
+/// Ask player `name` for its status and song, in a task of its own: one that hangs, or was frozen
+/// with its app, answers late or never, and all the others waited for it. The card then kept the
+/// song of a player that was long gone.
+fn ask(conn: &zbus::Connection, name: String, owner: String, my_gen: u64, tell: &Tell) {
+    let (conn, tell) = (conn.clone(), tell.clone());
+    tauri::async_runtime::spawn(async move {
+        // How many signals it has sent. None once it is gone, or another program has its name.
+        let signals = || present(|p| p.get(&name).filter(|(o, _)| *o == owner).map(|(_, n)| *n));
+        let mut pause = Duration::from_millis(500);
+        for last in [false, false, false, false, false, true] {
+            let Some(before) = signals() else { return };
+            let mut answer = fetch_player(&conn, &name, owner.clone()).await;
+            let answered = answer.is_some();
+            if !answered && last {
+                // Its signals still fill this in.
+                let identity = name.trim_start_matches(MPRIS_PREFIX).to_string();
+                answer = Some(PlayerState { owner: owner.clone(), identity, status: "Stopped".into(),
+                    title: String::new(), artist: String::new(), last_change: Instant::now() });
+            }
+            let after = {
+                let mut players = crate::sync::lock_or_recover(state(), "mpris.players");
+                let after = signals().filter(|_| SESSION_GEN.load(Ordering::SeqCst) == my_gen);
+                if let (Some(_), Some(p)) = (after, answer) {
+                    if answered { players.insert(name.clone(), p); } else { players.entry(name.clone()).or_insert(p); }
+                }
+                after
+            };
+            let Some(after) = after else { return };
+            if answered {
+                tell();
+                // It changed while we asked, so the answer may be older than the change.
+                if after == before { return; }
+            } else {
+                // Some have their name before they are ready to answer.
+                tokio::time::sleep(pause).await;
+                pause *= 2;
+            }
+        }
+    });
 }
 
 /// One-shot snapshot for the `omnideck media` debug CLI: list every MPRIS player on the
@@ -242,6 +297,7 @@ pub async fn report() -> String {
         Err(e) => return format!("DBus proxy failed: {e}\n"),
     };
     let mut players = HashMap::new();
+    let mut silent = String::new();
     if let Ok(names) = dbus.list_names().await {
         for name in names {
             let name = name.to_string();
@@ -253,8 +309,9 @@ pub async fn report() -> String {
                 Ok(o) => o.to_string(),
                 Err(_) => continue,
             };
-            if let Some(p) = fetch_player(&conn, &name, owner).await {
-                players.insert(name, p);
+            match tokio::time::timeout(Duration::from_secs(2), fetch_player(&conn, &name, owner)).await {
+                Ok(Some(p)) => drop(players.insert(name, p)),
+                _ => silent.push_str(&format!("  - {name}: does not answer\n")),
             }
         }
     }
@@ -265,6 +322,7 @@ pub async fn report() -> String {
             p.identity, p.status, p.title, p.artist
         ));
     }
+    s.push_str(&silent);
     match best_info(&players) {
         Some(i) => s.push_str(&format!(
             "Now playing: [{}] {} — {} ({})\n",
@@ -287,11 +345,16 @@ static SESSION_GEN: AtomicU64 = AtomicU64::new(0);
 pub async fn watch(app: tauri::AppHandle) {
     let mut backoff = Duration::ZERO;
     let mut logged_down = false;
+    let tell: Tell = Arc::new({
+        let app = app.clone();
+        move || emit_current(&app)
+    });
     loop {
         if !backoff.is_zero() {
             tokio::time::sleep(backoff).await;
         }
-        match run_session(&app).await {
+        let session = async { run_session(zbus::Connection::session().await?, tell.clone()).await };
+        match session.await {
             // Clean stream end (e.g. dbus-daemon restart): reconnect promptly, no error noise.
             Ok(()) => {
                 if logged_down {
@@ -338,9 +401,9 @@ pub async fn watch(app: tauri::AppHandle) {
 /// One connect→subscribe→snapshot→stream cycle. Returns `Ok(())` when the property stream ends
 /// (connection closed), or `Err` if any setup step fails — either way the supervisor clears
 /// state and reconnects.
-async fn run_session(app: &tauri::AppHandle) -> zbus::Result<()> {
+async fn run_session(conn: zbus::Connection, tell: Tell) -> zbus::Result<()> {
     let my_gen = SESSION_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-    let conn = zbus::Connection::session().await?;
+    present(HashMap::clear);
     *crate::sync::lock_or_recover(&CONN, "mpris.conn") = Some(conn.clone());
     let dbus = zbus::fdo::DBusProxy::new(&conn).await?;
 
@@ -367,18 +430,17 @@ async fn run_session(app: &tauri::AppHandle) -> zbus::Result<()> {
                 Ok(o) => o.to_string(),
                 Err(_) => continue, // vanished between ListNames and now
             };
-            if let Some(p) = fetch_player(&conn, &name, owner).await {
-                crate::sync::lock_or_recover(state(), "mpris.players").insert(name, p);
-            }
+            present(|p| p.insert(name.clone(), (owner.clone(), 0)));
+            ask(&conn, name, owner, my_gen, &tell);
         }
     }
-    emit_current(app);
+    tell();
 
     // Player appear/disappear, in a child task that ends on its own when the connection closes
     // (its stream yields None). The generation check stops a task that outlives its session
-    // (e.g. a slow fetch racing a reconnect) from writing into the next session's state.
+    // from writing into the next session's state.
     let conn_a = conn.clone();
-    let app_a = app.clone();
+    let tell_a = tell.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(sig) = owner_changes.next().await {
             if SESSION_GEN.load(Ordering::SeqCst) != my_gen {
@@ -392,15 +454,17 @@ async fn run_session(app: &tauri::AppHandle) -> zbus::Result<()> {
             match args.new_owner().as_ref() {
                 Some(owner) => {
                     let owner = owner.to_string();
-                    if let Some(p) = fetch_player(&conn_a, &name, owner).await {
-                        crate::sync::lock_or_recover(state(), "mpris.players").insert(name, p);
-                    }
+                    // Until the new one answers there is nothing to show: the old one is gone.
+                    crate::sync::lock_or_recover(state(), "mpris.players").remove(&name);
+                    present(|p| p.insert(name.clone(), (owner.clone(), 0)));
+                    ask(&conn_a, name, owner, my_gen, &tell_a);
                 }
                 None => {
+                    present(|p| p.remove(&name));
                     crate::sync::lock_or_recover(state(), "mpris.players").remove(&name);
                 }
             }
-            emit_current(&app_a);
+            tell_a();
         }
     });
 
@@ -418,11 +482,13 @@ async fn run_session(app: &tauri::AppHandle) -> zbus::Result<()> {
         if iface != "org.mpris.MediaPlayer2.Player" {
             continue;
         }
-        // Apply the delta under the lock; remember whether a re-fetch is needed.
-        let mut refetch: Option<String> = None; // well-known name
+        // Apply the delta under the lock; remember whether a re-fetch is needed. One program can
+        // have two names.
+        let mut refetch: Vec<String> = Vec::new(); // well-known names
         {
             let mut players = crate::sync::lock_or_recover(state(), "mpris.players");
-            if let Some((name, p)) = players.iter_mut().find(|(_, p)| p.owner == sender) {
+            present(|p| p.values_mut().filter(|(o, _)| *o == sender).for_each(|(_, n)| *n += 1));
+            for (name, p) in players.iter_mut().filter(|(_, p)| p.owner == sender) {
                 if let Some(s) = changed.get("PlaybackStatus").and_then(|v| <&str>::try_from(v).ok()) {
                     p.status = s.to_string();
                 }
@@ -433,16 +499,14 @@ async fn run_session(app: &tauri::AppHandle) -> zbus::Result<()> {
                 }
                 p.last_change = Instant::now();
                 if invalidated.iter().any(|i| i == "Metadata" || i == "PlaybackStatus") {
-                    refetch = Some(name.clone());
+                    refetch.push(name.clone());
                 }
             }
         }
-        if let Some(name) = refetch {
-            if let Some(p) = fetch_player(&conn, &name, sender.clone()).await {
-                crate::sync::lock_or_recover(state(), "mpris.players").insert(name, p);
-            }
+        for name in refetch {
+            ask(&conn, name, sender.clone(), my_gen, &tell);
         }
-        emit_current(app);
+        tell();
     }
     Ok(())
 }
@@ -462,6 +526,101 @@ mod tests {
             m.insert("xesam:artist".to_string(), OwnedVariant::try_from(Variant::from(v)).unwrap());
         }
         m
+    }
+
+    /// A session bus of its own; None where dbus-daemon is not installed.
+    struct Bus(std::process::Child, String);
+    impl Bus {
+        fn start() -> Option<Self> {
+            use std::io::BufRead;
+            let mut child = std::process::Command::new("dbus-daemon")
+                .args(["--session", "--nofork", "--print-address=1"])
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .ok()?;
+            let mut address = String::new();
+            std::io::BufReader::new(child.stdout.take()?).read_line(&mut address).ok()?;
+            Some(Self(child, address.trim().to_string()))
+        }
+        async fn connect(&self) -> zbus::Connection {
+            zbus::connection::Builder::address(self.1.as_str()).build().await.unwrap()
+        }
+        /// A player with `title`. `status` sees the interface of every call and says what the player
+        /// then answers as its status; None = no answer at all.
+        async fn player(&self, name: &str, title: &'static str, status: impl Fn(&zbus::Connection, &str) -> Option<&'static str> + Send + 'static) -> zbus::Connection {
+            let conn = self.connect().await;
+            let mut calls = zbus::MessageStream::from(&conn);
+            conn.request_name(format!("{MPRIS_PREFIX}{name}")).await.unwrap();
+            let c = conn.clone();
+            tauri::async_runtime::spawn(async move {
+                while let Some(Ok(m)) = calls.next().await {
+                    let header = m.header();
+                    if header.message_type() != zbus::message::Type::MethodCall { continue; }
+                    let iface = m.body().deserialize::<(String, String)>().map(|(i, _)| i)
+                        .or_else(|_| m.body().deserialize::<String>()).unwrap_or_default();
+                    let Some(status) = status(&c, &iface) else { continue };
+                    let md: HashMap<&str, Variant> = HashMap::from([("xesam:title", Variant::from(title))]);
+                    let all: HashMap<&str, Variant> = if iface.ends_with(".Player") {
+                        HashMap::from([("PlaybackStatus", Variant::from(status)), ("Metadata", Variant::from(md))])
+                    } else {
+                        HashMap::from([("Identity", Variant::from("Fake"))])
+                    };
+                    let member = header.member().map(|m| m.to_string()).unwrap_or_default();
+                    if member == "GetAll" { c.reply(&header, &all).await.unwrap(); }
+                    else { c.reply(&header, all.values().next().unwrap()).await.unwrap(); }
+                }
+            });
+            conn
+        }
+    }
+    impl Drop for Bus {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// One player that hangs must not hide the others, nor keep the card of one that is gone; and
+    /// a change that comes while a player is asked counts. Real bus, made-up players.
+    #[test]
+    fn a_player_that_hangs_does_not_hold_up_the_others() {
+        let Some(bus) = Bus::start() else { return eprintln!("no dbus-daemon: skipped") };
+        let shown = |name: &str| crate::sync::lock_or_recover(state(), "mpris.players")
+            .get(&format!("{MPRIS_PREFIX}{name}")).map(|p| format!("{} {}", p.title, p.status));
+        let until = async |what: &str, ok: &dyn Fn() -> bool| {
+            let end = Instant::now() + Duration::from_secs(5);
+            while !ok() {
+                assert!(Instant::now() < end, "{what}");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tauri::async_runtime::block_on(async {
+            let _hangs_before = bus.player("hangs-before", "x", |_, _| None).await;
+            let session = tauri::async_runtime::spawn(run_session(bus.connect().await, Arc::new(|| ())));
+            let radio = bus.player("radio", "Radio", |_, _| Some("Playing")).await;
+            until("a player that hung before we came hides the next one", &|| shown("radio").is_some()).await;
+            let _hangs = bus.player("hangs", "x", |_, _| None).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            radio.close().await.unwrap();
+            until("a player that is gone stays because another one hangs", &|| shown("radio").is_none()).await;
+            // It starts to play while we ask: its signal comes first, then the answer from before it.
+            let asked = AtomicU64::new(0);
+            let _slow = bus.player("slow", "Slow", move |c, iface| {
+                if iface.ends_with(".Player") {
+                    return Some(if asked.load(Ordering::SeqCst) < 2 { "Paused" } else { "Playing" });
+                }
+                if asked.fetch_add(1, Ordering::SeqCst) == 0 {
+                    let (c, changed) = (c.clone(), HashMap::from([("PlaybackStatus", Variant::from("Playing"))]));
+                    tauri::async_runtime::spawn(async move {
+                        c.emit_signal(None::<&str>, MPRIS_PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                            &("org.mpris.MediaPlayer2.Player", changed, Vec::<String>::new())).await.unwrap();
+                    });
+                }
+                Some("")
+            }).await;
+            until("a change while we ask is lost", &|| shown("slow").as_deref() == Some("Slow Playing")).await;
+            session.abort();
+        });
     }
 
     #[test]
