@@ -62,6 +62,12 @@ fn current_conn() -> Option<zbus::Connection> {
 const MPRIS_PREFIX: &str = "org.mpris.MediaPlayer2.";
 const MPRIS_PATH: &str = "/org/mpris/MediaPlayer2";
 
+/// Is `name` on the bus a player? Not playerctl's helper: it repeats the song and status of another
+/// one, a moment later, so card and buttons went to it, also while the real one is frozen.
+fn is_player(name: &str) -> bool {
+    name.strip_prefix(MPRIS_PREFIX).is_some_and(|n| n != "playerctld")
+}
+
 #[zbus::proxy(
     interface = "org.mpris.MediaPlayer2.Player",
     default_path = "/org/mpris/MediaPlayer2"
@@ -342,7 +348,7 @@ pub async fn report() -> String {
     if let Ok(names) = dbus.list_names().await {
         for name in names {
             let name = name.to_string();
-            if !name.starts_with(MPRIS_PREFIX) {
+            if !is_player(&name) {
                 continue;
             }
             let Ok(owner_name) = zbus::names::BusName::try_from(name.as_str()) else { continue };
@@ -463,7 +469,7 @@ async fn run_session(conn: zbus::Connection, tell: Tell) -> zbus::Result<()> {
     if let Ok(names) = dbus.list_names().await {
         for name in names {
             let name = name.to_string();
-            if !name.starts_with(MPRIS_PREFIX) {
+            if !is_player(&name) {
                 continue;
             }
             let Ok(bus_name) = zbus::names::BusName::try_from(name.as_str()) else { continue };
@@ -489,7 +495,7 @@ async fn run_session(conn: zbus::Connection, tell: Tell) -> zbus::Result<()> {
             }
             let Ok(args) = sig.args() else { continue };
             let name = args.name().to_string();
-            if !name.starts_with(MPRIS_PREFIX) {
+            if !is_player(&name) {
                 continue;
             }
             match args.new_owner().as_ref() {
@@ -666,6 +672,13 @@ mod tests {
             until("a change while we ask is lost", &|| shown("slow").as_deref() == Some("Slow Playing")).await;
             session.abort();
         });
+    }
+
+    #[test]
+    fn playerctls_helper_is_not_a_player() {
+        assert!(is_player("org.mpris.MediaPlayer2.brave.instance4711"));
+        assert!(!is_player("org.mpris.MediaPlayer2.playerctld"));
+        assert!(!is_player("org.freedesktop.Notifications"));
     }
 
     #[test]

@@ -454,7 +454,8 @@ All notable changes to OmniDeck are documented here. Format follows
 - **Now Playing means the right player** when there are several: a player without a title, or one that has
   stopped, no longer takes the card and the buttons from the song that plays or is paused, and music behind a
   film no longer takes them with its next song or a change of its volume. A player without a title (a radio
-  stream) keeps the screen on while it plays, and its card has the player's name.
+  stream) keeps the screen on while it plays, and its card has the player's name. playerctl's helper
+  (`playerctld`), which only repeats another player, is left out.
 - **Play works for a paused music app behind Home**, on its card, with L1 and from the phone. OmniDeck puts
   a silent app to sleep there, so the button did nothing for two seconds and then failed. It now wakes the app,
   which stays in the background.

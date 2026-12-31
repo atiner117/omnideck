@@ -2022,7 +2022,8 @@ pub(crate) fn wake_player(pid: u32) -> bool {
     let frozen: Vec<u32> = frozen_groups().into_iter().map(|(group, _)| group).collect();
     let Some(group) = owning_group(pid, &frozen) else { return false };
     // Waits for a Guide press still being carried out: it may be about to show or close the app.
-    let _transition = deliberate();
+    // Not `deliberate`: no window moves, and the guard that keeps Steam off Home goes on.
+    let _transition = crate::sync::lock_or_recover(&TRANSITION, "switcher.TRANSITION");
     !thaw_hidden(&[group]).is_empty()
 }
 
@@ -2882,6 +2883,7 @@ mod tests {
     fn a_players_button_wakes_its_app() {
         use std::os::unix::process::CommandExt;
         let _serial = crate::sync::lock_or_recover(&REGISTRIES, "watchdog.TEST_REGISTRIES");
+        let _guards = crate::sync::lock_or_recover(&GUARD_TESTS, "switcher.tests.GUARD_TESTS");
         // The player is often a child of what was launched.
         let start = || std::process::Command::new("sh").args(["-c", "sleep 30 & wait"]).process_group(0).spawn().unwrap();
         let (mut music, mut other) = (start(), start());
@@ -2893,7 +2895,9 @@ mod tests {
         assert!(!super::wake_player(player), "it was awake");
         super::freeze_groups(&[group, sleeper], &[]);
         assert!(wait_for(|| proc_state(player) == Some('T') && proc_state(sleeper) == Some('T')), "control: never frozen");
+        let before = super::generation();
         assert!(super::wake_player(player));
+        assert_eq!(super::generation(), before, "it switched off the guard that keeps Steam off Home");
         assert!(wait_for(|| proc_state(player) != Some('T')), "still frozen");
         assert_eq!(proc_state(sleeper), Some('T'));
         super::thaw_hidden(&[sleeper]);
