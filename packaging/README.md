@@ -95,7 +95,9 @@ Restart SDDM (`sudo systemctl restart display-manager`) or reboot after editing 
 
 To uninstall, remove the files the installer printed in its `To remove:` line:
 `/usr/local/share/wayland-sessions/omnideck.desktop`, `/usr/local/bin/omnideck-session`,
-and the symlink, if one was made.
+`/usr/local/bin/omnideck-session-child`, and the symlink, if one was made. Removing the
+package does not remove them (pacman says so when it removes OmniDeck), and after an
+upgrade run `/usr/share/omnideck/install-session.sh` again to update them.
 
 ### Testing
 

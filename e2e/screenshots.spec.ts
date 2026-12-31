@@ -258,6 +258,27 @@ test("a double press on Power does not exit", async ({ page }) => {
   await expect.poll(quits).toBe(1);
 });
 
+test("the page draws the on-screen keyboard at the size it is asked for", async ({ page }) => {
+  await boot(page);
+  const cap = (label: string, col: number, span: number, pad = "") => ({ label, pad, row: 0, col, span });
+  await emit(page, "keyboard-draw", { layer: 0, width: 400, height: 50, columns: 4, rows: 1, keys: [cap("ß", 0, 1), cap("Space", 1, 3, "north")] });
+  await expect.poll(() => page.evaluate(() => window.__omnideckMock.backend.keyboard?.length)).toBe(2);
+  // The middle of the space bar's upper left part has no letters on it: plain and lit differ there.
+  const at = (i: number) => page.evaluate(async (i) => {
+    const img = new Image();
+    img.src = window.__omnideckMock.backend.keyboard![i];
+    await img.decode();
+    const c = Object.assign(document.createElement("canvas"), { width: img.width, height: img.height }).getContext("2d")!;
+    c.drawImage(img, 0, 0);
+    return [img.width, img.height, ...c.getImageData(130, 12, 1, 1).data];
+  }, i);
+  const [plain, lit] = [await at(0), await at(1)];
+  expect(plain.slice(0, 2)).toEqual([400, 50]);
+  expect(lit.slice(0, 2)).toEqual([400, 50]);
+  expect([plain[5], lit[5]]).toEqual([255, 255]); // nothing of the app shows through a key
+  expect(lit.slice(2, 5)).not.toEqual(plain.slice(2, 5));
+});
+
 test("the question before logging out names what is still open", async ({ page }) => {
   await boot(page, { liveApps: LIVE_APPS });
   await page.getByRole("button", { name: "Power menu" }).click();
@@ -460,6 +481,40 @@ test.describe("media library", () => {
     await expect(page.locator("#dlg-media")).toHaveText("TV Shows");
     await shot(page, "13-media-tv-shows");
   });
+});
+
+test("the next episode is offered after one has ended, and plays only when asked for", async ({ page }) => {
+  await boot(page);
+  const next = { ...defaultBackend().mediaSections.next_up[0] };
+  const dialog = page.locator("[aria-labelledby=dlg-next]");
+  const plays = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c === "media_play").length);
+  const press = async (code: string) => {
+    await emit(page, "gamepad-event", { kind: "button_pressed", code });
+    await emit(page, "gamepad-event", { kind: "button_released", code });
+  };
+  await emit(page, "media-next", next);
+  await expect(dialog).toContainText(next.name);
+  await expect(dialog).toContainText("Severance · S2 E3");
+  await press("East");
+  await expect(dialog).toHaveCount(0);
+  expect(await plays()).toBe(0);
+  await emit(page, "media-next", next);
+  await press("South");
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(plays).toBe(1);
+  // Never over something that was opened meanwhile.
+  await page.keyboard.press("/");
+  await emit(page, "media-next", next);
+  await expect(dialog).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await emit(page, "media-next", next);
+  await expect(dialog).toHaveCount(1);
+  await press("East");
+  // Nor behind something that was started after the film.
+  await press("South");
+  await emit(page, "media-next", next);
+  await page.waitForTimeout(200);
+  await expect(dialog).toHaveCount(0);
 });
 
 test("the Media Library tile can be pinned to Home and opened from there (XF-15)", async ({ page }) => {

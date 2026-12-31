@@ -11,9 +11,11 @@ import type { App } from "./bindings/App";
 import type { Appearance } from "./bindings/Appearance";
 import type { Capability } from "./bindings/Capability";
 import type { Config } from "./bindings/Config";
+import type { Enhancement } from "./bindings/Enhancement";
 import type { Game } from "./bindings/Game";
 import type { GamepadEvent } from "./bindings/GamepadEvent";
 import type { Gpu } from "./bindings/Gpu";
+import type { KeyboardPicture } from "./bindings/KeyboardPicture";
 import type { Library } from "./bindings/Library";
 import type { LibrarySummary } from "./bindings/LibrarySummary";
 import type { LiveApp } from "./bindings/LiveApp";
@@ -21,11 +23,12 @@ import type { MediaInfo } from "./bindings/MediaInfo";
 import type { MediaItem } from "./bindings/MediaItem";
 import type { MediaLibrary } from "./bindings/MediaLibrary";
 import type { MediaSections } from "./bindings/MediaSections";
+import type { PadStyle } from "./bindings/PadStyle";
 import type { Settings } from "./bindings/Settings";
 import type { SleepTimerStatus } from "./bindings/SleepTimerStatus";
 import type { Tier } from "./bindings/Tier";
 import type { UpdateInfo } from "./bindings/UpdateInfo";
-export type { App, Appearance, Capability, Config, Game, GamepadEvent, Gpu, Library, LibrarySummary, LiveApp, MediaInfo, MediaItem, MediaLibrary, MediaSections, Settings, SleepTimerStatus, Tier, UpdateInfo };
+export type { App, Appearance, Capability, Config, Enhancement, Game, GamepadEvent, Gpu, Library, LibrarySummary, LiveApp, MediaInfo, MediaItem, MediaLibrary, MediaSections, PadStyle, Settings, SleepTimerStatus, Tier, UpdateInfo };
 
 // ---- command wrappers (typed returns; reject on backend Err — callers decide UX) ----
 export const getCapability = () => invoke<Capability>("get_capability");
@@ -48,8 +51,9 @@ export const launchGame = (appid: string, name: string, id?: string) =>
 /** Launch an imported (non-Steam) game by its tile id; the backend resolves the argv itself. */
 export const launchLibraryGame = (gameId: string, name: string, launchId?: string) =>
   invoke<void>("launch_library_game", { id: gameId, name, launchId });
+// After any save still under way: the backend reads the tile's enhancement from the file.
 export const launchCommand = (exec: string[], name: string, id?: string) =>
-  invoke<void>("launch_command", { exec, name, id });
+  lastSave.then(() => invoke<void>("launch_command", { exec, name, id }));
 // ---- saving to config.toml ----
 // Each call says what CHANGED, never "here is my copy": the user may have edited the file since
 // we read it. One at a time, because the backend may run two commands in either order, and
@@ -65,6 +69,10 @@ export const saveAppearance = (appearance: Appearance) => save<void>("save_appea
 /** Add or remove a tile; resolves to the tiles now in the file, hand-made ones included. */
 export const addApp = (app: App) => save<App[]>("add_app", { app });
 export const removeApp = (id: string) => save<App[]>("remove_app", { id });
+/** Set a web tile's streaming enhancement; resolves to the tiles now in the file. */
+export const setEnhancement = (id: string, mode: Enhancement) => save<App[]>("set_enhancement", { id, mode });
+/** Why a tile set to `mode` would open without enhancement on this machine, or null. */
+export const enhancementBlocker = (mode: Enhancement) => invoke<string | null>("enhancement_blocker", { mode });
 export const setFavorite = (id: string, on: boolean) => save<void>("set_favorite", { id, on });
 export const addRecentApp = (id: string) => save<void>("add_recent_app", { id });
 export const gameProperties = (appid: string) => invoke<void>("game_properties", { appid });
@@ -98,10 +106,12 @@ export const checkUpdate = (force = false) => invoke<UpdateInfo>("check_update",
 export const deckOpen = () => invoke<LiveApp[]>("deck_open");
 /** Re-fetch the live-app cards without changing window state. */
 export const deckList = () => invoke<LiveApp[]>("deck_list");
-/** Bring one app group to the front (a card was chosen). */
-export const deckShow = (group: number) => invoke<void>("deck_show", { group });
-/** Close one app group (a card's close / Select). */
-export const deckClose = (group: number) => invoke<void>("deck_close", { group });
+/** What a card stands for: an app, or one window of a browser that several web tiles share. */
+export const cardKey = (a: LiveApp) => `${a.group}:${a.window ?? ""}`;
+/** Bring a card's app to the front. */
+export const deckShow = (group: number, window?: number | null) => invoke<void>("deck_show", { group, window });
+/** Close a card's app (its Close / Select). */
+export const deckClose = (group: number, window?: number | null) => invoke<void>("deck_close", { group, window });
 /** Choose Home explicitly; unlike cancel, do not restore the pre-open foreground app. */
 export const deckHome = () => invoke<void>("deck_home");
 /** Deck dismissed without picking a card — restore what deck_open hid (re-show + thaw). */
@@ -142,13 +152,20 @@ export const pageError = (message: string) => invoke<void>("page_error", { messa
 
 // ---- events ----
 /** A launched app/game exited — payload is the launch id (the tile id) we passed at launch. */
+/** An episode was watched to its end: the one after it. */
+export const onMediaNext = (cb: EventCallback<MediaItem>): Promise<UnlistenFn> => listen<MediaItem>("media-next", cb);
 export const onAppExited = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("app-exited", cb);
 /** A started program was gone before anything of it was seen; the payload says it in words. */
 export const onStartFailed = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("start-failed", cb);
 /** A film the player could not open; the payload is its name. */
 export const onPlayFailed = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("play-failed", cb);
+/** Something about a launch the user should know (an enhanced tile that opened normally). */
+export const onLaunchNote = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("launch-note", cb);
 export const onGamepad = (cb: EventCallback<GamepadEvent>): Promise<UnlistenFn> =>
   listen<GamepadEvent>("gamepad-event", cb);
+/** Whose button names the hints use; null until a pad has been seen. Read it through $lib/pad.svelte. */
+export const padStyle = () => invoke<PadStyle | null>("pad_style");
+export const onPadStyle = (cb: EventCallback<PadStyle>): Promise<UnlistenFn> => listen<PadStyle>("pad-style", cb);
 /** MPRIS state changed (track/status/player) — pushed by the backend watcher, no polling. */
 export const onMediaChanged = (cb: EventCallback<MediaInfo | null>): Promise<UnlistenFn> =>
   listen<MediaInfo | null>("media-changed", cb);
@@ -156,6 +173,8 @@ export const onMediaChanged = (cb: EventCallback<MediaInfo | null>): Promise<Unl
 export const onGuideTap = (cb: EventCallback<null>): Promise<UnlistenFn> => listen<null>("guide-tap", cb);
 /** Guide held past threshold (or overview shortcut) — open the task overview. */
 export const onGuideHold = (cb: EventCallback<null>): Promise<UnlistenFn> => listen<null>("guide-hold", cb);
+export const onKeyboardDraw = (cb: EventCallback<KeyboardPicture>): Promise<UnlistenFn> => listen<KeyboardPicture>("keyboard-draw", cb);
+export const keyboardPictures = (layer: number, plain: string, lit: string) => invoke<void>("keyboard_pictures", { layer, plain, lit });
 /** Sleep timer countdown: remaining seconds, emitted once a second over the final minute. */
 export const onSleepTimerTick = (cb: EventCallback<number>): Promise<UnlistenFn> =>
   listen<number>("sleep-timer-tick", cb);

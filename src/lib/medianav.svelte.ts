@@ -101,16 +101,18 @@ export class MediaNav {
     try {
       const s = await api.mediaSections();
       if (g !== this.gen) return; // closed (or reopened) while this was on its way
-      // An item can be in BOTH resume and latest — drop the duplicate (also: a keyed
+      // An item can be in more than one of these — drop the duplicate (also: a keyed
       // {#each} throws on duplicate keys, which silently blanks the whole list).
-      const seen = new Set(s.resume.map((i) => i.id));
+      const seen = new Set<string>();
+      const once = (items: MediaItem[]) => items.filter((i) => !seen.has(i.id) && !!seen.add(i.id));
       // A film marked watched while this was loading can still be in Continue Watching
       // here; reconcile at least fixes its marker and drops the stale resume point.
       this.stack = [{
         title: s.server_name,
         rows: this.reconcile([
-          ...s.resume.map((i) => this.row(i, "Continue watching")),
-          ...s.latest.filter((i) => !seen.has(i.id)).map((i) => this.row(i, "Latest")),
+          ...once(s.resume).map((i) => this.row(i, "Continue watching")),
+          ...once(s.next_up).map((i) => this.row(i, "Next episodes")),
+          ...once(s.latest).map((i) => this.row(i, "Latest")),
           ...s.libraries.map((l) => ({ id: l.id, name: l.name, sub: l.kind, group: "Libraries", browse: true })),
         ], since),
       }];

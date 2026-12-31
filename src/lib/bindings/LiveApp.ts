@@ -4,4 +4,9 @@
  * A still-running launched app: its process-group leader pid (each launch is its own group
  * leader via process_group(0)) plus the label/id the deck switcher shows on its card.
  */
-export type LiveApp = { group: number, name: string, id?: string | null, };
+export type LiveApp = { group: number, name: string, id?: string | null, 
+/**
+ * Set on the cards of a browser that several tiles share (`switcher::split_by_window`): the
+ * X window of this one. The group is the whole browser's.
+ */
+window?: number | null, };

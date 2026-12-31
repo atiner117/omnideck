@@ -132,6 +132,7 @@ local function install_mock()
   function mp.osd_message(m) W.osd[#W.osd + 1] = m end
   function mp.enable_messages() end
   function mp.register_event(n, f) W.handlers[n] = W.handlers[n] or {}; table.insert(W.handlers[n], f) end
+  function mp.add_hook(n, _, f) W.handlers[n] = W.handlers[n] or {}; table.insert(W.handlers[n], f) end
   function mp.observe_property(n, _, f) W.observers[n] = f end
   function mp.add_key_binding(k, _, f) W.keys[k] = f end
   function mp.register_script_message(n, f) W.msgs[n] = f end
@@ -163,7 +164,11 @@ local function install_mock()
       W.vf = n
     else
       if W.reject_ud and a:find("user-data", 1, true) then return nil, "error" end
-      W.vf[#W.vf + 1] = { label = a:match("^@([^:]+):"), file = file_of(a), ud = ud_of(a), arg = a }
+      -- `vf add` may bring several entries at once; mpv refuses that to `append`
+      if op == "append" and a:find(",@", 1, true) then return nil, "error" end
+      for one in (a:gsub(",@", "\n@") .. "\n"):gmatch("(.-)\n") do
+        W.vf[#W.vf + 1] = { label = one:match("^@([^:]+):"), file = file_of(one), ud = ud_of(one), arg = one }
+      end
     end
     vf_changed()
     return true
@@ -199,6 +204,14 @@ local function start(opts)
   W = new_world(opts)
   install_mock()
   dofile(SCRIPT)
+  -- mpv opens the file, runs the hook with no track selected and no rate known, and then plays
+  local tracks, fps = W.props["track-list"], W.props["container-fps"]
+  local bare = {}
+  for i, t in ipairs(tracks) do bare[i] = {}; for k, v in pairs(t) do bare[i][k] = v end; bare[i].selected = false; bare[i]["demux-fps"] = fps end
+  W.props["track-list"], W.props["container-fps"] = bare, nil
+  fire("on_preloaded")
+  W.filters_at_start = #W.vf
+  W.props["track-list"], W.props["container-fps"] = tracks, fps
   fire("file-loaded")
   advance(1.0)
   return W
@@ -207,6 +220,11 @@ local function state() return W.props["user-data/omnideck-toggles"] or {} end
 local function chain()
   for _, e in ipairs(W.vf) do if e.label == "omniinterp" then return e.file:match("([%w%-]+)%.vpy$") end end
   return "none"
+end
+local function labels()
+  local l = {}
+  for _, e in ipairs(W.vf) do l[#l + 1] = e.label end
+  return table.concat(l, " ")
 end
 local function key(k) W.keys[k](); advance(1.5) end
 local function user_seek(delta)
@@ -344,33 +362,24 @@ scenario("watchdog: too slow at k=2 -> smooth (CPU script), F4 -> ultra", functi
   check(state().interp == "ultra", "then ultra")
 end)
 
-scenario("two quick seeks ~1 s apart in smooth are both healed (finding 3)", function()
+scenario("every interpolation gets an even picture rate, and a seek leaves the filters alone", function()
   start()
+  key("F3")
+  check(labels() == "omnidn", "denoise alone needs none, got " .. labels())
+  for _, want in ipairs({ "smooth", "ai", "ultra" }) do
+    key("F4")
+    check(state().active == want and labels() == "omnirate omnidn omniinterp", want .. ": the rate first, got " .. labels())
+    advance(3); W.ops = {}
+    user_seek(10); advance(0.3); user_seek(10); advance(3)
+    set_pause(true); user_seek(-20); advance(1); set_pause(false); advance(3)
+    check(#W.ops == 0, want .. ": no vf change after seeks, got " .. table.concat(W.ops, " | "))
+  end
   key("F4")
-  check(chain() == "interpolate-basic", "smooth")
-  advance(3); W.ops = {}
-  user_seek(10); advance(0.8)
-  local after1 = count_ops("append @omniinterp")
-  check(after1 == 1, "seek 1 healed once, appends = " .. after1)
-  user_seek(10); advance(0.8)
-  local after2 = count_ops("append @omniinterp")
-  check(after2 == 2, "seek 2 (1 s after the heal) healed too, appends = " .. after2)
-  advance(5)
-  check(count_ops("append @omniinterp") == 2, "no extra heals from refresh seeks: " .. count_ops("append @omniinterp"))
-end)
-
-scenario("paused: our own refresh seeks never loop; a paused user seek heals on unpause", function()
-  start()
-  set_pause(true)
-  key("F4")
-  advance(5)
-  local n = #W.ops
-  advance(5)
-  check(#W.ops == n, "no vf ops while paused and idle (loop), ops grew " .. n .. " -> " .. #W.ops)
-  user_seek(-20); advance(1)
-  check(#W.ops == n, "paused user seek defers the heal")
-  set_pause(false); advance(1)
-  check(count_ops("append @omniinterp") >= 2 and #W.ops > n, "healed on unpause")
+  check(state().active == "off" and labels() == "omnidn", "off: gone with it, got " .. labels())
+  key("F3"); key("F4")
+  fire("log-message", { prefix = "vapoursynth", level = "error", text = "Script evaluation failed" })
+  advance(1)
+  check(labels() == "", "a failed filter takes it along, got " .. labels())
 end)
 
 scenario("user-data rejected: retried without it, the option error is not an ai fault (finding 8)", function()
@@ -557,12 +566,12 @@ scenario("a failing denoise is dropped first and interpolation keeps running", f
     key("F3")
     log_line("vapoursynth", "error", ocl); log_line("vf", "error", "Disabling filter omnidn.00 because it has failed.")
     advance(2)
-    check(#W.vf == 1 and state().active == mode, mode .. " alone is left, got " .. #W.vf .. " filters, " .. tostring(state().active))
+    check(labels() == "omnirate omniinterp" and state().active == mode, mode .. " alone is left, got " .. labels() .. ", " .. tostring(state().active))
     check(W.osd[#W.osd]:find("Denoise failed", 1, true) or count_ops("remove @omnidn") > 0, "says so")
     if mode == "ai" then
       check(state().engine == "trt", "ai's status is read again")
       fire("file-loaded"); advance(2)
-      check(#W.vf == 1 and state().active == "ai", "the next file runs ai without denoise")
+      check(labels() == "omnirate omniinterp" and state().active == "ai", "the next file runs ai without denoise")
     end
   end
   -- it was interpolation after all: the error comes back with denoise gone
@@ -602,6 +611,33 @@ scenario("the shader budget follows the output rate", function()
   check(state().scale == "ravu", "and a higher one drops it, got " .. state().scale)
   W.msgs["omnideck-interp"]("off")
   check(state().scale == "FSRCNNX 16", "interpolation off restores the choice, got " .. state().scale)
+end)
+
+scenario("the next episode starts with what was on in the one before", function()
+  start({})
+  W.keys["F4"](); W.keys["F3"](); W.keys["F2"](); W.keys["F6"](); advance(1)
+  local s = state()
+  check(s.interp == "smooth" and s.denoise and s.stretch and s.deband == false and s.upscale == "high", "all of it can be read")
+  -- as OmniDeck passes it on (tracks.rs)
+  local function yes(v) return v and "yes" or "no" end
+  local opts = { ["omnideck-interp"] = s.interp, ["omnideck-denoise"] = yes(s.denoise), ["omnideck-stretch"] = yes(s.stretch),
+                 ["omnideck-upscale"] = s.upscale, ["omnideck-deband"] = yes(s.deband) }
+  start({ props = { ["script-opts"] = opts } })
+  check(chain() == "interpolate-basic" and labels():find("omnidn", 1, true) ~= nil, "interpolation and denoise run: " .. labels())
+  check(W.filters_at_start == 3 and #W.vf == 3, "from the first picture on, got " .. W.filters_at_start)
+  check(W.props.panscan == 1.0 and W.props.deband == false, "so do the other two")
+  check(table.concat(W.osd, "|"):find("As before: interpolation smooth, denoise, fill the screen, no tone smoothing", 1, true) ~= nil,
+        "and it says so: " .. table.concat(W.osd, "|"))
+  W.keys["F1"](); advance(1); fire("file-loaded"); advance(1)
+  check(chain() == "none" and state().interp == "off" and state().stretch == false, "off again stays off for the next file")
+
+  start({ props = { ["script-opts"] = { ["omnideck-interp"] = "ai" } } })
+  check(chain() == "interpolate-rife" and state().interp == "ai", "ai goes through its checks, got " .. chain())
+  local adds = 0
+  for _, op in ipairs(W.ops) do if op:find("interpolate-rife", 1, true) then adds = adds + 1 end end
+  check(W.filters_at_start == 2 and adds == 1, "ai is put in once, got " .. adds)
+  start({ props = { ["script-opts"] = { ["omnideck-interp"] = "off", ["omnideck-denoise"] = "no", ["omnideck-upscale"] = "gone" } } })
+  check(chain() == "none" and #W.osd == 0, "nothing on, nothing said")
 end)
 
 print(("%d checks passed, %d failed"):format(passed, failures))

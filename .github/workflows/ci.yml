@@ -11,6 +11,11 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Read-only token: no job writes to the repository or uses a secret (PK-15). Artifact uploads
+# go through the Actions runtime, not this token.
+permissions:
+  contents: read
+
 jobs:
   build:
     name: lint · test · build (linux)
