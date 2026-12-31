@@ -1014,7 +1014,7 @@ enum Settle {
 ///
 /// gamescope without `-e` gives every X window an app id and focuses the most recently
 /// *mapped* one. Steam's Big Picture/client windows are mapped after OmniDeck, so unmapping
-/// an owned app handed the screen to Steam instead of Home (r2d2 couch, 2026-09-29: PS tap
+/// an owned app handed the screen to Steam instead of Home (on the couch, 2026-09-29: PS tap
 /// from Jellyfin showed Big Picture). Re-mapping OmniDeck's own toplevel makes it the newest
 /// window again — the compositor's own focus rule, and nothing foreign is touched. The user
 /// pressed Guide, so that also goes for a game that shows up meanwhile. Must be called WITHOUT
@@ -1332,7 +1332,7 @@ fn arm_guard(
 
 /// Steam also answers the PS/Guide button itself: ~0.4–0.6 s after OmniDeck has acted on a
 /// press it maps Big Picture over whatever OmniDeck put in front — Home *or* the app a second
-/// tap returned to (nested repro 2026-10-09, r2d2 couch 2026-09-29; the "Guide Button Focuses
+/// tap returned to (nested repro 2026-10-09, on the couch 2026-09-29; the "Guide Button Focuses
 /// Steam" option is not in this Steam build). For a short window after a Guide action, put
 /// `target` (the deck, or `Some(group)`) back ONCE if a Steam client window grabs focus —
 /// unless the user has moved on (GUARD_EPOCH) or a Steam game is just starting, whose first

@@ -160,7 +160,7 @@ fn close_and_wait(games: Vec<SteamGame>, limit: std::time::Duration) {
     if !closed { tracing::warn!("watchdog: not everything has closed; the session ends anyway"); }
 }
 
-/// Policy (Andrew's D1, 2026-11-14): does the explicit close-all — `Ctrl+Alt+End` and the
+/// Policy (maintainer decision D1, 2026-11-14): does the explicit close-all — `Ctrl+Alt+End` and the
 /// UI's "Close & return", the only callers of [`return_home`] — also end a running Steam game
 /// that OmniDeck launched? The Guide button never reaches this path (tap switches, hold opens
 /// the overview), so this is never a side effect of a gamepad gesture.
@@ -1318,7 +1318,7 @@ mod tests {
         assert_eq!(steam_app_running(SAMPLE, "57"), None);
     }
 
-    // A real /proc/<pid>/cmdline of Steam's launch wrapper (r2d2, 2026-09-13).
+    // A real /proc/<pid>/cmdline of Steam's launch wrapper (2026-09-13).
     const REAPER: &[u8] = b"/home/me/.local/share/Steam/ubuntu12_32/reaper\0SteamLaunch\0AppId=2552450\0--\0/mnt/games/Steam/steamapps/common/SteamLinuxRuntime_4/_v2-entry-point\0";
 
     #[test]

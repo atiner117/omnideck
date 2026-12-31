@@ -713,7 +713,7 @@ All notable changes to OmniDeck are documented here. Format follows
 - **A silent couch box is diagnosed, not shrugged at**: WebKitGTK plays the UI's sounds through
   GStreamer's `autoaudiosink`, which lives in `gst-plugins-good` — a package `webkit2gtk-4.1`
   does not depend on. Without it the nav blips and ambient pad are silent with no error anywhere
-  (r2d2, 2026-09-23). `omnideck probe` now reports the missing sink under *diagnostics*,
+  (seen on 2026-09-23). `omnideck probe` now reports the missing sink under *diagnostics*,
   `install-session.sh` warns about it, and the PKGBUILD depends on `gst-plugins-good`.
 - **Launch failures say what actually went wrong**: raw OS errors from `spawn()` are mapped
   at the spawn site into actionable messages ("not found on `PATH`", permission denied, …)

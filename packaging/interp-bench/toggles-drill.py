@@ -6,7 +6,7 @@ tv-drive.py: refuses to start while another mpv plays, a watcher kills OUR mpv i
 only our PID is ever terminated. Prints one JSON object per drill.
 
 Flavors:
-  host (default)  r2d2's tv-toggles.lua: the shim's config dir (tv-toggles.lua + llm-guard.lua
+  host (default)  the TV machine's own tv-toggles.lua: the shim's config dir (tv-toggles.lua + llm-guard.lua
                   autoload), user-data/tv-toggles, `tv-interp`, label tvinterp; starts in smooth.
   repo            OmniDeck's generated set: `--no-config --include=<profile-dir>/mpv.conf` (which
                   scripts-appends omnideck-toggles.lua, as media_play launches it),
