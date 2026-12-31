@@ -211,6 +211,15 @@ describe("nowPlayingCards", () => {
     expect(mediaControl).toHaveBeenCalledWith("play-pause", "radio");
     expect(overlayCard(cards, [mine, other], null)?.id).toBe("m#1");
   });
+  it("keeps the card of a music app when three apps were opened after it, also once it is paused", () => {
+    const four = [...["g#3", "g#2", "g#1"].map((id) => ({ ...game, id })), music];
+    const playing = nowPlayingCards(four, [info()]);
+    expect(playing.map((c) => [c.id, c.media?.title])).toEqual([["g#3", undefined], ["g#2", undefined], ["m#1", "T"]]);
+    const opened = overlayCard(playing, [info()], null)!;
+    expect(opened.id).toBe("m#1");
+    const paused = [info({ status: "Paused" })];
+    expect(overlayCard(nowPlayingCards(four, paused), paused, opened)?.media?.status).toBe("Paused");
+  });
   it("keeps the music apps among the three cards when more is open", () => {
     const radio = { ...music, id: "r#1", name: "Radio" };
     const games = ["g#3", "g#2", "g#1"].map((id) => ({ ...game, id }));
