@@ -456,6 +456,12 @@ All notable changes to OmniDeck are documented here. Format follows
   the player that the card shows.
 - **The screensaver still comes when the clock is set back** (time sync after boot, or Windows on the same
   machine). It stayed away, or its clock stood still, for as long as the step was.
+- **The phone remote and the sleep timer reach a film from the Media Library.** Play/pause on the
+  phone went past the film and started the music player behind it, stop did nothing, and the sleep
+  timer let the film play on. Next and previous jump between chapters.
+- **A film from the Media Library waits while Home or the overview is in front.** It has sound, so it
+  went on like music does, and that part was missed. It goes on when it is in front again, unless it
+  was paused by hand.
 - **One player that hangs no longer stops Now Playing for all the others.** The card kept the song of a player
   that was long gone, and a new one did not appear. What a player says while it is still starting counts too.
 - **Now Playing means the right player** when there are several: a player without a title, or one that has

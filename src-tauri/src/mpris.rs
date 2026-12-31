@@ -274,7 +274,7 @@ async fn wake(conn: &zbus::Connection, owner: &str) -> bool {
 /// resuming in the morning is one button. Best-effort per player — one dead proxy mustn't
 /// keep the others playing all night. Returns how many players were actually paused.
 /// (Players with no MPRIS presence — e.g. mpv without an MPRIS plugin — are not reachable
-/// from here; that gap is documented, not papered over with a kill.)
+/// from here; film.rs does it for the films of the Media Library.)
 pub async fn pause_all() -> usize {
     // current_conn() is None while the supervised watcher (9e7eb5b) is mid-reconnect —
     // nothing to pause through in that window; the timer's best-effort contract covers it.

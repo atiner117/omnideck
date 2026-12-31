@@ -12,7 +12,8 @@
 // video — kept burning real watts (~300 W measured) behind the dashboard. So on hide, any
 // hidden process group WITHOUT an active (uncorked) audio stream is SIGSTOPped, and every
 // stopped group is SIGCONTed on re-show; return_home() CONTs before TERM so close works on
-// frozen groups too. Music apps are never frozen — the audio check is the policy.
+// frozen groups too. Music apps are never frozen — the audio check is the policy. A film from the
+// Media Library is paused in its player first (film.rs), so it does not go on unseen.
 //
 // Ownership: only windows whose process belongs to one of our launched process groups
 // (watchdog::live_groups; every launch is a group leader), or descends from one, are ever
@@ -1699,6 +1700,7 @@ impl HideOps for XHide {
         // A game is paused whether it can be heard or not, and wherever its processes are.
         let (games, mut candidates): (Vec<u32>, Vec<u32>) =
             freeze_candidates(visible, &[]).into_iter().partition(|&g| crate::watchdog::runs_a_game(g));
+        candidates.iter().for_each(|&g| crate::film::wait(g));
         // SIGSTOP reaches a process group. An app that runs outside the one we launched (umu
         // gives a game a session of its own) would keep going while its launcher stands still.
         let outside = with_x11(|conn, _| visible.iter()
@@ -1824,6 +1826,7 @@ fn deck_cancel_body(aside: &mut crate::aside::Aside) -> bool {
             return false; // retain LAST_HIDE for retry
         }
         crate::sync::lock_or_recover(&STOPPED, "switcher.STOPPED").retain(|f| f.group != group);
+        crate::film::go_on(group);
         remember_group(group);
         *crate::sync::lock_or_recover(&LAST_HIDE, "switcher.LAST_HIDE") = (Vec::new(), Vec::new(), None);
         crate::sync::lock_or_recover(&HIDDEN, "switcher.HIDDEN").retain(|w| !restore.contains(w));
@@ -2282,6 +2285,7 @@ fn show_group_body(group: u32, over_app: bool, front: Option<Window>, aside: &mu
             return false;
         }
         crate::sync::lock_or_recover(&STOPPED, "switcher.STOPPED").retain(|f| f.group != group);
+        crate::film::go_on(group);
         remember_group(group);
         *crate::sync::lock_or_recover(&LAST_HIDE, "switcher.LAST_HIDE") = (Vec::new(), Vec::new(), None);
         crate::sync::lock_or_recover(&HIDDEN, "switcher.HIDDEN")
@@ -3151,6 +3155,23 @@ mod tests {
         super::deck_home();
         for g in [u32::MAX - 1, u32::MAX - 2] { super::forget_recent(g); }
         assert_eq!(recent[..2], [super::Seen::Group(u32::MAX - 2), super::Seen::Group(u32::MAX - 1)]);
+    }
+
+    /// Home notes which app it came from after it has let the film wait. That must not start it again.
+    #[test]
+    fn a_film_still_waits_once_home_is_there() {
+        let _g = GUARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut film, paused) = crate::film::tests::player("home", serde_json::json!(false), false);
+        crate::film::wait(film.id());
+        super::HideOps::snapshot(&mut super::XHide, Vec::new(), Vec::new(), Some(film.id()));
+        super::deck_home();
+        super::forget_recent(film.id());
+        let waits = *paused.lock().unwrap();
+        crate::film::go_on(film.id());
+        let went_on = !*paused.lock().unwrap();
+        unsafe { libc::kill(-(film.id() as i32), libc::SIGKILL) };
+        let _ = film.wait();
+        assert!(waits && went_on, "waits: {waits}, went on: {went_on}");
     }
 
     /// A fake window/process side for the REAL `hide_flow`. Each `on_*` hook runs inside that
