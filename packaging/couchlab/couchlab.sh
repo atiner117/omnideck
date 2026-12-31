@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # couchlab — agent-driven closed loop against a LIVE OmniDeck gamescope session on the
-# couch box (default host: r2d2), run from any machine with SSH to it.
+# couch box (COUCHLAB_HOST, its SSH name), run from any machine with SSH to it.
 #
 # Why: the display-path bugs (NVIDIA overlay plane, composite-force atom reverting,
 # wrong-pitch scanout after an EDID/mode change) and the switcher bugs were only ever
-# caught by Andrew's eyes on the TV. This gives an agent the same loop without hands:
+# caught by eye on the TV. This gives an agent the same loop without hands:
 #
 #   state             one page of ground truth: EDID, CRTC mode, DRM planes, gamescope
 #                     atoms, keeper/shim/omnideck liveness — plus derived RISK flags that
@@ -13,7 +13,7 @@
 #   seq <label> <steps>   drive the REAL controller path with the uinput virtual pad
 #                     (examples/virtual-pad `seq` grammar), shot before + after
 #   scenario <name>   canned sequences: deck-toggle, nav-sweep, wake
-#   judge <png> [q]   ask the LOCAL vision model (llama-swap on r2d2, never cloud) what the
+#   judge <png> [q]   ask the LOCAL vision model (never cloud) what the
 #                     frame shows — clean UI / bands / blocks / blank
 #   watch <secs>      poll state every 2 s and report any risk flag that appears
 #   report [dir]      print a run's summary
@@ -23,17 +23,17 @@
 # known scanout signatures is present. A camera on the TV wall or an HDMI capture between
 # the PC and the TV is the only way to close that last gap.
 #
-# Env: COUCHLAB_HOST (r2d2), COUCHLAB_RUNS (/tmp/couchlab), COUCHLAB_VLM_URL
-#      (OpenAI-compatible base URL, required for `judge`), COUCHLAB_VLM_MODEL (qwen35b-hauhau),
+# Env: COUCHLAB_HOST (required), COUCHLAB_RUNS (/tmp/couchlab), COUCHLAB_VLM_URL
+#      (OpenAI-compatible base URL, required for `judge`), COUCHLAB_VLM_MODEL (likewise),
 #      COUCHLAB_PAD (path of virtual-pad on the host; default = the host's release build)
 set -u
-HOST="${COUCHLAB_HOST:-r2d2}"
+HOST="${COUCHLAB_HOST:?set it to the SSH name of the couch box}"
 RUNS="${COUCHLAB_RUNS:-/tmp/couchlab}"
 VLM_URL="${COUCHLAB_VLM_URL:-}"
-VLM_MODEL="${COUCHLAB_VLM_MODEL:-qwen35b-hauhau}"
+VLM_MODEL="${COUCHLAB_VLM_MODEL:-}"
 PAD="${COUCHLAB_PAD:-\$HOME/Projects/omnideck/src-tauri/target/release/examples/virtual-pad}"
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST")
-# NOTE: the host's login shell may be fish with aliases (r2d2: ls=eza) — every remote
+# NOTE: the host's login shell may be fish with aliases (ls=eza) — every remote
 # one-liner goes through `bash -c`, and multi-line blocks through `bash -s` (rsh).
 
 die() { echo "couchlab: $*" >&2; exit 1; }
@@ -133,6 +133,7 @@ cmd_judge() {
   local img="$1"; shift; local q="${*:-You are checking a TV frame from a media launcher. Describe it in two sentences. Then, on the last line alone, classify it as exactly one of: CLEAN_UI (a coherent app/launcher/video frame, dark themes count as CLEAN_UI), BLACK (nothing drawn at all except maybe a tiny clock), WHITE (mostly white/blank), BANDS (content torn into shifted horizontal strips), BLOCKS (content duplicated or displaced in rectangular blocks), SPARKLE (random coloured dots/noise), OTHER.}"
   [ -f "$img" ] || die "judge: no such image $img"
   [ -n "$VLM_URL" ] || die "judge: set COUCHLAB_VLM_URL to an OpenAI-compatible base URL"
+  [ -n "$VLM_MODEL" ] || die "judge: set COUCHLAB_VLM_MODEL to the name of its vision model"
   local tmp; tmp=$(mktemp --suffix=.jpg); magick "$img" -resize 1280x720 -quality 80 "$tmp"
   python3 - "$tmp" "$q" "$VLM_URL" "$VLM_MODEL" <<'PY'
 import sys,json,base64,urllib.request

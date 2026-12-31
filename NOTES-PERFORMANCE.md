@@ -32,7 +32,7 @@
 - **Grid won't scale past ~200-300 games** without virtualization — `{#each items as t, i (t.id)}`
   with `Math.abs(i-focus) <= 4/8` (`:964,967`) is O(n) per focus change.
 
-## The 60 fps ceiling is the webview stack, not the hardware (measured 2026-12-15, r2d2)
+## The 60 fps ceiling is the webview stack, not the hardware (measured 2026-12-15, the TV machine)
 RTX 3090 / nvidia 620.85.02, WebKitGTK 2.54.4, GTK 3.24.52, gamescope 3.17.1, TCL at 4K144.
 Same rAF test page in nested gamescope `-r 144`: **Brave (Chromium) 143.9 fps at 1080p and 4K;
 WebKitGTK 60.0 in every renderer mode.** Two independent 60 Hz clocks cause it:
@@ -55,7 +55,7 @@ So no env var or in-app change gets the current X11/GTK3 stack past 60. Real opt
 engine (Tauri 3 `tauri-runtime-cef`, alpha since 2026-09), or a 120 Hz launcher mode where 60 fps
 divides evenly (144/60 = 2.4 judders unless VRR is actually engaged).
 
-## Idle power: the deck held a 3090 in P0 at ~119 W (measured 2026-12-18, r2d2)
+## Idle power: the deck held a 3090 in P0 at ~119 W (measured 2026-12-18, the TV machine)
 Couch box: RTX 3090 (nvidia 620.85.02), gamescope 3.17.1 `-W 1920 -H 1080 -r 288
 --adaptive-sync --force-composition --disable-layers`, deck on screen, nobody using it, TV off.
 `nvidia-smi --query-gpu=pstate,clocks.mem,power.draw -l 2`, 30–40 s per row after a 10–15 s
@@ -88,7 +88,7 @@ Gated on: gamescope session, OmniDeck the presented window, gamescope started wi
 `--adaptive-sync` (the convar cannot be read back, so the command line decides what to restore).
 Never during MPRIS playback.
 
-Deployed on r2d2 (same mode and flags, 5 s samples): deck idle before the blank stage 117–120 W
+Deployed on the TV machine (same mode and flags, 5 s samples): deck idle before the blank stage 117–120 W
 P0; power save engaged at the 600 s mark (`power save: idle — adaptive sync off`) and the card
 was in **P8 at ~27 W within 5 s**; a keypress logged `adaptive sync restored` and the next sample
 was back in P0. That still left the first 10 minutes, and any time the deck just sits on screen,
@@ -100,14 +100,14 @@ a session-only `vrr-focus` thread parks on gamescope's root `GAMESCOPE_FOCUSED_W
 `GAMESCOPE_FOCUSABLE_APPS`, waits 250 ms for focus to settle (1 s at most: a game in front makes gamescope rewrite both on every frame), and runs `gamescopectl adaptive_sync`
 1 for a game, 0 for the deck, Big Picture (STEAM_GAME 769) and non-game launches (PWAs, mpv). A
 game is a Steam window with its own appid, an imported library game, or a `games`-category tile;
-a window that can't be identified counts as a game. Deployed on r2d2: deck on screen before the
+a window that can't be identified counts as a game. Deployed on the TV machine: deck on screen before the
 blank stage **27.5 W, P8 in 44/45 samples over 90 s** (was 117–120 W P0). An unidentified X
 window (glxgears) turned VRR on ~0.3 s after it mapped and off again when it closed; stamping it
 STEAM_GAME 769 turned it off (gamescope 3.17.1 rewrites FOCUSED_WINDOW on the stamp). The thread
 used 0 CPU ticks. Not yet measured: VRR toggle visibility on the TV (every Guide tap over a game
 now flips it), and mpv now presenting at a fixed 288 Hz instead of VRR.
 
-Noise to filter when re-measuring on r2d2: llama-swap retrying a model that fails to start puts
+Noise to filter when re-measuring there: llama-swap retrying a model that fails to start puts
 the card in P0 at ~130 W for ~15 s per attempt; check `journalctl -u llama-swap` for the window.
 
 ## Highest leverage: `omnideck://` asset protocol migration
