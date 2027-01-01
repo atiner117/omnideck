@@ -33,3 +33,27 @@ test("a picture that did not come is asked for again, but not on every move", as
   await expect(page.locator("img.appicon")).toHaveCount(1);
   expect(await asked("grid_art")).toBe(2);
 });
+
+test("a poster that is still on its way is not asked for twice", async ({ page }) => {
+  await page.clock.install();
+  await installTauriMock(page, { ...defaultBackend(), posterMs: 5000 });
+  await page.goto("/");
+  const asked = () => page.evaluate(() => window.__omnideckMock.calls.filter((x) => x === "media_poster").length);
+  const open = async () => {
+    await page.getByRole("button", { name: "Movies & TV" }).click();
+    await page.getByRole("button", { name: /Media Library/ }).click();
+    await page.clock.runFor(300);
+    await expect(page.locator(".mposter").first()).toBeVisible();
+  };
+  const close = async () => { await page.keyboard.press("Escape"); await page.clock.runFor(300); };
+  await open();
+  const once = await asked();
+  expect(once).toBeGreaterThan(0);
+  await close();
+  await open();
+  expect(await asked()).toBe(once);
+  await close();
+  await page.clock.runFor(6000); // answered: none
+  await open();
+  expect(await asked()).toBe(once * 2);
+});

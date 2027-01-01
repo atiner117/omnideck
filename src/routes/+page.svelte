@@ -774,15 +774,18 @@
   // Posters for the rows around the focus (windowed like the game rail's art loading).
   // Stays in the page: $effect needs a component root and artUrl is page-local.
   const posterAsks = new AskAgain(20_000);
+  const postersOut = new Set<string>(); // asked for, not answered yet
   $effect(() => { if (!mediaNav.open) posterAsks.clear(); }); // opened again: try them all at once
   $effect(() => {
     if (!mediaNav.open || !mediaNav.view) return;
     const win = mediaNav.view.rows.slice(Math.max(0, mediaNav.focus - 4), mediaNav.focus + 14);
     for (const r of win) {
-      if (mediaNav.posters[r.id] || !posterAsks.take(r.id)) continue;
+      if (mediaNav.posters[r.id] || postersOut.has(r.id) || !posterAsks.take(r.id)) continue;
+      postersOut.add(r.id);
       api.mediaPoster(r.id)
         .then((p) => { if (p) mediaNav.posters = { ...mediaNav.posters, [r.id]: artUrl(p) }; })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => postersOut.delete(r.id));
     }
   });
 

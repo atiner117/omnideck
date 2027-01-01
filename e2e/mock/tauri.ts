@@ -78,7 +78,7 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       grid_art_for: () => null,
       app_icon: (a: { url: string }) => be.appIcons[a.url] ?? null,
       get_artwork: () => null,
-      media_poster: () => null,
+      media_poster: () => new Promise((r) => setTimeout(() => r(null), be.posterMs ?? 0)),
 
       // --- launching ---
       launch_game: accept,

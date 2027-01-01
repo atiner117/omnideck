@@ -57,6 +57,8 @@ export type Backend = {
   art: Record<string, string>;
   /** `app_icon` responses (data URLs), keyed by site URL. Empty = built-in fallback. */
   appIcons: Record<string, string>;
+  /** How long `media_poster` takes to say that there is none. */
+  posterMs?: number;
   inSession: boolean;
   /** The pictures the page last drew for the on-screen keyboard. */
   keyboard?: string[];

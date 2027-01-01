@@ -213,7 +213,7 @@ where
     // Whole or not at all: with the disk full, half a picture was left here and shown from then on.
     // One that cannot be kept is still shown.
     if let Err(e) = crate::config::write_atomic(&path, &bytes) {
-        tracing::debug!("icons: {} not kept: {e}", path.display());
+        tracing::debug!("icons: one not kept: {e}"); // not which: the name can have a login in it
     }
     data_url(&bytes)
 }
@@ -423,8 +423,22 @@ mod tests {
         let blocked = dir.join("a-file");
         std::fs::write(&blocked, "").unwrap(); // no folder can be made in its place
         let gate = NetGate::new();
-        let got = block_on(favicon_in(&blocked.join("icons"), "https://www.netflix.com/", Some(gate.ticket()), |_: &str| false, |_u: String| async { Some(png_32()) }));
+        // The log is for showing to others: a login in the address is not in it.
+        #[derive(Clone, Default)]
+        struct Log(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Log {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { self.0.lock().unwrap().extend(b); Ok(b.len()) }
+            fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+        }
+        let log = Log::default();
+        let writer = log.clone();
+        let to_log = tracing_subscriber::fmt().with_max_level(tracing::Level::DEBUG).with_writer(move || writer.clone()).finish();
+        let got = tracing::subscriber::with_default(to_log, || {
+            block_on(favicon_in(&blocked.join("icons"), "https://me:secret@www.netflix.com/", Some(gate.ticket()), |_: &str| false, |_u: String| async { Some(png_32()) }))
+        });
         assert!(got.is_some_and(|d| d.starts_with("data:image/png;base64,")));
+        let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        assert!(log.contains("not kept") && !log.contains("secret"), "{log}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
