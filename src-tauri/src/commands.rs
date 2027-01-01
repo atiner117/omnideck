@@ -827,6 +827,12 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
         return launch_game_now(app, appid, name, id);
     }
     let name = name.unwrap_or_default();
+    // Pressed again because it takes long to come up. The page lets a second press through after 1.5 s.
+    if crate::switcher::app_is_starting(id.as_deref()) {
+        tracing::info!("launch: '{name}' is starting already");
+        end_repeat_card(app, id);
+        return Ok(());
+    }
     if let Some(ov) = &overrides {
         exec.extend(ov.args.iter().cloned());
         if !ov.args.is_empty() || !ov.env.is_empty() {

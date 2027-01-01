@@ -449,6 +449,8 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **An app or web page that takes long to come up opens once,** also when its tile is pressed again meanwhile.
+  Each press after the first 1.5 seconds started one more copy, or one more browser window of the same page.
 - **Apps whose program name has long non-English words** can be paused and closed from the overview.
   Linux cuts the name after 15 bytes, and OmniDeck could not read one that was cut inside a letter.
 - **A hanging helper behind a wrapper script** (a custom `mpv` or `pactl` on PATH) can no longer hold up

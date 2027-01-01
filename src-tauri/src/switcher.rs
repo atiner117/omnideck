@@ -2126,9 +2126,21 @@ pub(crate) fn show_library_game(pids: &[(u32, u64)]) -> bool {
 /// Was the tile of launch id `id` pressed a moment ago, and the launcher it started has not come
 /// up with the game yet? Then nothing carries the game's mark so far.
 pub(crate) fn tile_is_starting(id: Option<&str>) -> bool {
+    session_ok() && comes_up(&crate::watchdog::live_apps(), id, has_window).is_some()
+}
+
+/// The same for an app or a web tile: a second start would be a second copy, or one more window of
+/// the same page. Not one that had a window already and closed to the tray: starting that again is
+/// how its window comes back. (A game's launcher may show one before the game does.)
+pub(crate) fn app_is_starting(id: Option<&str>) -> bool {
+    session_ok() && comes_up(&crate::watchdog::live_apps(), id, has_window).is_some_and(|a| !a.had_window)
+}
+
+/// The launch of the same tile as launch id `id` that was started a moment ago and has no window.
+fn comes_up<'a>(apps: &'a [crate::watchdog::LiveApp], id: Option<&str>, has_window: impl Fn(u32) -> bool) -> Option<&'a crate::watchdog::LiveApp> {
     let tile = |id: &str| id.split('#').next().map(str::to_string);
-    let Some(tile_id) = id.and_then(tile).filter(|_| session_ok()) else { return false };
-    crate::watchdog::live_apps().iter().any(|a| {
+    let tile_id = id.and_then(tile)?;
+    apps.iter().find(|a| {
         a.id.as_deref().and_then(tile).as_deref() == Some(&*tile_id)
             && a.survivors.is_empty()
             && !a.closing
@@ -2864,7 +2876,7 @@ mod tests {
     fn every_web_tile_has_a_card_of_its_own() {
         let app = |group: u32, name: &str, exec: &[&str]| crate::watchdog::LiveApp {
             group, name: name.into(), id: Some(format!("{name}#1")), starttime: 0, game: false,
-            survivors: Vec::new(), exec: argv(exec), closing: false, window: None,
+            survivors: Vec::new(), exec: argv(exec), closing: false, had_window: false, window: None,
         };
         let tile = |name: &str, exec: &[&str]| super::web_tile(Some(&format!("{name}#1")), name, &argv(exec)).expect("a browser");
         let hulu_exec = ["/usr/bin/brave", "--start-fullscreen", "--app=https://www.hulu.com"];
@@ -2897,7 +2909,7 @@ mod tests {
     fn a_plain_browser_tile_is_looked_for_in_what_a_web_tile_started() {
         let app = |id: &str, exec: &[&str]| crate::watchdog::LiveApp {
             group: 1, name: "a".into(), id: Some(id.into()), starttime: 0, game: false,
-            survivors: Vec::new(), exec: argv(exec), closing: false, window: None,
+            survivors: Vec::new(), exec: argv(exec), closing: false, had_window: false, window: None,
         };
         let may = |a, id, exec: &[&str]| super::may_have_tile(a, Some(id), &argv(exec));
         let netflix = app("netflix#3", &["brave", "--app=https://a.b"]);
@@ -2908,6 +2920,21 @@ mod tests {
         assert!(!may(&htop, "terminal#2", &["foot"]), "another tile's window");
         assert!(may(&htop, "htop#2", &["foot", "htop"]));
         assert!(!super::may_have_tile(&htop, None, &argv(&["foot"])));
+    }
+
+    #[test]
+    fn a_tile_pressed_again_while_it_comes_up_is_starting() {
+        let app = |id: &str, starttime: u64| crate::watchdog::LiveApp {
+            group: 7, name: "a".into(), id: Some(id.into()), starttime, game: false,
+            survivors: Vec::new(), exec: argv(&["a"]), closing: false, had_window: false, window: None,
+        };
+        let starting = |a: &crate::watchdog::LiveApp, id, window: bool| super::comes_up(std::slice::from_ref(a), Some(id), |_| window).is_some();
+        let (now, long_ago) = (u64::MAX, 0);
+        assert!(starting(&app("notes#1", now), "notes#2", false));
+        assert!(!starting(&app("notes#1", now), "notes#2", true), "its window is there: show it");
+        assert!(!starting(&app("notes#1", now), "other#2", false));
+        assert!(!starting(&app("notes#1", long_ago), "notes#2", false), "it hangs, or never has a window");
+        assert!(!starting(&crate::watchdog::LiveApp { closing: true, ..app("notes#1", now) }, "notes#2", false));
     }
 
     #[test]

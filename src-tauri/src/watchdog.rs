@@ -41,6 +41,10 @@ pub struct LiveApp {
     #[serde(skip)]
     #[cfg_attr(test, ts(skip))]
     pub closing: bool,
+    /// It has shown a window. One that has none now did not just start: it closed to the tray.
+    #[serde(skip)]
+    #[cfg_attr(test, ts(skip))]
+    pub had_window: bool,
     /// Set on the cards of a browser that several tiles share (`switcher::split_by_window`): the
     /// X window of this one. The group is the whole browser's.
     #[cfg_attr(test, ts(optional = nullable))]
@@ -539,6 +543,7 @@ pub(crate) fn track_launch_for_test(group: u32, exec: &[&str]) {
         survivors: Vec::new(),
         exec: exec.iter().map(|a| a.to_string()).collect(),
         closing: false,
+        had_window: false,
         window: None,
     });
 }
@@ -606,6 +611,7 @@ pub fn watch_child(
         survivors: Vec::new(),
         exec,
         closing: false,
+        had_window: false,
         window: None,
     });
     // The frontend correlates Now Playing entries by this launch id (the tile id), falling back
@@ -691,6 +697,9 @@ const STARTER_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
 fn wait_noting_window(child: &mut std::process::Child, spawned: std::time::Instant) -> bool {
     while matches!(child.try_wait(), Ok(None)) {
         if crate::switcher::has_window(child.id()) {
+            let mut apps = crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS");
+            if let Some(app) = apps.iter_mut().find(|a| a.group == child.id()) { app.had_window = true; }
+            drop(apps);
             let _ = child.wait();
             return true;
         }
@@ -1126,7 +1135,7 @@ pub(crate) fn steam_card(game: &SteamGame) -> LiveApp {
     let (name, id) = label.unwrap_or_else(|| {
         (crate::library::steam_title(&game.appid).unwrap_or_else(|| "Steam game".into()), None)
     });
-    LiveApp { group: game.reaper, name, id, starttime: game.starttime, game: true, exec: Vec::new(), survivors: Vec::new(), closing: false, window: None }
+    LiveApp { group: game.reaper, name, id, starttime: game.starttime, game: true, exec: Vec::new(), survivors: Vec::new(), closing: false, had_window: false, window: None }
 }
 
 /// Is a `reaper SteamLaunch AppId=<appid>` process alive? Scans /proc; the registry.vdf
