@@ -1,4 +1,4 @@
-# interp-bench — measuring TV interpolation on r2d2
+# interp-bench — measuring interpolation on the TV machine
 
 Two small tools for the GPU interpolation work. `measure-mpv.sh`
 samples a running mpv over its JSON IPC socket for a fixed window (spec §11): it waits until
@@ -15,21 +15,21 @@ display and no mpv. Keep result files local; they are not tracked here.
 ## Ticket 01 — harness, clips, CPU baseline
 
 ```bash
-# copy the tools to r2d2 (scratch dir, nothing installed)
-ssh r2d2 'mkdir -p ~/build/interp-bench/results'
-scp -p packaging/interp-bench/{measure-mpv.sh,rife-bench.py} r2d2:build/interp-bench/
+# copy the tools to the TV machine, `tv` here (scratch dir, nothing installed)
+ssh tv 'mkdir -p ~/build/interp-bench/results'
+scp -p packaging/interp-bench/{measure-mpv.sh,rife-bench.py} tv:build/interp-bench/
 
 # dry run against any idle mpv (samples immediately; values are null while idle)
-ssh r2d2 'cd ~/build/interp-bench && OUT_DIR=results ./measure-mpv.sh auto dryrun 5'
+ssh tv 'cd ~/build/interp-bench && OUT_DIR=results ./measure-mpv.sh auto dryrun 5'
 
-# test clips: 120 s stream copies cut on the media server, streamed to r2d2 (not mounted there)
+# test clips: 120 s stream copies cut on the media server, streamed to the TV machine (not mounted there)
 ssh <media-server> "ffmpeg -nostdin -v error -ss 00:25:00 -i '<1080p SDR H.264 film>' \
-  -t 120 -map 0:v:0 -map 0:a:0 -c copy -f matroska -" | ssh r2d2 'cat > ~/Videos/interp-test/A-1080p-sdr-h264.mkv'
+  -t 120 -map 0:v:0 -map 0:a:0 -c copy -f matroska -" | ssh tv 'cat > ~/Videos/interp-test/A-1080p-sdr-h264.mkv'
 # same for B (2160p HDR10), C (2160p HDR10 scope), D (2160p SDR 10-bit);
 # E is A re-encoded: add  -vf scale=1280:720 -c:v libx264 -crf 16 -preset slow -c:a copy
 
 # check the clips (B and C must be smpte2084/bt2020)
-ssh r2d2 'cd ~/Videos/interp-test && for f in *.mkv; do ffprobe -v error -select_streams v:0 \
+ssh tv 'cd ~/Videos/interp-test && for f in *.mkv; do ffprobe -v error -select_streams v:0 \
   -show_entries stream=width,height,pix_fmt,r_frame_rate,color_transfer,color_primaries:stream_side_data=side_data_type \
   -of compact "$f"; done'
 ```
@@ -90,7 +90,7 @@ How rows run and are checked:
 - **Validity:** every row records `xid_lines`: kernel `NVRM: Xid` lines for its pid, read from
   `journalctl -k`, re-read after the child exits.
 - Matrix rows also record `vk_errors`: lines matching `vk… failed` in the child's stderr.
-- A row is `valid` only if both are zero. On r2d2 (driver 620.85), `gpu_thread` ≥ 2 hits Xid 13
+- A row is `valid` only if both are zero. On the TV machine (driver 620.85), `gpu_thread` ≥ 2 hits Xid 13
   and then `VK_ERROR_DEVICE_LOST` about once every 40 s. After that the plugin returns frames
   quickly and wrongly, with no VapourSynth error, so **never trust a row with `valid: false`**
   (see measurements.md).
@@ -101,7 +101,7 @@ Packages (root installs are done by the coordinator; the lane only builds):
 
 | Dir | What | Why local |
 |---|---|---|
-| AUR `tensorrt` 11.5.0.63-1 (unchanged, `r2d2:~/build/aur-review/tensorrt`) | TensorRT runtime, OSS parsers/plugins, `trtexec`, Python bindings | — |
+| AUR `tensorrt` 11.5.0.63-1 (unchanged, `~/build/aur-review/tensorrt`) | TensorRT runtime, OSS parsers/plugins, `trtexec`, Python bindings | — |
 | [`vstrt-api4/PKGBUILD`](vstrt-api4/PKGBUILD) | `vapoursynth-plugin-mlrt-trt-api4` 17.1: `libvstrt.so`, `vsmlrt-cuda/trtexec` symlink, upstream `vsmlrt.py` | No AUR package builds the API4 fork. The PKGBUILD header records every pin and why. |
 | [`onnxconverter-common/PKGBUILD`](onnxconverter-common/PKGBUILD) | `python-onnxconverter-common` 1.16.0 from the PyPI wheel | The AUR source (github.com/microsoft/onnxconverter-common) returns 404. vsmlrt needs it for fp16 engines on TRT 11. |
 
@@ -109,7 +109,7 @@ The RIFE ONNX models are not packaged. They go to a user dir that the harness pa
 (`vsmlrt.models_path` override):
 
 ```bash
-# r2d2, user-owned; sha256 of both archives checked against the GitHub release digest / AUR PKGBUILD
+# on the TV machine, user-owned; sha256 of both archives checked against the GitHub release digest / AUR PKGBUILD
 M=~/.local/share/omnideck-trt/models
 7z x -o"$M/.." models.v15.16.7z models/rife/rife_v4.6.onnx    # v4.6 only ships in the 812 MiB pack
 7z x -o"$M"    rife_v4.26.7z                                   # rife/ and rife_v2/ v4.26
@@ -209,7 +209,7 @@ Interpolates a whole file ahead of time, so there is no real-time budget: RIFE v
 (23.976 → 143.86, an exact 2× repeat at 1080p288 and native at 4k144) with no drops.
 
 ```bash
-# on r2d2, detached, GPU guard held for the whole run (KillMode=mixed so a stop still releases it)
+# on the TV machine, detached, GPU guard held for the whole run (KillMode=mixed so a stop still releases it)
 systemd-run --user --collect -p KillMode=mixed \
   ~/build/prerender/prerender.sh <in.mkv> <out.mkv> [k=6] [model=4262]
 # 4K: SCALE=1.0 is required for v4.7+ models (vsmlrt only rewrites scale 0.5 for older ones)

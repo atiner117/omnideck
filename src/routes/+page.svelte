@@ -9,7 +9,7 @@
   import { mintLaunchId, baseId } from "$lib/launchId";
   import { HeldKeys, waited } from "$lib/heldKeys";
   import { artUrl } from "$lib/art";
-  import { cardActions, nowPlayingCards, overlayCard, type NowCard, type NpAction } from "$lib/npActions";
+  import { cardActions, launched, nowPlayingCards, overlayCard, type NowCard, type NpAction } from "$lib/npActions";
   import Modal from "$lib/Modal.svelte";
   import NowPlaying from "$lib/NowPlaying.svelte";
   import Wizard from "$lib/Wizard.svelte";
@@ -77,11 +77,11 @@
   let clock = $state("");
   // Now Playing: launch-tracked entries (games + non-media apps), each cleared when the
   // backend reports that process/game exited. Media apps are enriched with live MPRIS
-  // metadata (song/artist) from the `media` poll below.
+  // metadata (song/artist) from the players that the backend pushes.
   type NowEntry = { id: string; kind: string; name: string; category: string };
   let nowList = $state<NowEntry[]>([]);
-  let media = $state<MediaInfo | null>(null);
-  let nowCards = $derived(nowPlayingCards(nowList, media));
+  let players = $state.raw<MediaInfo[]>([]); // the one that plays first
+  let nowCards = $derived(nowPlayingCards(nowList, players));
 
   // Now Playing transport overlay: the bottom-right card stack is pointer/navpad-clickable, but
   // a controller on the dashboard had no way to reach its prev/play-pause/next/switch/close
@@ -91,7 +91,7 @@
   // the pad drives the app, not this, so common buttons aren't consumed there.
   let npOpen = $state(false);
   let npOpened = $state<NowCard | null>(null); // the card it was opened on
-  const npCard = $derived(overlayCard(nowCards, media, npOpen ? npOpened : null));
+  const npCard = $derived(overlayCard(nowCards, players, npOpen ? npOpened : null));
   let npSel = $state(""); // the focused action's label: a position could turn into another action
   const npActions = $derived.by<NpAction[]>(() => {
     if (!npCard) return [];
@@ -675,7 +675,7 @@
     // item id let a replay of the same item share a key, and the first instance's exit
     // then cleared the card of the one still playing.
     api.mediaPlay(id, name, startSecs)
-      .then((key) => { nowList = [{ id: key, kind: "app", name, category: "video" }, ...nowList.filter((e) => e.id !== key)].slice(0, 3); })
+      .then((key) => { nowList = launched({ id: key, kind: "app", name, category: "video" }, nowList); })
       .catch((e) => reportError("Playback failed", e));
     later(() => (status = ""), 3500);
   }
@@ -810,7 +810,7 @@
         await api.launchCommand(t.app.exec, name, id);
         recordRecentApp(t.app.id);
       }
-      nowList = [{ id, kind: t.kind, name, category }, ...nowList.filter((e) => e.id !== id)].slice(0, 3);
+      nowList = launched({ id, kind: t.kind, name, category }, nowList);
     } catch (e) {
       // A toast that goes away, in the error colour: the status line kept "launch error: ..." on
       // screen until something replaced it (FE-10). The backend's reason is part of it.
@@ -1585,9 +1585,10 @@
     // MPRIS Now Playing is event-driven (backend zbus watcher). One initial fetch covers the
     // window between mount and the listener attaching; after that, `media-changed` pushes
     // every track/status change in ms (works for native players + browser PWAs).
-    const applyMedia = (m: MediaInfo | null) => {
-      media = m && m.status !== "Stopped" ? m : null;
-      if (media && npOpened?.media) npOpened = { ...npOpened, media }; // its last known song
+    const applyMedia = (all: MediaInfo[]) => {
+      players = all.filter((p) => p.status !== "Stopped");
+      const media = players.find((p) => p.bus === npOpened?.media?.bus);
+      if (npOpened && media) npOpened = { ...npOpened, media }; // its last known song
     };
     api.mediaNowPlaying().then(applyMedia).catch((e) => console.debug("[omnideck] media fetch failed", e));
     api.onMediaChanged((e) => applyMedia(e.payload)).then((u) => off.push(u));
@@ -1699,7 +1700,7 @@
   // OmniDeck in front (an app in front takes the window's focus) and no player playing.
   let inFront = $state(true);
   $effect(() => {
-    const on = (cfg?.settings?.ambient ?? false) && inFront && media?.status !== "Playing";
+    const on = (cfg?.settings?.ambient ?? false) && inFront && players[0]?.status !== "Playing";
     ambientApply(on, cfg?.settings?.ambient_volume ?? 0.35);
   });
   // fetch the current web-search provider's favicon (shown on the search "web" row)
@@ -1890,7 +1891,7 @@
          onclick={() => (npOpen = false)} onkeydown={(e) => { if (e.key === "Escape") npOpen = false; }}></div>
     <section class="np-transport" aria-label="Now Playing controls">
       <div class="np-t-title">
-        {#if npCard}{npCard.media?.title || npCard.name}{#if npCard.media?.artist}<span class="np-t-sub"> — {npCard.media.artist}</span>{/if}
+        {#if npCard}{npCard.media?.title || npCard.name}{#if npCard.media?.artist}<span class="np-t-sub">{` — ${npCard.media.artist}`}</span>{/if}
         {:else}{npOpened?.name} has closed{/if}
       </div>
       <div class="np-t-row">
@@ -1899,7 +1900,7 @@
             onclick={() => { npSel = a.label; a.run(); }} onmouseenter={() => (npSel = a.label)}><Icon name={a.icon} /></button>
         {/each}
       </div>
-      <p class="np-t-hint">{#if npActions.length}{npActions[npFocus]?.label ?? ""} · {pad.hints.south} activate · {/if}{#if nowCards.length > 1}↑↓ other card · {/if}{pad.hints.east} close</p>
+      <p class="np-t-hint">{#if npActions.length}{npActions[npFocus]?.label ?? ""} · {pad.hints.south} activate{" · "}{/if}{#if nowCards.length > 1}↑↓ other card{" · "}{/if}{pad.hints.east} close</p>
     </section>
   {/if}
 

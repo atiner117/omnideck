@@ -43,8 +43,8 @@ export const gridArt = (appid: string) => invoke<string | null>("grid_art", { ap
 /** SteamGridDB box art for an imported non-Steam game, by exact title match (backend-resolved). */
 export const gridArtFor = (gameId: string) => invoke<string | null>("grid_art_for", { id: gameId });
 export const appIcon = (url: string) => invoke<string | null>("app_icon", { url });
-export const mediaNowPlaying = () => invoke<MediaInfo | null>("media_now_playing");
-export const mediaControl = (action: string) => invoke<void>("media_control", { action });
+export const mediaNowPlaying = () => invoke<MediaInfo[]>("media_now_playing");
+export const mediaControl = (action: string, bus: string) => invoke<void>("media_control", { action, bus });
 // `id` correlates a Now Playing entry with its exit event (the frontend passes the tile id).
 export const launchGame = (appid: string, name: string, id?: string) =>
   invoke<void>("launch_game", { appid, name, id });
@@ -167,8 +167,8 @@ export const onGamepad = (cb: EventCallback<GamepadEvent>): Promise<UnlistenFn> 
 export const padStyle = () => invoke<PadStyle | null>("pad_style");
 export const onPadStyle = (cb: EventCallback<PadStyle>): Promise<UnlistenFn> => listen<PadStyle>("pad-style", cb);
 /** MPRIS state changed (track/status/player) — pushed by the backend watcher, no polling. */
-export const onMediaChanged = (cb: EventCallback<MediaInfo | null>): Promise<UnlistenFn> =>
-  listen<MediaInfo | null>("media-changed", cb);
+export const onMediaChanged = (cb: EventCallback<MediaInfo[]>): Promise<UnlistenFn> =>
+  listen<MediaInfo[]>("media-changed", cb);
 /** Guide button tapped (or Ctrl+Alt+Home) — toggle Home / last owned app. */
 export const onGuideTap = (cb: EventCallback<null>): Promise<UnlistenFn> => listen<null>("guide-tap", cb);
 /** Guide held past threshold (or overview shortcut) — open the task overview. */
