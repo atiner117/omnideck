@@ -362,8 +362,8 @@ fn for_ipc(mut cfg: config::Config) -> config::Config {
 }
 
 /// Back up config.toml to `dest` as a sanitized TOML snapshot (roadmap #5). Credentials
-/// (media-server token, SteamGridDB key) are excluded unless `include_credentials` — the
-/// backup is meant to travel (email, cloud drive), the secrets are not. Returns the path
+/// (media-server and phone-remote token, SteamGridDB key, PIN hash) are excluded unless
+/// `include_credentials` — the backup is meant to travel (email, cloud drive), the secrets are not. Returns the path
 /// written so the UI can toast it.
 #[tauri::command]
 pub async fn backup_config(dest: String, include_credentials: bool) -> Result<String, String> {
@@ -1071,6 +1071,8 @@ fn build_command(
         if std::env::var_os("QT_QPA_PLATFORMTHEME").is_none() {
             command.env("QT_QPA_PLATFORMTHEME", "kde");
         }
+        // Not on a desktop: there it is also the browser for everything else.
+        command.args(apps::one_page_plays(cmd, args));
     }
     if let Some(real) = crate::gpu::vsscript_for(cmd) {
         command.env("VSSCRIPT_PATH", real);

@@ -73,7 +73,7 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
 
       // --- art & icons (see the header note on omnideck:// and favicons) ---
       get_art: (a: { path: string }) => be.art[a.path] ?? null,
-      bg_image: () => null,
+      bg_image: (a: { path: string }) => (be.bgImageMs ? new Promise((r) => setTimeout(() => r(`${a.path}.prepared.jpg`), be.bgImageMs)) : null),
       grid_art: () => null,
       grid_art_for: () => null,
       app_icon: (a: { url: string }) => be.appIcons[a.url] ?? null,
@@ -83,7 +83,11 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       // --- launching ---
       launch_game: accept,
       launch_library_game: accept,
-      launch_command: accept,
+      launch_command: (a: { id?: string }) => {
+        // The backend's exit watcher runs before the command returns: its event can come first.
+        if (be.exitsAtOnce && a.id) w.__omnideckMock.emit("app-exited", a.id);
+        return null;
+      },
       game_properties: accept,
       close_current_app: () => false,
       switch_app: () => be.switchResult,
@@ -105,7 +109,7 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       restore_config: () => be.config,
 
       // --- MPRIS / now playing ---
-      media_now_playing: () => be.nowPlaying,
+      media_now_playing: () => { const now = be.nowPlaying; return be.mediaMs ? new Promise((r) => setTimeout(() => r(now), be.mediaMs)) : now; },
       media_control: accept,
       keyboard_pictures: (a: { plain: string; lit: string }) => { be.keyboard = [a.plain, a.lit]; return null; },
 
@@ -118,7 +122,7 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
 
       // --- deck switcher ---
       deck_open: () => (be.deckOpenMs ? new Promise((r) => setTimeout(() => r(be.liveApps), be.deckOpenMs)) : be.liveApps),
-      deck_list: () => be.liveApps,
+      deck_list: () => { const now = be.liveApps; return be.deckListMs ? new Promise((r) => setTimeout(() => r(now), be.deckListMs)) : now; },
       deck_show: accept,
       deck_home: accept,
       deck_close: accept,
@@ -138,7 +142,7 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
         let byId = listeners.get(a.event);
         if (!byId) listeners.set(a.event, (byId = new Map()));
         byId.set(id, a.handler);
-        return id;
+        return be.listenMs ? new Promise((r) => setTimeout(() => r(id), be.listenMs)) : id;
       },
       "plugin:event|unlisten": (a: { event: string; eventId: number }) => {
         listeners.get(a.event)?.delete(a.eventId);

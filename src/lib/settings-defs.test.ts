@@ -269,6 +269,22 @@ describe("search provider", () => {
     expect("search_provider" in patch).toBe(false);
   });
 
+  it("gives a typed URL back after a trip round the presets (FE-22)", () => {
+    let s = settings({ search_mode: "searxng", search_provider: "https://searx.example/?q=" });
+    for (let i = 0; i < SEARCH_MODES.length; i++) s = apply(s, d.cycle(s));
+    expect(s.search_mode).toBe("searxng");
+    expect(s.search_provider).toBe("https://searx.example/?q=");
+  });
+
+  it("does not bring a URL back that was cleared", () => {
+    let s = settings({ search_mode: "searxng", search_provider: "https://searx.example/?q=" });
+    for (let i = 0; i < SEARCH_MODES.length; i++) s = apply(s, d.cycle(s));
+    s = apply(s, txt("searchurl").set(""));
+    for (let i = 0; i < SEARCH_MODES.length; i++) s = apply(s, d.cycle(s));
+    expect(s.search_mode).toBe("searxng");
+    expect(s.search_provider).toBe("");
+  });
+
   it("an unknown mode restarts the cycle and labels as DuckDuckGo", () => {
     expect(d.value(settings({ search_mode: "yahoo" }))).toBe("DuckDuckGo");
     expect(d.cycle(settings({ search_mode: "yahoo" })).search_mode).toBe("google");

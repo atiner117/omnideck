@@ -449,6 +449,14 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **Settings and dialogs:** Escape and Circle/B leave a text or number field without saving what was typed. The
+  form for an own launcher stays open, and says what is missing, instead of throwing the input away. A search
+  address typed for SearXNG is back after going once round the providers. Help opens in front of the Media
+  Library, and while a dialog is open, Tab and Space no longer reach the tiles behind it.
+- **Late answers no longer undo something newer:** an app that ends at once leaves no card behind, one that
+  has ended does not come back in the overview, and a wallpaper that was removed stays away. A held direction
+  stops when its pad goes away while the screen is dimmed. An id that is twice in the settings file no longer
+  leaves a whole category empty.
 - **A player frozen with its app no longer plays on** (`mpris.rs`): a hidden app without sound is
   stopped (SIGSTOP), so its player sends nothing more. If its last word was "Playing", the Now
   Playing card kept playing on Home, its bars kept moving, and the screensaver never came. A
@@ -462,6 +470,12 @@ All notable changes to OmniDeck are documented here. Format follows
 - **A film from the Media Library waits while Home or the overview is in front.** It has sound, so it
   went on like music does, and that part was missed. It goes on when it is in front again, unless it
   was paused by hand.
+- **A pointer that only rests there picks nothing.** When the overview, Now Playing's buttons, an
+  information sheet or the Power menu opened under a mouse pointer, that spot was selected: over a
+  card's Close, A closed the game instead of opening it. Hover now needs a real move, as it
+  already did in the lists.
+- **A click that wakes a dimmed screen only wakes it.** It also started the tile under the pointer;
+  a turn of the wheel moved the cursor.
 - **One player that hangs no longer stops Now Playing for all the others.** The card kept the song of a player
   that was long gone, and a new one did not appear. What a player says while it is still starting counts too.
 - **Now Playing means the right player** when there are several: a player without a title, or one that has
@@ -479,6 +493,12 @@ All notable changes to OmniDeck are documented here. Format follows
   song and its own Play, also with more than three things open, so Play on a paused card changes over. A
   paused card says "Paused". A film from the Media Library that starts or goes on pauses the music too.
   Players that OmniDeck did not open are left alone.
+  A player that does not listen (a live stream) is told once, not without an end, and closing an app that
+  sleeps behind Home no longer stops the music.
+- **That holds for two web apps too**, such as Spotify and YouTube in one browser: the page that starts last
+  plays, the other one is paused. The browser does this itself; OmniDeck starts it with an option, in the
+  gamescope session only, and keeps a feature list of your own in the browser's flags file. The song and its
+  buttons are only on the card of the page that plays. Web music behind a cloud game plays on.
 - **Each song is on the card of its own app.** With two music or video apps open, both cards showed the song
   of the one that played, and so did an app's card for a player that OmniDeck had not opened. The buttons of a
   card reach its own player, also after another one has started.
@@ -901,7 +921,7 @@ All notable changes to OmniDeck are documented here. Format follows
   argv-only and never through a shell, so a crafted frontend value has nowhere to go
   (unit-tested with an injection-shaped id).
 - **Credentials stay out of backups and off the wire**: config backups exclude the
-  media-server token and the SteamGridDB key by default (a backup is meant to travel), and a
+  media-server token, the SteamGridDB key and the PIN hash by default (a backup is meant to travel), and a
   restore carrying none keeps the credentials already on the machine. The phone remote's
   token is masked over IPC, stripped from backups the same way, compared in constant time
   (length differences fold into the accumulator — no early return), and never logged.
