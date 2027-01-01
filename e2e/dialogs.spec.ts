@@ -135,6 +135,12 @@ test("with many apps the overview's last card can be reached on screen (FE-18)",
   expect(b.x + b.width).toBeLessThanOrEqual(1920 + 8); // the picked card is scaled 1.03; before the fix it ended at 2035
 });
 
+test("a film in the overview does not look like a game", async ({ page }) => {
+  await boot(page, { liveApps: [{ group: 6001, name: "Dune: Part Two", id: "media-a1b2#3" }, { group: 6002, name: "ELDEN RING", id: "steam:1245620#1" }] });
+  await emit(page, "guide-hold", null);
+  await expect(page.locator(".deck-card .deck-icon")).toHaveText(["⌂", "🎬", "🎮"]);
+});
+
 test("the overview over List and an open dialog is a dialog of its own and hides what is behind", async ({ page }) => {
   const be = defaultBackend();
   be.config.appearance = { layout: "list" };

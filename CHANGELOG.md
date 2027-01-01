@@ -643,6 +643,7 @@ All notable changes to OmniDeck are documented here. Format follows
 - **A chapter skip with interpolation on no longer stops the picture** for 2 to 14 seconds, from the keyboard and
   from the phone. The same for an episode that starts in the middle with interpolation on (10 seconds), and for
   a film that goes on after interpolation was chosen while it was paused (up to 12 seconds).
+- A film has a film's symbol in the overview, not a game's.
 - **A film goes on when you come back from Home**, also when PS was pressed right after a picture option or a
   skip. mpv was still busy then and paused a moment later, so OmniDeck did not start it again.
   A player that hangs no longer holds up PS.

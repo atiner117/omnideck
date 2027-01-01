@@ -717,12 +717,12 @@
   let deckOnClose = $state(false); // Down from a card: its Close is selected
   let deckBusy = false;
   let deckGen = 0; // which overview a deck_list reply belongs to (XF-18)
-  // An app's launcher icon/emoji for its card, matched by launch id then name (games show 🎮).
+  // An app's launcher icon/emoji for its card, matched by launch id then name (games show 🎮, films 🎬).
   function deckIcon(a: LiveApp): string {
     // Launch ids are `tileId#seq` ($lib/launchId) — match the tile id, then fall back to name.
     const tileId = a.id ? baseId(a.id) : undefined;
     const app = apps.find((x) => x.id === tileId) ?? apps.find((x) => x.name === a.name);
-    return app?.icon ?? "🎮";
+    return app?.icon ?? (tileId?.startsWith("media-") ? "🎬" : "🎮"); // a film has no tile
   }
   // An app that was still loading when the overview was opened came up over it. A press is meant
   // for that app then, not for the overview: the first tap only closed it unseen, and a hold did
