@@ -114,44 +114,12 @@ All notable changes to OmniDeck are documented here. Format follows
   a clock that moves each minute. Any input restores instantly, MPRIS playback suppresses
   engagement, and it is reduced-motion aware. It runs its own DOM + gamepad idle timer as
   well as reading the backend config, so it works on a plain desktop too.
-- **Audio output switcher** (`audio.rs` + `AudioOutputModal`; backend only, the screen is not
-  shown anywhere in the app yet): enumerate and switch
-  PipeWire/PulseAudio sinks from the couch — "TV over HDMI" versus "the receiver" without
-  dropping to a desktop. `pactl -f json list sinks` with a `list short sinks` fallback for
-  older pactl; every invocation is bounded by a 3 s deadline and runs on the blocking pool,
-  so even a wedged sound server never reaches the IPC thread.
-- **Sleep timer** (`sleep_timer.rs` + `SleepTimer.svelte`; backend only, the screen is not
-  shown anywhere in the app yet): "pause playback in N minutes",
-  with presets that show the "until HH:MM" they land on, a countdown, and a final-minute
-  warning. Expiry **pauses every playing MPRIS player, never kills** — falling asleep to
-  music while a paused video sits behind it must silence the music, and keeping the position
-  makes resuming in the morning one button. Re-arming replaces the running timer race-free.
-  Deliberately not persisted across restarts: a sleep timer is about tonight's session.
 - **Phone as a remote** (`[remote]`, **off by default**, port 8765; switched on only by editing
   config.toml, and the app does not show the pairing address yet): a self-contained phone
   page served by a hand-rolled `std::net` HTTP server — **no new dependency** — exposing
   MPRIS transport, volume, and navigation. Nav arrives as the same synthetic gamepad events
   a real pad produces, so it drives OmniDeck's own UI (a fullscreened app ignores it).
   Pairing is a 32-byte `/dev/urandom` token generated on first enable.
-- **Parental-controls PIN** (`pin.rs` + `PinModal.svelte`; backend only, the PIN pad is not
-  shown anywhere in the app yet): a phone-order PIN pad over an
-  argon2id-hashed PIN (PHC format, fresh random salt, never stored or logged in plaintext)
-  gating locked categories. Hashing runs on the blocking pool, so the deliberately-slow
-  verify never janks the UI or the gamepad thread. The module header states the threat model
-  plainly: **deterrence, not access control**.
-- **Update check** (`update.rs`, `settings.check_updates`, off by default; nothing runs the check
-  yet, the setting only records the choice): a check-only probe of
-  the GitHub latest-release API compares the newest published tag against the running
-  version, caches the answer for the process lifetime (the unauthenticated API allows
-  60 req/hr; a manual "check now" bypasses the cache), and never proposes a draft or
-  prerelease. Acting on an update is out of scope — OmniDeck tells you, your package manager
-  does the rest.
-- **Config backup & restore** (backend commands only, no screen calls them yet):
-  `backup_config` / `restore_config` write and read sanitized
-  TOML snapshots. A restore passes the same `normalize()` gates as a hand-edited file and
-  deliberately works *while the live config is broken* — restoring is how you fix that — but
-  creating a backup **from** a broken state is refused, so defaults can't be laundered into a
-  "good" snapshot. Both paths take the same atomic-write lock as every other config write.
 - **`[launch_overrides."<tile-id>"]` — per-tile env and extra args** for tiles launched
   through `launch_command` (custom launchers and catalog apps). Steam titles hand off to the
   Steam client, so their options belong in Steam's own Launch Options. Hand-editable for now
@@ -362,9 +330,8 @@ All notable changes to OmniDeck are documented here. Format follows
   the Google s2 favicon fallback is gone — with it on, only DuckDuckGo's icon service and the
   site itself are asked. With fetching off, previously cached icons still show and no request
   (not even DNS) is made; turning it off also cancels lookups already in progress, so no
-  further request goes out and nothing they fetched is kept. The update-check opt-in
-  (`check_updates`) now defaults to off; a config that already says `check_updates = true`
-  keeps it (nothing in the app runs the check automatically yet). The README's new
+  further request goes out and nothing they fetched is kept. OmniDeck does not look for
+  updates of itself, whatever `check_updates` says in an older config. The README's new
   **Privacy** section lists every outbound connection OmniDeck can make.
 - **One input router instead of three, and `+page.svelte` is being decomposed**: the three
   parallel input paths (keyboard `if`-chain, gamepad `if`-chain, stick handling) collapse
@@ -392,8 +359,7 @@ All notable changes to OmniDeck are documented here. Format follows
   if the server went away. The hotkey thread deliberately keeps its own connection — it parks
   in `wait_for_event`, which would wedge anything sharing it.
 - **Configuring Jellyfin takes effect without a restart**: the resolved server moved from a
-  process-lifetime `OnceLock` to an invalidatable cache, invalidated after every config save
-  — including a restored backup that changes `[media_server]`. Resolution stays lazy. The
+  process-lifetime `OnceLock` to an invalidatable cache, invalidated after every config save. Resolution stays lazy. The
   config file also now carries a `config_version` stamp, so a future shape change has a
   migration hook to hang off.
 - **Config saves and the deck/media/background commands run off the UI thread**: a shared
@@ -464,9 +430,8 @@ All notable changes to OmniDeck are documented here. Format follows
   the player that the card shows.
 - **The screensaver still comes when the clock is set back** (time sync after boot, or Windows on the same
   machine). It stayed away, or its clock stood still, for as long as the step was.
-- **The phone remote and the sleep timer reach a film from the Media Library.** Play/pause on the
-  phone went past the film and started the music player behind it, stop did nothing, and the sleep
-  timer let the film play on. Next and previous jump between chapters.
+- **The phone remote reaches a film from the Media Library.** Play/pause on the phone went past the
+  film and started the music player behind it, and stop did nothing. Next and previous jump between chapters.
 - **A film from the Media Library waits while Home or the overview is in front.** It has sound, so it
   went on like music does, and that part was missed. It goes on when it is in front again, unless it
   was paused by hand.
@@ -908,32 +873,16 @@ All notable changes to OmniDeck are documented here. Format follows
 - **The Jellyfin token is no longer on mpv's command line**, where every process list and pasted
   diagnostics showed it. mpv reads it from an owner-only file in the runtime directory.
 - **The SteamGridDB key no longer reaches the webview**: `get_config` masks it like the
-  media-server token and PIN hash, and sends `has_steamgriddb_key` instead; `save_settings`
-  keeps the stored key. `restore_config` now shares `get_config`'s masking — it used to return
-  the PIN hash and the key to the webview after a restore.
+  media-server token, and sends `has_steamgriddb_key` instead; `save_settings`
+  keeps the stored key.
 - **The mpv direct-play stream authenticates with a header, not an `api_key` query
   parameter**: the token no longer appears on URL-shaped surfaces — mpv's log, OSD and
   IPC socket, its watch-later state, or the server's HTTP access log.
-- **The PIN hash never crosses IPC**: `pin_hash` is masked behind a `has_pin: Option<bool>`
-  presence flag that is cleared before any disk write, and `locked_categories` is writable
-  only through the PIN-verified `set_locked_categories` — a plain settings save can no longer
-  empty the locked list to walk around the PIN.
+- **The phone remote's token** is masked before the config goes to the page, compared in constant time
+  and never logged.
 - **The artwork fetch can't become an open proxy**: `get_artwork` fetches with the media
   server's token attached, so its URL argument is gated by `url_within_base` before anything
   leaves the machine — a compromised webview naming a lookalike host gets nothing (tested).
-- **The audio switcher only accepts sinks it enumerated itself**: `audio_set_output` matches
-  its argument against our own sink list before it reaches `pactl`, which is invoked
-  argv-only and never through a shell, so a crafted frontend value has nowhere to go
-  (unit-tested with an injection-shaped id).
-- **Credentials stay out of backups and off the wire**: config backups exclude the
-  media-server token, the SteamGridDB key and the PIN hash by default (a backup is meant to travel), and a
-  restore carrying none keeps the credentials already on the machine. The phone remote's
-  token is masked over IPC, stripped from backups the same way, compared in constant time
-  (length differences fold into the accumulator — no early return), and never logged.
-- **`argon2` added as a runtime dependency** (`pin.rs`) — deliberately: a PIN gate is worth a
-  vetted password hash rather than a hand-rolled one. (Not the only new runtime dependency of
-  this release: `rusqlite`, `zbus` and `clap` came too, see their entries.) The phone remote
-  and its HTTP server added none.
 - **Jellyfin media/parent ids are validated at the IPC boundary** (`browse()`, `poster()`,
   `media_play()`): alphanumeric + hyphen, bounded — rejecting `../`, `&`, `/` injection from
   an arbitrary frontend-supplied string before it's interpolated into a URL path or query.

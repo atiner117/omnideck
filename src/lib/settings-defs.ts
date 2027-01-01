@@ -300,11 +300,7 @@ export const SETTING_DEFS: SettingDef[] = [
     value: (s) => (s.fetch_remote_icons ? "on" : "off"),
     cycle: (s) => ({ fetch_remote_icons: !s.fetch_remote_icons }),
   },
-  {
-    key: "updatecheck", label: "Update checks", type: "cycle",
-    value: (s) => (s.check_updates ? "on" : "off"),
-    cycle: (s) => ({ check_updates: !s.check_updates }),
-  },
+  // No row for `check_updates`: nothing runs the check yet, so the switch did nothing.
   { key: "hdr-launchers", label: "Launchers", type: "header" },
   { key: "addcustom", label: "Add custom launcher", type: "action" },
   // Pad-only reachability (pad audit D1/D5): before these rows, Help needed ?/F1 and the power
