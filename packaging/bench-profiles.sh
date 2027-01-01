@@ -6,7 +6,7 @@
 # Needs: mpv built with VapourSynth + the MVTools plugin.
 # Usage: bench-profiles.sh [profile-dir]   (default: ~/.config/omnideck/mpv-profiles;
 #   on another host: scp -r the rendered dir + this script over and point at it)
-# Reference (2026-07-08, ares i7-14700K/28t): 1080p cases 2.3-3.4 cores; 4K->60 basic
+# Reference (2026-07-08, i7-14700K/28t): 1080p cases 2.3-3.4 cores; 4K->60 basic
 # 6.2, 4K->60 ultra 10.4, 4K->120 basic 13.1 — all sustained their targets.
 set -uo pipefail
 D="${1:-$HOME/.config/omnideck/mpv-profiles}"

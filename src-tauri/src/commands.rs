@@ -296,6 +296,8 @@ pub async fn launch_game(app: tauri::AppHandle, appid: String, name: Option<Stri
         end_repeat_card(app, id);
         return Ok(());
     }
+    let ended = appid.clone();
+    blocking(move || watchdog::wait_if_just_ended(&ended)).await?;
     launch_game_now(app, appid, name, id)
 }
 
@@ -827,6 +829,7 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
             end_repeat_card(app, id);
             return Ok(());
         }
+        watchdog::wait_if_just_ended(&appid);
         return launch_game_now(app, appid, name, id);
     }
     let name = name.unwrap_or_default();
@@ -1121,17 +1124,18 @@ pub fn game_properties(appid: String) -> Result<(), String> {
         .map_err(|e| spawn_error("steam", &e))
 }
 
-/// Current media snapshot from the MPRIS watcher's state (no I/O). The frontend calls this
+/// Current media snapshot from the MPRIS watcher's state. The frontend calls this
 /// once at mount — before its `media-changed` listener attaches — then relies on events.
-#[tauri::command]
-pub fn media_now_playing() -> Option<mpris::MediaInfo> {
-    mpris::now_playing()
+/// Not on the main thread: which app a player belongs to can take a question to X11.
+#[tauri::command(async)]
+pub fn media_now_playing() -> Vec<mpris::MediaInfo> {
+    mpris::players()
 }
 
-/// Control the active MPRIS player (play-pause / next / previous) over the session bus.
+/// Control the MPRIS player `bus` (play-pause / next / previous) over the session bus.
 #[tauri::command]
-pub async fn media_control(action: String) -> Result<(), String> {
-    mpris::control(&action).await
+pub async fn media_control(action: String, bus: Option<String>) -> Result<(), String> {
+    mpris::control(&action, bus.as_deref()).await
 }
 
 /// Quit the launcher. In a gamescope session this exits CLIENTCMD, which ends the
