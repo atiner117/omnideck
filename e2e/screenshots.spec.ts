@@ -546,6 +546,30 @@ test("a second press while a film comes up does not open the library behind it",
   await expect(library).toBeVisible();
 });
 
+test("the next episode is still offered when the answer comes while the last start is going on", async ({ page }) => {
+  await boot(page);
+  const next = { ...defaultBackend().mediaSections.next_up[0] };
+  const dialog = page.locator("[aria-labelledby=dlg-next]");
+  const plays = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c === "media_play").length);
+  const south = async () => {
+    await emit(page, "gamepad-event", { kind: "button_pressed", code: "South" });
+    await emit(page, "gamepad-event", { kind: "button_released", code: "South" });
+  };
+  await emit(page, "media-next", next);
+  await south();
+  await expect.poll(plays).toBe(1);
+  // An episode resumed in its last seconds ends at once.
+  await emit(page, "media-next", next);
+  await expect(dialog).toHaveCount(1);
+  await south();
+  await page.waitForTimeout(300);
+  await expect(dialog).toHaveCount(1);
+  await page.waitForTimeout(1500);
+  await south();
+  await expect.poll(plays).toBe(2);
+  await expect(dialog).toHaveCount(0);
+});
+
 test("the Media Library tile can be pinned to Home and opened from there (XF-15)", async ({ page }) => {
   await boot(page);
   await page.keyboard.press("h");

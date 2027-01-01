@@ -689,6 +689,7 @@
   // evening later.
   let starts = 0, lastFilm = 0;
   function playNext() {
+    if (launchBusy) return; // the question stays: playMedia would drop the answer
     const n = nextUp;
     nextUp = null;
     if (n) playMedia(n.id, n.name, rowStartSecs(n, false));
