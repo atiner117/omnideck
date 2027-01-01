@@ -629,6 +629,8 @@ All notable changes to OmniDeck are documented here. Format follows
 - **A game that needs long to start has its card all the same.** With an update first, or on a slow machine, a
   game from Steam, Lutris or Heroic came up after OmniDeck had stopped waiting for it: it had no card, and
   closing everything left it running. OmniDeck now looks for it for an hour; its tile stays free meanwhile.
+- **PS pressed again because nothing happened still goes Home.** When the page stood still for some seconds, both
+  presses came at once and the second took back the first.
 - **On a slow disk an app no longer waits for the last save before it starts.** Every start saves what was used
   last, and while a hard disk was busy (Steam downloading) the next app came many seconds later.
 - Restoring a backup over a settings file that does not parse keeps the PIN and the pairings in it, and a
