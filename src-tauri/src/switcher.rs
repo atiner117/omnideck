@@ -2291,14 +2291,17 @@ pub(crate) fn app_is_starting(id: Option<&str>) -> bool {
 /// Is `app`, which has no window, still on its way to one? Not if it had one already and closed to
 /// the tray, or started there: starting it again is how its window opens. A browser has no tray.
 /// From a slow disk a big program needs longer than `APP_STARTING`, and then it is busy; one that
-/// sits in the tray is not.
+/// sits in the tray is not, or not for long: one that works there for ever still opens by its tile.
 /// (A game's launcher may show a window before the game does, so games do not ask this.)
 fn is_slow_start(app: &crate::watchdog::LiveApp) -> bool {
     !app.had_window
         && (web_tile(None, "", &app.exec).is_some()
             || crate::watchdog::younger_than(app.starttime, crate::watchdog::APP_STARTING)
-            || is_working(app.group))
+            || (crate::watchdog::younger_than(app.starttime, LOADING) && is_working(app.group)))
 }
+
+/// The longest a program loads before its first window.
+const LOADING: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// Do the processes of `group` compute (a tenth of a core or more) or wait for a disk? Takes up to 0.3 s.
 fn is_working(group: u32) -> bool {
@@ -3222,6 +3225,8 @@ mod tests {
         assert!(!slow(&in_tray), "it started in the tray");
         let (_end, loading) = run("while :; do :; done");
         assert!(slow(&loading), "a big program on a slow machine");
+        let long_ago = ((up - 300.0).max(0.0) * unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as f64) as u64;
+        assert!(!slow(&crate::watchdog::LiveApp { starttime: long_ago, ..loading.clone() }), "it works in the tray");
         assert!(!slow(&crate::watchdog::LiveApp { had_window: true, ..loading }), "busy in the tray");
         assert!(slow(&crate::watchdog::LiveApp { exec: argv(&["brave", "--app=https://a.b"]), ..app("page#1", half_a_minute_ago) }), "a browser has no tray");
         assert!(!slow(&crate::watchdog::LiveApp { had_window: true, ..app("notes#1", now) }), "it closed to the tray");

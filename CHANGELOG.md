@@ -631,6 +631,8 @@ All notable changes to OmniDeck are documented here. Format follows
   closing everything left it running. OmniDeck now looks for it for an hour; its tile stays free meanwhile.
 - **PS pressed again because nothing happened still goes Home.** When the page stood still for some seconds, both
   presses came at once and the second took back the first.
+- **A program that loads for longer than 15 seconds starts once**, however often its tile is pressed. Each press
+  after that started one more copy.
 - **On a slow disk an app no longer waits for the last save before it starts.** Every start saves what was used
   last, and while a hard disk was busy (Steam downloading) the next app came many seconds later.
 - Restoring a backup over a settings file that does not parse keeps the PIN and the pairings in it, and a
