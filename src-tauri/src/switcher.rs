@@ -2250,10 +2250,34 @@ fn until_it_comes(group: u32, gen: u64, show: impl Fn() -> bool) -> bool {
             // One of its own in front: gamescope went on just as `show` gave up.
             !wins.is_empty() && (late || wins.contains(&front) || deck_is_focused(conn, root))
         });
-        if waits != Some(true) || generation() != gen || std::time::Instant::now() >= until { return false; }
+        if waits != Some(true) || generation() != gen { return false; }
+        if std::time::Instant::now() >= until {
+            wake_if_it_comes(group, gen);
+            return false;
+        }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     true
+}
+
+/// `until_it_comes` has given up on `group` and frozen it again, but gamescope still has the request
+/// to show it in its queue, and carries it out when it goes on. Then it was asked for after all:
+/// finish what the press began, unless something newer was asked for. In front and frozen it would
+/// take no key.
+fn wake_if_it_comes(group: u32, gen: u64) {
+    std::thread::spawn(move || {
+        for _ in 0..240 {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            if generation() != gen { return; }
+            let came = with_x11(|conn, root| {
+                gamescope_focused_window(conn, root).is_some_and(|front| app_windows(conn, root, group).contains(&front))
+            });
+            if came != Some(true) { continue; }
+            let _transition = crate::sync::lock_or_recover(&TRANSITION, "switcher.TRANSITION");
+            if show_group_once(group, gen) { tracing::info!("switcher: group {group} came up late"); }
+            return;
+        }
+    });
 }
 
 /// `show_group` body. Caller holds TRANSITION (`deliberate`) for generation `gen`.
