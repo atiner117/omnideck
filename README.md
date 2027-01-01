@@ -51,7 +51,7 @@ profiles when the hardware can handle it.
   (series → seasons → episodes) inside OmniDeck and **direct-play through mpv** with
   hardware decode; an existing `jellyfin-mpv-shim` pairing is adopted automatically
   (zero setup), and `[media_server] mpv_args` can reuse your mpv/VapourSynth profiles.
-- 🎞️ **Auto-tuned playback profiles** — when mpv is built with VapourSynth, OmniDeck
+- 🎞️ **Auto-tuned playback profiles** — OmniDeck
   generates a display-aware profile set (`~/.config/omnideck/mpv-profiles/`) and uses it
   for direct-play automatically: GPU upscaling + HDR tone mapping + debanding
   (`profile=high-quality`, `vo=gpu-next`), plus motion interpolation targeting **your
@@ -68,7 +68,8 @@ profiles when the hardware can handle it.
   `F1` reset · `F9` status. Picture and sound stay together when you skip around while interpolating.
   Opt out with `[media_server] auto_profiles = false`, or set `mpv_args` to use
   your own set; `omnideck mpvprofiles` renders + reports what was detected, and deleting
-  the `# omnideck-generated` header line in any rendered file makes it yours to edit. For
+  the `# omnideck-generated` header line in any rendered file makes it yours to edit.
+  Interpolation and denoise need an mpv built with VapourSynth; the rest works with any mpv. For
   daily use *outside* the session (e.g. casting via jellyfin-mpv-shim, where the panel rate
   can't be auto-probed), set `[media_server] display_fps = 165.08` so the set bakes your real
   refresh instead of the 60 fallback; `audio_samplerate = 96000` forces mpv's output rate for

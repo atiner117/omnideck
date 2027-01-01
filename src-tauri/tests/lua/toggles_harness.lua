@@ -7,7 +7,8 @@
 -- with labels, the refresh seek mpv makes after a vf change (same position), interpolate-rife.vpy
 -- re-running (and re-writing its status) on every filter change and seek, timers on a fake clock,
 -- subprocesses, log messages, and the pause property.
-local SCRIPT = assert(arg[1], "usage: lua toggles_harness.lua <rendered omnideck-toggles.lua>")
+local SCRIPT = assert(arg[1], "usage: lua toggles_harness.lua <rendered omnideck-toggles.lua> [<the same for an mpv without VapourSynth>]")
+local NO_FILTERS = arg[2]
 local unpack = table.unpack or unpack
 
 local failures, passed = 0, 0
@@ -50,7 +51,7 @@ local function new_world(opts)
     now = 100.0, env = opts.env or {}, props = {}, vf = {}, ops = {}, osd = {}, subprocs = {},
     handlers = {}, keys = {}, msgs = {}, timers = {}, observers = {}, log = {}, status = nil, inits = 0, removed = {},
     init_delay = opts.init_delay or 0.3, seek_init_delay = opts.init_delay or 0.15, guard_status = opts.guard_status or 0,
-    files = opts.files or {}, reject_ud = opts.reject_ud or false,
+    files = opts.files or {}, reject_ud = opts.reject_ud or false, script = opts.script or SCRIPT,
     -- what interpolate-rife.vpy decides for a user-data string
     rife = opts.rife or function() return { engine = "trt", cls = "fhd", k = 4, target = 95.904,
       src_fps = 23.976, synth_rate = 71.928, cap = 146.27, headroom = 0.7, reason = "ok" } end,
@@ -219,7 +220,7 @@ end
 local function open_file(opts)
   W = new_world(opts)
   install_mock()
-  dofile(SCRIPT)
+  dofile(W.script)
   -- mpv opens the file, runs the hook with no track selected and no rate known, and then plays
   local tracks, fps = W.props["track-list"], W.props["container-fps"]
   local bare = {}
@@ -764,6 +765,26 @@ scenario("a film that starts in the middle gets interpolation once it runs", fun
   start({ props = { start = "0", ["script-opts"] = opts } })
   check(W.filters_at_start == 3, "from the beginning it is there at once")
 end)
+
+if NO_FILTERS then
+  scenario("an mpv without VapourSynth says so and keeps the other keys", function()
+    start({ script = NO_FILTERS })
+    for k, what in pairs({ F4 = "Interpolation", F3 = "Denoise" }) do
+      key(k)
+      check(W.osd[#W.osd]:find(what .. " needs an mpv with VapourSynth", 1, true), k .. " says why, got " .. W.osd[#W.osd])
+      check(#W.vf == 0, k .. " adds no filter")
+    end
+    W.msgs["omnideck-interp"]("ai"); advance(2)
+    check(#W.vf == 0 and state().active ~= "ai", "no way around it")
+    key("F6"); check(W.props.deband == false, "deband still switches")
+    key("F5"); check(state().scale == "regular", "scaling still switches, got " .. tostring(state().scale))
+    key("F1"); check(W.props.deband == true and #W.vf == 0, "reset works")
+    -- chosen with another mpv, or written in an mpv.conf of one's own
+    start({ script = NO_FILTERS, props = { ["script-opts"] = { ["omnideck-interp"] = "smooth", ["omnideck-denoise"] = "yes", ["omnideck-stretch"] = "yes" } } })
+    check(#W.vf == 0 and #W.ops == 0, "no filter from the episode before, got " .. table.concat(W.ops, "; "))
+    check(state().interp == "off" and not state().denoise and W.props.panscan == 1.0, "the rest is taken over")
+  end)
+end
 
 print(("%d checks passed, %d failed"):format(passed, failures))
 os.exit(failures == 0 and 0 or 1)

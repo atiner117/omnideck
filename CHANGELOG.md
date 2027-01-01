@@ -452,6 +452,9 @@ All notable changes to OmniDeck are documented here. Format follows
 - **A film goes on after the media server restarted.** With mpv 0.42 a server that was gone for a
   second or two ended the film, and OmniDeck was back on Home. mpv now waits up to a minute and
   goes on at the same place.
+- **Films in an mpv without VapourSynth keep the picture settings.** OmniDeck dropped its whole
+  profile set there, with HDR tone mapping, better scaling and debanding. Now only interpolation
+  (`F4`) and denoise (`F3`) are missing, and those keys say why.
 - **A player frozen with its app no longer plays on** (`mpris.rs`): a hidden app without sound is
   stopped (SIGSTOP), so its player sends nothing more. If its last word was "Playing", the Now
   Playing card kept playing on Home, its bars kept moving, and the screensaver never came. A

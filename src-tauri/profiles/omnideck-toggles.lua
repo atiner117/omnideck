@@ -59,6 +59,9 @@ local mp = require "mp"
 local utils = require "mp.utils"
 
 local VPY = "{{PROFILE_DIR}}"
+-- Interpolation (F4) and denoise (F3) are VapourSynth scripts. An mpv built without it keeps the rest.
+local HAVE_FILTERS = "{{VAPOURSYNTH}}" ~= "no"
+local NEEDS_FILTERS = "needs an mpv with VapourSynth"
 local DISPLAY_FPS_HINT = tonumber("{{DISPLAY_FPS_HINT}}") or 0
 local RIFE_VPY = VPY .. "/interpolate-rife.vpy"
 local mypid = mp.get_property_number("pid", 0)
@@ -744,6 +747,7 @@ local function skip_chapter(n, quietly)
 end
 
 local function set_interp(i)
+  if INTERP[i].file and not HAVE_FILTERS then osd("Interpolation " .. NEEDS_FILTERS, 4); return end
   interp = i
   if i == AI then steps_this_file = 0 end
   local done = change_vf("enter")
@@ -759,6 +763,7 @@ local function cycle_interp()
 end
 
 local function toggle_denoise()
+  if not HAVE_FILTERS then osd("Denoise " .. NEEDS_FILTERS, 4); return end
   denoise = not denoise
   change_vf("step")
   osd("Denoise: " .. (denoise and "ON" or "OFF"))
@@ -867,9 +872,9 @@ local function take_over()
   local function opt(k) return type(before) == "table" and before["omnideck-" .. k] or nil end
   local said = {}
   for i, q in ipairs(INTERP) do
-    if i ~= OFF and q.name == opt("interp") then interp = i; said[#said + 1] = "interpolation " .. q.name end
+    if i ~= OFF and HAVE_FILTERS and q.name == opt("interp") then interp = i; said[#said + 1] = "interpolation " .. q.name end
   end
-  if opt("denoise") == "yes" then denoise = true; said[#said + 1] = "denoise" end
+  if HAVE_FILTERS and opt("denoise") == "yes" then denoise = true; said[#said + 1] = "denoise" end
   if opt("stretch") == "yes" then
     stretch = true; said[#said + 1] = "fill the screen"
     mp.set_property_number("panscan", 1.0)
