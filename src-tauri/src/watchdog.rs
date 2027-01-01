@@ -185,7 +185,7 @@ pub fn close_group(group: u32) -> bool {
 /// Kernel start time (clock ticks since boot) of `pid` from /proc/<pid>/stat field 22.
 /// None when the process is gone or unreadable.
 pub(crate) fn proc_start_time(pid: u32) -> Option<u64> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let stat = crate::proc::read_proc(pid, "stat")?;
     // comm (field 2) can contain spaces/parens — parse after the LAST ')'. The remaining
     // whitespace fields start at state (field 3), so starttime (field 22) is index 19.
     let rest = stat.rsplit_once(')')?.1;
@@ -1092,7 +1092,7 @@ fn steam_app_process_running(appid: &str) -> bool {
 /// `(ppid, starttime)` from /proc/<pid>/stat — same field discipline as `proc_start_time`
 /// (parse after the LAST ')' so a comm with spaces/parens can't shift the fields).
 fn proc_ppid_and_start(pid: u32) -> Option<(u32, u64)> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let stat = crate::proc::read_proc(pid, "stat")?;
     let rest = stat.rsplit_once(')')?.1;
     let mut f = rest.split_whitespace();
     let ppid = f.nth(1)?.parse().ok()?; // state, PPID

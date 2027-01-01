@@ -69,6 +69,13 @@ pub fn output_with_timeout(mut cmd: Command, timeout: Duration) -> Option<Output
     Some(Output { status, stdout, stderr: Vec::new() })
 }
 
+/// The text of `/proc/<pid>/<file>`. The kernel cuts a process name after 15 bytes, also in the
+/// middle of a letter, so this is not always UTF-8 ("Космонавты").
+pub fn read_proc(pid: u32, file: &str) -> Option<String> {
+    let raw = std::fs::read(format!("/proc/{pid}/{file}")).ok()?;
+    Some(String::from_utf8_lossy(&raw).into_owned())
+}
+
 /// The arguments in a `/proc/<pid>/cmdline`. They are separated by NUL bytes, but Chromium
 /// (seen with Brave 2026-12) rewrites its own as ONE string with spaces; that is split at the
 /// spaces, which is enough to find a flag or an address in it.
@@ -121,6 +128,7 @@ mod tests {
     }
 
     use super::{output_with_timeout, spawn_lasting};
+    use std::os::unix::process::CommandExt as _;
     use std::process::{Child, Command};
     use std::time::Duration;
 
@@ -157,6 +165,31 @@ mod tests {
     fn a_program_that_is_not_there_is_still_reported() {
         let e = spawn_lasting(Command::new("/nonexistent/omnideck-test")).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn a_process_name_cut_inside_a_letter_is_still_read() {
+        let program = std::env::temp_dir().join(format!("Космонавты-{}", std::process::id()));
+        // A link, not a copy: a copy cannot be started ("text file busy") while another test forks.
+        let _ = std::fs::remove_file(&program);
+        std::os::unix::fs::symlink("/bin/sleep", &program).unwrap();
+        let mut child = Command::new(&program).arg("20").process_group(0).spawn().unwrap();
+        let pid = child.id();
+        // The name follows a moment after `spawn` returns: exec lets the parent go on first.
+        let mut raw = Vec::new();
+        for _ in 0..200 {
+            raw = std::fs::read(format!("/proc/{pid}/stat")).unwrap();
+            if std::str::from_utf8(&raw).is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (group, started) = (crate::switcher::pgid_of(pid), crate::watchdog::proc_start_time(pid));
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_file(&program);
+        assert!(String::from_utf8(raw).is_err(), "control: the kernel cut the name inside a letter");
+        assert!(group == pid && started.is_some());
     }
 
     #[test]
