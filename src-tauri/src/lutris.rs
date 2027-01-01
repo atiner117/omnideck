@@ -142,18 +142,24 @@ fn private_copy(src: &Path) -> std::io::Result<PathBuf> {
 }
 
 fn copy_into(src: &Path, temp: &Path) -> std::io::Result<PathBuf> {
-    use std::os::unix::fs::OpenOptionsExt as _;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let dst = temp.join(format!("omnideck-lutris-{}-{stamp}.db", std::process::id()));
-    let copy = |from: &Path, to: &Path| -> std::io::Result<()> {
+    copy_as(src, &dst).map(|()| dst)
+}
+
+fn copy_as(src: &Path, dst: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let mut made = Vec::new(); // only these are ours to delete
+    let mut copy = |from: &Path, to: &Path| -> std::io::Result<()> {
         let mut out = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(to)?;
+        made.push(to.to_path_buf());
         std::io::copy(&mut std::fs::File::open(from)?, &mut out).map(|_| ())
     };
-    let all = || -> std::io::Result<()> {
-        copy(src, &dst)?;
+    let mut all = || -> std::io::Result<()> {
+        copy(src, dst)?;
         for ext in ["-wal", "-journal"] {
             let side = PathBuf::from(format!("{}{ext}", src.display()));
             if side.is_file() {
@@ -165,13 +171,11 @@ fn copy_into(src: &Path, temp: &Path) -> std::io::Result<PathBuf> {
         }
         Ok(())
     };
-    match all() {
-        Ok(()) => Ok(dst),
-        Err(e) => {
-            remove_copy(&dst);
-            Err(e)
-        }
+    let done = all();
+    if done.is_err() {
+        made.iter().for_each(|f| drop(std::fs::remove_file(f)));
     }
+    done
 }
 
 /// What changes when Lutris writes: size and mtime of the database, its journal and its WAL.
@@ -369,6 +373,29 @@ mod tests {
         std::fs::remove_file(&journal).unwrap();
         assert!(copy_into(&db, &temp).is_ok());
         assert_eq!(left(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two looks at the library in the same instant get the same name. The one that comes second fails,
+    /// and it took the other's copy with it.
+    #[test]
+    fn a_copy_that_fails_leaves_what_others_made() {
+        let dir = std::env::temp_dir().join(format!("omnideck-pga-others-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (db, dst) = (dir.join("pga.db"), dir.join("copy.db"));
+        let side = |p: &Path, ext: &str| PathBuf::from(format!("{}{ext}", p.display()));
+        for ext in ["", "-wal", "-journal"] {
+            std::fs::write(side(&db, ext), "mine").unwrap();
+            std::fs::write(side(&dst, ext), "theirs").unwrap();
+        }
+        let theirs = |ext: &str| std::fs::read_to_string(side(&dst, ext)).is_ok_and(|t| t == "theirs");
+        assert_eq!(copy_as(&db, &dst).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(theirs("") && theirs("-wal") && theirs("-journal"));
+        // Only the journal is somebody else's: what this one made goes, that stays.
+        std::fs::remove_file(&dst).unwrap();
+        std::fs::remove_file(side(&dst, "-wal")).unwrap();
+        assert!(copy_as(&db, &dst).is_err());
+        assert!(!dst.exists() && !side(&dst, "-wal").exists() && theirs("-journal"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
