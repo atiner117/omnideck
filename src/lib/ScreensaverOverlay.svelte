@@ -126,10 +126,35 @@
       e.preventDefault();
       e.stopPropagation();
     }
+    wakingPress = false; // a click that Enter makes on a button is no part of an older press
   }
   function onWindowPointer() {
     lastLocal = readClock();
     wake();
+  }
+  // The cover lets the pointer through, so the click that follows a waking press landed on the
+  // tile under it and started it (XF-12). It is kept from the page; the next press is meant.
+  let wakingPress = false;
+  function onWindowPress() {
+    wakingPress = stage !== "off";
+    onWindowPointer();
+  }
+  // The press itself too: it puts the focus on the button under it, and in the overview the focus
+  // selects. A click that woke the screen over "Close" left Close selected.
+  function onWindowMouseDown(e: MouseEvent) {
+    if (!wakingPress) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  function onWindowClick(e: MouseEvent) {
+    if (!wakingPress) return;
+    wakingPress = false;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  function onWindowWheel(e: WheelEvent) {
+    if (stage !== "off") e.stopPropagation(); // nor does a waking turn of the wheel move the cursor
+    onWindowPointer();
   }
 
   onMount(() => {
@@ -147,10 +172,18 @@
       })
       .catch(() => {}); // no config → defaults; the overlay must never break boot
 
-    api
-      .mediaNowPlaying()
-      .then((all) => (playing = all.some((p) => p.status === "Playing")))
-      .catch(() => {});
+    // The first state is asked for once the media listener below is in place, and taken only if
+    // no event came in meanwhile: a slow first answer must not undo a newer one (XF-17).
+    let mediaEvents = 0;
+    const onMedia = api.onMediaChanged((e) => {
+      mediaEvents++;
+      playing = e.payload.some((p) => p.status === "Playing");
+      if (playing) wake();
+    });
+    onMedia.then(() => {
+      const seen = mediaEvents;
+      api.mediaNowPlaying().then((all) => { if (mediaEvents === seen) playing = all.some((p) => p.status === "Playing"); }).catch(() => {});
+    }).catch(() => {});
 
     const unsubs: Array<Promise<() => void>> = [
       // Backend idle detection (gamepad thread) — trust it when present.
@@ -165,20 +198,19 @@
       api.onAppExited(() => void wake()),
       api.onGuideTap(() => void wake()),
       api.onGuideHold(() => void wake()),
-      // Never dim over a movie: MPRIS pushes state changes, no polling.
-      api.onMediaChanged((e) => {
-        playing = e.payload.some((p) => p.status === "Playing");
-        if (playing) wake();
-      }),
+      // Never dim over a movie: MPRIS pushes state changes, no polling (registered above).
+      onMedia,
     ];
 
     // Pad input also resets the timer (keyboards/mice are covered by the window listeners).
     const offPad = registerPadWake(wake);
     window.addEventListener("focus", wake);
     window.addEventListener("keydown", onWindowKey, true);
-    window.addEventListener("pointerdown", onWindowPointer, true);
+    window.addEventListener("pointerdown", onWindowPress, true);
+    window.addEventListener("mousedown", onWindowMouseDown, true);
+    window.addEventListener("click", onWindowClick, true);
     window.addEventListener("pointermove", onWindowPointer, true);
-    window.addEventListener("wheel", onWindowPointer, true);
+    window.addEventListener("wheel", onWindowWheel, true);
 
     const timer = setInterval(tick, 1000);
     return () => {
@@ -187,9 +219,11 @@
       offPad();
       window.removeEventListener("focus", wake);
       window.removeEventListener("keydown", onWindowKey, true);
-      window.removeEventListener("pointerdown", onWindowPointer, true);
+      window.removeEventListener("pointerdown", onWindowPress, true);
+      window.removeEventListener("mousedown", onWindowMouseDown, true);
+      window.removeEventListener("click", onWindowClick, true);
       window.removeEventListener("pointermove", onWindowPointer, true);
-      window.removeEventListener("wheel", onWindowPointer, true);
+      window.removeEventListener("wheel", onWindowWheel, true);
       for (const u of unsubs) u.then((f) => f()).catch(() => {});
     };
   });

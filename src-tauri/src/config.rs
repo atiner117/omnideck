@@ -883,8 +883,20 @@ fn sanitize_for_backup(mut cfg: Config, include_credentials: bool) -> Config {
         cfg.media_server.token = String::new();
         cfg.settings.steamgriddb_key = String::new();
         cfg.remote.token = String::new();
+        // Only a hash, but of a few digits: whoever has the file can try them all.
+        cfg.settings.pin_hash = String::new();
     }
     cfg
+}
+
+/// A backup without credentials (the default) leaves them empty: keep those of this machine. The
+/// PIN too, or restoring such a backup would remove it.
+fn keep_credentials(cfg: &mut Config, current: Config) {
+    let keep = |new: &mut String, now: String| if new.is_empty() { *new = now };
+    keep(&mut cfg.media_server.token, current.media_server.token);
+    keep(&mut cfg.settings.steamgriddb_key, current.settings.steamgriddb_key);
+    keep(&mut cfg.remote.token, current.remote.token);
+    keep(&mut cfg.settings.pin_hash, current.settings.pin_hash);
 }
 
 /// Read `src` as UTF-8 **without following a final symlink** (`O_NOFOLLOW`), and only if it
@@ -973,15 +985,7 @@ pub fn restore_from(src: &std::path::Path) -> Result<Config, String> {
     // Keep current credentials when the backup carries none (sanitized backups blank them).
     let current = load_or_create();
     if current.config_error.is_none() {
-        if cfg.media_server.token.is_empty() {
-            cfg.media_server.token = current.media_server.token;
-        }
-        if cfg.settings.steamgriddb_key.is_empty() {
-            cfg.settings.steamgriddb_key = current.settings.steamgriddb_key;
-        }
-        if cfg.remote.token.is_empty() {
-            cfg.remote.token = current.remote.token;
-        }
+        keep_credentials(&mut cfg, current);
     }
 
     let path = config_path().ok_or("no config path")?;
@@ -1377,6 +1381,7 @@ args = ["--verbose"]
         cfg.settings.steamgriddb_key = "sgdb-secret".into();
         cfg.media_server.token = "jf-secret".into();
         cfg.remote.token = "remotesecret".into();
+        cfg.settings.pin_hash = "$argon2id$hash".into();
         cfg.config_path = "/home/x/.config/omnideck/config.toml".into();
         cfg.config_error = Some("boom".into());
 
@@ -1384,6 +1389,7 @@ args = ["--verbose"]
         assert_eq!(clean.settings.steamgriddb_key, "");
         assert_eq!(clean.media_server.token, "");
         assert_eq!(clean.remote.token, "");
+        assert_eq!(clean.settings.pin_hash, "");
         assert_eq!(clean.config_path, "");
         assert!(clean.config_error.is_none());
 
@@ -1391,7 +1397,26 @@ args = ["--verbose"]
         assert_eq!(keep.settings.steamgriddb_key, "sgdb-secret");
         assert_eq!(keep.media_server.token, "jf-secret");
         assert_eq!(keep.remote.token, "remotesecret");
+        assert_eq!(keep.settings.pin_hash, "$argon2id$hash");
         assert_eq!(keep.config_path, ""); // IPC-only fields always stripped
+    }
+
+    #[test]
+    fn a_backup_without_credentials_keeps_those_of_this_machine() {
+        let with = |s: &str| {
+            let mut cfg = Config::default();
+            cfg.settings.steamgriddb_key = format!("{s} key");
+            cfg.settings.pin_hash = format!("{s} pin");
+            cfg.media_server.token = format!("{s} server");
+            cfg.remote.token = format!("{s} remote");
+            cfg
+        };
+        let secrets = |c: &Config| [&c.settings.steamgriddb_key, &c.settings.pin_hash, &c.media_server.token, &c.remote.token].map(String::clone);
+        for (include, from) in [(false, "this"), (true, "backup")] {
+            let mut restored = sanitize_for_backup(with("backup"), include);
+            super::keep_credentials(&mut restored, with("this"));
+            assert_eq!(secrets(&restored), secrets(&with(from)));
+        }
     }
 
     #[test]

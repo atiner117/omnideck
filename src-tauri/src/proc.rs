@@ -1,6 +1,7 @@
 // OmniDeck — tiny child-process helpers shared by modules that shell out.
 use std::io::Read;
-use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::os::unix::process::CommandExt;
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -31,42 +32,58 @@ pub fn spawn_lasting(cmd: Command) -> std::io::Result<Child> {
 }
 
 /// `Command::output()` with a deadline: spawn, drain stdout on a reader thread, poll
-/// `try_wait`, and KILL the child when the deadline passes (returning None). Plain
+/// `try_wait`, and KILL the command when the deadline passes (returning None). Plain
 /// `.output()` waits forever, and the callers here sit on paths that must not hang — the
 /// deck-open freeze policy (pactl against a wedged PipeWire) and the first-play mpv
 /// capability probe (stalled NFS binary). The reader thread drains concurrently so a chatty
 /// child (pactl with dozens of sink-inputs) can't block on a full pipe and eat the deadline.
+///
+/// The command gets a process group of its own, because it can be a wrapper script: what that
+/// started holds the pipe open and has to go too.
 pub fn output_with_timeout(mut cmd: Command, timeout: Duration) -> Option<Output> {
-    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let deadline = Instant::now() + timeout;
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0);
     let mut child = cmd.spawn().ok()?;
     // stdout is always Some here: we set Stdio::piped() above.
     let mut stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
+    let (done, output) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         let mut buf = Vec::new();
         let _ = stdout.read_to_end(&mut buf);
-        buf
+        let _ = done.send(buf);
     });
-    let start = Instant::now();
-    let status: ExitStatus = loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if start.elapsed() >= timeout => {
-                let _ = child.kill();
-                let _ = child.wait(); // reap — no zombie
-                let _ = reader.join(); // kill closed the pipe — reader sees EOF
-                return None;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
-            Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait(); // reap — no zombie
-                let _ = reader.join();
-                return None;
-            }
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(25)),
+            _ => break None,
         }
     };
-    let stdout = reader.join().ok()?;
-    Some(Output { status, stdout, stderr: Vec::new() })
+    // It has ended: what it wrote is here in a moment, also when that was the last moment.
+    let left = deadline.saturating_duration_since(Instant::now()).max(Duration::from_millis(100));
+    let stdout = status.and_then(|_| output.recv_timeout(left).ok());
+    if stdout.is_none() {
+        // SAFETY: plain syscall on the group created above.
+        unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+        let _ = child.wait(); // reap — no zombie
+    }
+    Some(Output { status: status?, stdout: stdout?, stderr: Vec::new() })
+}
+
+/// Start a command nobody waits for, and reap it when it ends: a dropped `Child` stays a zombie
+/// for as long as OmniDeck runs. Returns its pid.
+pub fn spawn_and_forget(cmd: Command) -> std::io::Result<u32> {
+    let mut child = spawn_lasting(cmd)?;
+    let pid = child.id();
+    std::thread::spawn(move || child.wait());
+    Ok(pid)
+}
+
+/// The text of `/proc/<pid>/<file>`. The kernel cuts a process name after 15 bytes, also in the
+/// middle of a letter, so this is not always UTF-8 ("Космонавты").
+pub fn read_proc(pid: u32, file: &str) -> Option<String> {
+    let raw = std::fs::read(format!("/proc/{pid}/{file}")).ok()?;
+    Some(String::from_utf8_lossy(&raw).into_owned())
 }
 
 /// The arguments in a `/proc/<pid>/cmdline`. They are separated by NUL bytes, but Chromium
@@ -106,6 +123,24 @@ fn flatpak_app(info: &str, runtime: &std::path::Path) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
+    use super::{output_with_timeout, spawn_and_forget, spawn_lasting};
+    use std::os::unix::process::CommandExt as _;
+    use std::process::{Child, Command};
+    use std::time::{Duration, Instant};
+
+    /// Alive, or a zombie nobody has waited for.
+    fn exists(pid: &str) -> bool {
+        std::path::Path::new("/proc").join(pid).exists()
+    }
+
+    fn gone_within(pid: &str, limit: Duration) -> bool {
+        let start = Instant::now();
+        while exists(pid) && start.elapsed() < limit {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        !exists(pid)
+    }
+
     #[test]
     fn a_flatpak_player_is_found_behind_its_proxy() {
         let dir = std::env::temp_dir().join(format!("omnideck-flatpak-{}", std::process::id()));
@@ -120,9 +155,28 @@ mod tests {
         assert_eq!(super::behind_proxy(std::process::id()), std::process::id()); // not a Flatpak
     }
 
-    use super::{output_with_timeout, spawn_lasting};
-    use std::process::{Child, Command};
-    use std::time::Duration;
+    /// A wrapper script (a custom `mpv` on PATH) whose own child hangs: a 300 ms limit took as
+    /// long as that child, whether the script waited for it or had ended.
+    #[test]
+    fn a_hanging_child_of_a_wrapper_does_not_outlast_the_deadline() {
+        let file = std::env::temp_dir().join(format!("omnideck-proc-{}", std::process::id()));
+        for end in ["wait", "exit 0"] {
+            let mut wrapper = Command::new("sh");
+            wrapper.args(["-c", &format!("sleep 20 & echo $! > \"$0\"; {end}")]).arg(&file);
+            let start = Instant::now();
+            assert!(output_with_timeout(wrapper, Duration::from_millis(300)).is_none(), "{end}");
+            assert!(start.elapsed() < Duration::from_secs(5), "{end}: {:?}", start.elapsed());
+            let pid = std::fs::read_to_string(&file).unwrap();
+            assert!(gone_within(pid.trim(), Duration::from_secs(5)), "{end}: the child still runs");
+        }
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn a_forgotten_command_leaves_no_zombie() {
+        let pid = spawn_and_forget(Command::new("true")).unwrap().to_string();
+        assert!(gone_within(&pid, Duration::from_secs(5)));
+    }
 
     /// Starts a child that asks for a parent-death signal, from a thread that ends right after.
     fn started_by_a_thread_that_ends(spawn: fn(Command) -> std::io::Result<Child>) -> Child {
@@ -157,6 +211,31 @@ mod tests {
     fn a_program_that_is_not_there_is_still_reported() {
         let e = spawn_lasting(Command::new("/nonexistent/omnideck-test")).unwrap_err();
         assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn a_process_name_cut_inside_a_letter_is_still_read() {
+        let program = std::env::temp_dir().join(format!("Космонавты-{}", std::process::id()));
+        // A link, not a copy: a copy cannot be started ("text file busy") while another test forks.
+        let _ = std::fs::remove_file(&program);
+        std::os::unix::fs::symlink("/bin/sleep", &program).unwrap();
+        let mut child = Command::new(&program).arg("20").process_group(0).spawn().unwrap();
+        let pid = child.id();
+        // The name follows a moment after `spawn` returns: exec lets the parent go on first.
+        let mut raw = Vec::new();
+        for _ in 0..200 {
+            raw = std::fs::read(format!("/proc/{pid}/stat")).unwrap();
+            if std::str::from_utf8(&raw).is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (group, started) = (crate::switcher::pgid_of(pid), crate::watchdog::proc_start_time(pid));
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_file(&program);
+        assert!(String::from_utf8(raw).is_err(), "control: the kernel cut the name inside a letter");
+        assert!(group == pid && started.is_some());
     }
 
     #[test]

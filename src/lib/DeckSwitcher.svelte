@@ -1,8 +1,10 @@
 <!-- Controller task overview: Home is always first; app cards preserve the backend's MRU order.
      The page owns keyboard/gamepad routing and all IPC. -->
 <script lang="ts">
+  import { dialogFocus } from "./dialog";
   import { cardKey, type LiveApp } from "./backend";
   import { pad } from "./pad.svelte";
+  import { pointerMoved, pointerRests } from "./pointer";
 
   let {
     apps,
@@ -25,6 +27,8 @@
     onclose: () => void;
   } = $props();
 
+  pointerRests();
+
   // Focus the highlighted action for keyboard/a11y, even after the last app disappears.
   $effect(() => {
     const i = focus;
@@ -43,12 +47,12 @@
      onclick={onclose} onkeydown={(e) => { if (e.key === "Escape") onclose(); }}></div>
 <!-- ARIA in HTML allows role=dialog on <section>; kept a section so `section.deck` selectors stay. -->
 <!-- svelte-ignore a11y_no_noninteractive_element_to_interactive_role -->
-<section class="deck" role="dialog" aria-modal="true" aria-label="Task overview">
+<section class="deck" role="dialog" aria-modal="true" aria-label="Task overview" use:dialogFocus>
   <h2>Recent apps</h2>
   <div class="deck-row">
     <div class="deck-card" class:sel={focus === 0}>
       <button class="deck-open" data-deck={0} aria-label="Go Home" aria-current={focus === 0 ? "true" : undefined}
-        onclick={() => onselect(0)} onmouseenter={() => onfocus(0)}>
+        onclick={() => onselect(0)} onmousemove={(e) => pointerMoved(e) && onfocus(0)}>
         <span class="deck-icon" aria-hidden="true">⌂</span>
         <span class="deck-name">Home</span>
       </button>
@@ -56,7 +60,7 @@
     {#each apps as a, i (cardKey(a))}
       <div class="deck-card" class:sel={i + 1 === focus && !onClose} class:closing={i + 1 === focus && onClose}>
         <button class="deck-open" data-deck={i + 1} aria-label="Open {a.name}" aria-current={i + 1 === focus ? "true" : undefined}
-          onclick={() => onselect(i + 1)} onmouseenter={() => onfocus(i + 1)}
+          onclick={() => onselect(i + 1)} onmousemove={(e) => pointerMoved(e) && onfocus(i + 1)}
           onfocus={() => { if (onClose && i + 1 === focus) onfocus(i + 1); }}>
           <span class="deck-icon" aria-hidden="true">{iconFor(a)}</span>
           <span class="deck-name">{a.name}</span>
@@ -64,7 +68,7 @@
         <!-- Names its app: "Close" alone read as closing this menu. No ✕ on it: on a PlayStation
              pad that is the button that opens the card. -->
         <button class="deck-x" class:sel={onClose && i + 1 === focus} title="Close {a.name}" aria-label="Close {a.name}" data-deck-close={i + 1}
-          onfocus={() => onfocus(i + 1, true)} onmouseenter={() => onfocus(i + 1, true)}
+          onfocus={() => onfocus(i + 1, true)} onmousemove={(e) => pointerMoved(e) && onfocus(i + 1, true)}
           onclick={(e) => { e.stopPropagation(); onkill(i + 1); }}><span>Close {a.name}</span></button>
       </div>
     {/each}

@@ -57,7 +57,9 @@
   function addCustom() {
     const name = fName.trim();
     const cmd = fExec.trim();
-    if (!name || !cmd) { onclose(); return; }
+    // Keep the form and what was typed: closing here threw the input away without a word (FE-23).
+    if (!name) { onerror("Add a name for the launcher", null); return; }
+    if (!cmd) { onerror("Add a command or a web address", null); return; }
     // Slugify, trimming leading/trailing dashes so "My App!" and "My App?" don't both collapse
     // to "custom-my-app-"; reject a name with no usable characters.
     const base = "custom-" + name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");

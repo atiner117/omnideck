@@ -67,6 +67,16 @@ export type Backend = {
   failing?: Record<string, string>;
   /** How long `deck_open` takes, in ms (the backend hides the apps first). */
   deckOpenMs?: number;
+  /** How long `deck_list` takes, in ms; it answers with the apps live when it was asked. */
+  deckListMs?: number;
+  /** How long `bg_image` takes, in ms; it then answers with a prepared file for the path. */
+  bgImageMs?: number;
+  /** `launch_command` starts something that ends before the launch has answered. */
+  exitsAtOnce?: boolean;
+  /** How long `media_now_playing` takes, in ms; it answers with the state when it was asked. */
+  mediaMs?: number;
+  /** How long `listen()` takes to answer, in ms; the listener is registered at once, as in Tauri. */
+  listenMs?: number;
 };
 
 const app = (

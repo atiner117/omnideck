@@ -145,7 +145,13 @@ impl ServerError {
 impl std::fmt::Display for ServerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ServerError::Net(e) => write!(f, "media server unreachable: {e}"),
+            // For the TV: reqwest's own text is the whole request URL and no reason.
+            ServerError::Net(e) if e.is_timeout() => write!(f, "media server: no answer in time"),
+            ServerError::Net(e) if e.is_connect() => write!(f, "media server: can't connect. Is it switched on?"),
+            ServerError::Net(e) => match std::error::Error::source(e) {
+                Some(why) => write!(f, "media server: the connection failed: {why}"),
+                None => write!(f, "media server: the connection failed"),
+            },
             ServerError::Redirect(to) => write!(
                 f,
                 "media server: redirects to {to}, which OmniDeck does not send its login to. If that is your server, use it as [media_server] url"
