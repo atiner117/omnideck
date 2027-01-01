@@ -449,6 +449,9 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
+- **A film goes on after the media server restarted.** With mpv 0.42 a server that was gone for a
+  second or two ended the film, and OmniDeck was back on Home. mpv now waits up to a minute and
+  goes on at the same place.
 - **A player frozen with its app no longer plays on** (`mpris.rs`): a hidden app without sound is
   stopped (SIGSTOP), so its player sends nothing more. If its last word was "Playing", the Now
   Playing card kept playing on Home, its bars kept moving, and the screensaver never came. A
