@@ -51,14 +51,16 @@ export const launchGame = (appid: string, name: string, id?: string) =>
 /** Launch an imported (non-Steam) game by its tile id; the backend resolves the argv itself. */
 export const launchLibraryGame = (gameId: string, name: string, launchId?: string) =>
   invoke<void>("launch_library_game", { id: gameId, name, launchId });
-// After any save still under way: the backend reads the tile's enhancement from the file.
+// After a change of a tile's enhancement: the backend reads that from the file. No other save, or an app
+// waits for the disk: each start saves "last used", and while Steam downloads that can take many seconds.
 export const launchCommand = (exec: string[], name: string, id?: string) =>
-  lastSave.then(() => invoke<void>("launch_command", { exec, name, id }));
+  lastEnhancement.then(() => invoke<void>("launch_command", { exec, name, id }));
 // ---- saving to config.toml ----
 // Each call says what CHANGED, never "here is my copy": the user may have edited the file since
 // we read it. One at a time, because the backend may run two commands in either order, and
 // "star" then "unstar" must not end up starred.
 let lastSave: Promise<unknown> = Promise.resolve();
+let lastEnhancement: Promise<unknown> = Promise.resolve();
 function save<T>(command: string, args: Record<string, unknown>): Promise<T> {
   const saved = lastSave.then(() => invoke<T>(command, args));
   lastSave = saved.catch(() => {});
@@ -72,7 +74,11 @@ export const saveAppearance = (appearance: Appearance) => save<void>("save_appea
 export const addApp = (app: App) => save<App[]>("add_app", { app });
 export const removeApp = (id: string) => save<App[]>("remove_app", { id });
 /** Set a web tile's streaming enhancement; resolves to the tiles now in the file. */
-export const setEnhancement = (id: string, mode: Enhancement) => save<App[]>("set_enhancement", { id, mode });
+export const setEnhancement = (id: string, mode: Enhancement) => {
+  const saved = save<App[]>("set_enhancement", { id, mode });
+  lastEnhancement = saved.catch(() => {});
+  return saved;
+};
 /** Why a tile set to `mode` would open without enhancement on this machine, or null. */
 export const enhancementBlocker = (mode: Enhancement) => invoke<string | null>("enhancement_blocker", { mode });
 export const setFavorite = (id: string, on: boolean) => save<void>("set_favorite", { id, on });

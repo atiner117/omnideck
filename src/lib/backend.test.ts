@@ -58,4 +58,20 @@ describe("saving to config.toml", () => {
     await fast;
     expect(order).toEqual(["slow", "fast"]);
   });
+
+  it("starts an app without waiting for a save, except for a tile's enhancement", async () => {
+    const order: string[] = [];
+    invoke.mockImplementation(async (command: string) => {
+      if (command !== "launch_command") await new Promise((done) => setTimeout(done, 30)); // a slow disk
+      order.push(command);
+    });
+    const star = api.setFavorite("a", true);
+    await api.launchCommand(["a"], "A", "a#1");
+    await star;
+    expect(order).toEqual(["launch_command", "set_favorite"]);
+    const change = api.setEnhancement("a", "auto");
+    await api.launchCommand(["a"], "A", "a#2");
+    await change;
+    expect(order.slice(2)).toEqual(["set_enhancement", "launch_command"]);
+  });
 });
