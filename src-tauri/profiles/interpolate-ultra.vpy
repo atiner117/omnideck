@@ -39,7 +39,7 @@ else:
 # pixels × TARGET rate, and a 60 Hz display never trips the halving above — yet a 4K
 # source targeting 60 measured 13.5 of 16 cores on a 7800X3D with EASY synthetic motion;
 # real film costs a multiple of that and desyncs. Budget = cpu_threads × 12 Mpx/s (baked
-# by OmniDeck), anchored to ares (14700K/28t = 336 Mpx/s): its known-good 1080p→82.5
+# by OmniDeck), anchored to an i7-14700K (28t = 336 Mpx/s): its known-good 1080p→82.5
 # fits (171M), its known-desync 1080p→165 doesn't (342M). Over budget: lower the target
 # to fit. 0 = CPU thread count unknown, cap disabled.
 budget = float("{{ULTRA_BUDGET_PX}}")
