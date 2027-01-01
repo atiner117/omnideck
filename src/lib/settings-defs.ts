@@ -25,6 +25,8 @@ export const SEARCH_MODES = [
   { mode: "searxng", label: "SearXNG", url: "" }, // self-hosted: user supplies the URL
   { mode: "custom", label: "Custom", url: "" },
 ];
+// The last SearXNG/custom search URL seen while cycling the provider (see the "search" row).
+let customSearchUrl = "";
 const SIZE_MODES = ["small", "medium", "large", "huge", "custom"];
 const BG_DEFAULTS = ["color", "image"];
 const LIVE_WALLPAPERS = ["waves", "waves-plain", "off"];
@@ -272,8 +274,12 @@ export const SETTING_DEFS: SettingDef[] = [
       const c = SEARCH_MODES.findIndex((m) => m.mode === (s.search_mode ?? "duckduckgo"));
       const next = SEARCH_MODES[((c < 0 ? 0 : c) + 1) % SEARCH_MODES.length];
       const patch: Partial<Settings> = { search_mode: next.mode };
+      // A typed URL (SearXNG/custom) is remembered while the presets go past, so a pad user who
+      // cycles once around gets it back: the pad cannot type it again (FE-22).
+      const own = s.search_provider && !SEARCH_MODES.some((m) => m.url === s.search_provider) ? s.search_provider : "";
+      if (own) customSearchUrl = own;
       if (next.url) patch.search_provider = next.url; // preset
-      else if (SEARCH_MODES.some((m) => m.url === s.search_provider)) patch.search_provider = ""; // entering searxng/custom → clear for the URL field
+      else if (!own) patch.search_provider = customSearchUrl; // entering searxng/custom: the remembered URL, or empty for the URL field
       return patch;
     },
   },
@@ -282,7 +288,10 @@ export const SETTING_DEFS: SettingDef[] = [
     visible: (s) => s.search_mode === "searxng" || s.search_mode === "custom",
     value: (s) => s.search_provider || "(not set)",
     get: (s) => s?.search_provider ?? "",
-    set: (v) => ({ search_provider: v }),
+    set: (v) => {
+      if (!v) customSearchUrl = ""; // cleared on purpose: the next trip round must not bring it back
+      return { search_provider: v };
+    },
   },
   // Privacy: every optional outbound lookup is a row here, all off by default (README → Privacy).
   { key: "hdr-privacy", label: "Privacy", type: "header" },
