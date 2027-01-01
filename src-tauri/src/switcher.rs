@@ -2295,7 +2295,9 @@ const COMES_BACK_WITHIN: std::time::Duration = std::time::Duration::from_secs(5)
 fn until_it_comes(group: u32, gen: u64, show: impl Fn() -> bool) -> bool {
     let until = std::time::Instant::now() + COMES_BACK_WITHIN;
     while !show() {
-        let waits = with_x11(|conn, root| {
+        // Not if something was started since (between two attempts a launch does not wait): its window
+        // can have the number of one that is gone, and would be put away.
+        let waits = if_current(gen, || with_x11(|conn, root| {
             let wins = app_windows(conn, root, group);
             let Some(front) = gamescope_focused_window(conn, root) else { return !wins.is_empty() };
             // Another app that was asked for in the same moment, given up and frozen: it came up late.
@@ -2303,7 +2305,7 @@ fn until_it_comes(group: u32, gen: u64, show: impl Fn() -> bool) -> bool {
             if late { let _ = set_mapped(conn, &[front], false); }
             // One of its own in front: gamescope went on just as `show` gave up.
             !wins.is_empty() && (late || wins.contains(&front) || deck_is_focused(conn, root))
-        });
+        })).flatten();
         if waits != Some(true) || generation() != gen { return false; }
         if std::time::Instant::now() >= until {
             wake_if_it_comes(group, gen);
