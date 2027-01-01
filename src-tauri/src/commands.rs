@@ -368,8 +368,8 @@ fn for_ipc(mut cfg: config::Config) -> config::Config {
 }
 
 /// Back up config.toml to `dest` as a sanitized TOML snapshot (roadmap #5). Credentials
-/// (media-server token, SteamGridDB key) are excluded unless `include_credentials` — the
-/// backup is meant to travel (email, cloud drive), the secrets are not. Returns the path
+/// (media-server and phone-remote token, SteamGridDB key, PIN hash) are excluded unless
+/// `include_credentials` — the backup is meant to travel (email, cloud drive), the secrets are not. Returns the path
 /// written so the UI can toast it.
 #[tauri::command]
 pub async fn backup_config(dest: String, include_credentials: bool) -> Result<String, String> {

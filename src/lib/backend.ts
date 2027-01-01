@@ -77,7 +77,7 @@ export const setFavorite = (id: string, on: boolean) => save<void>("set_favorite
 export const addRecentApp = (id: string) => save<void>("add_recent_app", { id });
 export const gameProperties = (appid: string) => invoke<void>("game_properties", { appid });
 /** Write a sanitized TOML backup of config.toml to `dest`; resolves to the path written.
- *  Credentials (media-server token, SteamGridDB key) are excluded unless opted in. */
+ *  Credentials (server and remote token, SteamGridDB key, PIN hash) are excluded unless opted in. */
 export const backupConfig = (dest: string, includeCredentials = false) =>
   invoke<string>("backup_config", { dest, includeCredentials });
 /** Restore config.toml from a backup file (normalized like a hand-edit); resolves to the
