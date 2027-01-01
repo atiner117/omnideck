@@ -2130,10 +2130,17 @@ pub(crate) fn tile_is_starting(id: Option<&str>) -> bool {
 }
 
 /// The same for an app or a web tile: a second start would be a second copy, or one more window of
-/// the same page. Not one that had a window already and closed to the tray: starting that again is
-/// how its window comes back. (A game's launcher may show one before the game does.)
+/// the same page.
 pub(crate) fn app_is_starting(id: Option<&str>) -> bool {
-    session_ok() && comes_up(&crate::watchdog::live_apps(), id, has_window).is_some_and(|a| !a.had_window)
+    session_ok() && comes_up(&crate::watchdog::live_apps(), id, has_window).is_some_and(is_slow_start)
+}
+
+/// Is `app`, which has no window, still on its way to one? Not if it had one already and closed to
+/// the tray, or started there: starting it again is how its window opens. A browser has no tray.
+/// (A game's launcher may show a window before the game does, so games do not ask this.)
+fn is_slow_start(app: &crate::watchdog::LiveApp) -> bool {
+    !app.had_window
+        && (web_tile(None, "", &app.exec).is_some() || crate::watchdog::younger_than(app.starttime, crate::watchdog::APP_STARTING))
 }
 
 /// The launch of the same tile as launch id `id` that was started a moment ago and has no window.
@@ -2935,6 +2942,14 @@ mod tests {
         assert!(!starting(&app("notes#1", now), "other#2", false));
         assert!(!starting(&app("notes#1", long_ago), "notes#2", false), "it hangs, or never has a window");
         assert!(!starting(&crate::watchdog::LiveApp { closing: true, ..app("notes#1", now) }, "notes#2", false));
+
+        let up: f64 = std::fs::read_to_string("/proc/uptime").unwrap().split_whitespace().next().unwrap().parse().unwrap();
+        let half_a_minute_ago = ((up - 30.0).max(0.0) * unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as f64) as u64;
+        let slow = super::is_slow_start;
+        assert!(slow(&app("notes#1", now)));
+        assert!(!slow(&app("notes#1", half_a_minute_ago)), "it started in the tray");
+        assert!(slow(&crate::watchdog::LiveApp { exec: argv(&["brave", "--app=https://a.b"]), ..app("page#1", half_a_minute_ago) }), "a browser has no tray");
+        assert!(!slow(&crate::watchdog::LiveApp { had_window: true, ..app("notes#1", now) }), "it closed to the tray");
     }
 
     #[test]

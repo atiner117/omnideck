@@ -200,12 +200,20 @@ pub(crate) fn proc_start_time(pid: u32) -> Option<u64> {
 /// again starts it again.
 const STARTING: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// The same for an app. Shorter, because one that starts in the tray shows no window at all, and
+/// pressing its tile again is how it opens.
+pub(crate) const APP_STARTING: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// Is a process with this kernel start time (`proc_start_time`) younger than [`STARTING`]?
 pub(crate) fn just_started(start: u64) -> bool {
+    younger_than(start, STARTING)
+}
+
+pub(crate) fn younger_than(start: u64, age: std::time::Duration) -> bool {
     let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64;
     let up = std::fs::read_to_string("/proc/uptime").ok()
         .and_then(|t| t.split_whitespace().next()?.parse::<f64>().ok());
-    up.is_some_and(|up| up - (start as f64 / ticks) < STARTING.as_secs_f64())
+    up.is_some_and(|up| up - (start as f64 / ticks) < age.as_secs_f64())
 }
 
 /// True while `group` is still the process group we launched: it is in LIVE_GROUPS and the
