@@ -494,6 +494,7 @@ fn close_app(group: u32) -> bool {
     }
     tracing::info!("watchdog: asked the game in group {group} to close");
     std::thread::spawn(move || {
+        told_before(&games); // they have a while to save, see `is_closing`
         if !wait_for_close(|| games.iter().any(|&(pid, st)| proc_start_time(pid) == Some(st))) {
             signal_all(&games, libc::SIGTERM);
         }
@@ -1720,6 +1721,39 @@ mod tests {
         super::TOLD.lock().unwrap().iter_mut().filter(|((pid, _), _)| crate::switcher::pgid_of(*pid) == d)
             .for_each(|t| t.1 = std::time::Instant::now() - super::CLOSING_FOR);
         assert!(!super::group_is_closing(d), "it did not listen: it can be shown again");
+        unsafe { libc::kill(-(d as i32), libc::SIGKILL) };
+        let _ = deaf.wait();
+        for g in [s, d] { super::forget_group_for_test(g); }
+    }
+
+    /// Close a game, and go Home from something else while it saves: it is not paused until it had
+    /// its time. One that did not listen is.
+    #[test]
+    fn a_game_that_saves_after_a_close_is_not_paused() {
+        use std::os::unix::process::CommandExt;
+        let _serial = crate::sync::lock_or_recover(&TEST_REGISTRIES, "watchdog.TEST_REGISTRIES");
+        let run = |script: &str| std::process::Command::new("sh").args(["-c", script]).process_group(0).spawn().expect("spawn sh");
+        let mut saving = run("trap 'sleep 2; exit' TERM; echo; sleep 30 & wait");
+        let mut deaf = run("trap '' TERM; sleep 30 & sleep 30; :");
+        let (s, d) = (saving.id(), deaf.id());
+        assert!(wait_for(|| crate::switcher::group_members(s).len() == 2 && crate::switcher::group_members(d).len() == 3));
+        let stopped = |pid: u32| std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.contains(") T "));
+        for g in [s, d] {
+            super::track_group_for_test(g);
+            assert!(super::close_app(g));
+            super::pause_group(g);
+        }
+        let saved = (0..400).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            assert!(!stopped(s) && !stopped(d), "paused while it saves");
+            saving.try_wait().unwrap().is_some()
+        });
+        assert!(saved, "it did not finish");
+
+        super::TOLD.lock().unwrap().iter_mut().filter(|((pid, _), _)| crate::switcher::pgid_of(*pid) == d)
+            .for_each(|t| t.1 = std::time::Instant::now() - super::CLOSING_FOR);
+        assert!(wait_for(|| stopped(d)), "it did not listen and is behind Home: paused");
+        crate::pause::resume(d);
         unsafe { libc::kill(-(d as i32), libc::SIGKILL) };
         let _ = deaf.wait();
         for g in [s, d] { super::forget_group_for_test(g); }
