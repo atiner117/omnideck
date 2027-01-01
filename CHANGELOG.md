@@ -730,7 +730,8 @@ All notable changes to OmniDeck are documented here. Format follows
   loading left it open under that app. The next tap only closed it, unseen, and a hold did nothing.
 - **Closing a game lets it save**: a Windows game, from Steam, Lutris, Heroic or a `games` tile,
   was ended at once by the signal OmniDeck sent, without hearing of it. Its window is now asked
-  to close first, and only what is still there after 5 seconds is ended. That includes the game
+  to close first, and only what is still there after 5 seconds is ended, or, while it is still
+  writing its save, after a minute (a big world on a slow disk was cut off). That includes the game
   of a Lutris or Heroic that is open as an app, when the launcher's own card is closed, and a
   Windows game that Lutris runs in a session of its own, which the signal did not reach. A game
   there whose window cannot be asked is ended with its launcher, and no longer runs on unseen.

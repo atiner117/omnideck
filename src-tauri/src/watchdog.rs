@@ -1683,22 +1683,6 @@ mod tests {
     /// parameters, with a forked child like the real reaper. The tree must come back deepest
     /// first and the close must take BOTH processes.
     #[test]
-    fn a_game_that_writes_or_waits_for_the_disk_is_saving() {
-        let (start, mut writes) = (std::time::Instant::now(), super::Writes::default());
-        let mut note = |ms: u64, kib: u64, waits| writes.note(start + std::time::Duration::from_millis(ms), kib * 1024, waits);
-        assert!(!note(0, 90_000, false), "what it wrote while it was played");
-        assert!(!note(200, 90_004, false), "a line in its log");
-        assert!(note(400, 90_500, false));
-        assert!(note(2_300, 90_500, false), "a pause between two parts");
-        assert!(!note(2_500, 90_500, false), "done, and it is still here");
-        assert!(!note(2_700, 90_500, true), "every program waits for the disk now and then");
-        assert!(!note(2_900, 90_500, true));
-        assert!(note(3_100, 90_500, true), "all of it goes to a slow disk now");
-        assert!(!note(5_200, 400, false), "its helper has ended");
-        assert!(note(5_400, 500, false), "and the game goes on");
-    }
-
-    #[test]
     fn close_steam_games_terminates_the_whole_reaper_tree_deepest_first() {
         let _serial = crate::sync::lock_or_recover(&TEST_REGISTRIES, "watchdog.TEST_REGISTRIES");
         let appid = format!("9{}", std::process::id()); // unique per test process
@@ -1722,6 +1706,22 @@ mod tests {
         assert!(wait_for(|| proc_start_time(kid) != Some(kid_start)), "the forked sleep survived SIGTERM");
         // The launch tree is gone: a second close is a no-op, not a blind kill.
         assert!(!close_steam_games());
+    }
+
+    #[test]
+    fn a_game_that_writes_or_waits_for_the_disk_is_saving() {
+        let (start, mut writes) = (std::time::Instant::now(), super::Writes::default());
+        let mut note = |ms: u64, kib: u64, waits| writes.note(start + std::time::Duration::from_millis(ms), kib * 1024, waits);
+        assert!(!note(0, 90_000, false), "what it wrote while it was played");
+        assert!(!note(200, 90_004, false), "a line in its log");
+        assert!(note(400, 90_500, false));
+        assert!(note(2_300, 90_500, false), "a pause between two parts");
+        assert!(!note(2_500, 90_500, false), "done, and it is still here");
+        assert!(!note(2_700, 90_500, true), "every program waits for the disk now and then");
+        assert!(!note(2_900, 90_500, true));
+        assert!(note(3_100, 90_500, true), "all of it goes to a slow disk now");
+        assert!(!note(5_200, 400, false), "its helper has ended");
+        assert!(note(5_400, 500, false), "and the game goes on");
     }
 
     /// A Windows game has ended, and a helper of Wine hangs below Steam's wrapper: no window and no
