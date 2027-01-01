@@ -98,7 +98,13 @@ fn pids() -> impl Iterator<Item = u32> {
         .filter_map(|e| e.file_name().to_str()?.parse().ok())
 }
 
-fn exe(pid: u32) -> Option<PathBuf> { std::fs::read_link(format!("/proc/{pid}/exe")).ok() }
+fn exe(pid: u32) -> Option<PathBuf> {
+    let file = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    // An update replaces the file of a program that runs, and the kernel adds this to the old name.
+    // Its next start is the new file, and still the same program.
+    let replaced = file.to_str().and_then(|name| name.strip_suffix(" (deleted)")).map(PathBuf::from);
+    Some(replaced.unwrap_or(file))
+}
 
 fn cwd(pid: u32) -> PathBuf { std::fs::read_link(format!("/proc/{pid}/cwd")).unwrap_or_default() }
 
@@ -181,6 +187,39 @@ mod tests {
         assert!(!opens_something("electron page.html --version", Some("page.html"), &dir));
         assert!(opens_something("electron page.html the page.html", Some("page.html"), &dir));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The browser was updated while it was open: its second start is a new file with the same name.
+    #[test]
+    fn a_second_start_after_an_update_is_seen() {
+        let dir = std::env::temp_dir().join(format!("omnideck-links-update-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let browser = dir.join("browser");
+        // `cp` and not `fs::copy`: a file that this process writes cannot be run while a test in
+        // another thread starts something ("Text file busy").
+        let install = || {
+            let new = dir.join("new");
+            assert!(std::process::Command::new("cp").arg("-L").arg("/bin/sh").arg(&new).status().unwrap().success());
+            std::fs::rename(&new, &browser).unwrap();
+        };
+        let start = |arg: &str| std::process::Command::new(&browser).args(["-c", "read line", "browser", arg])
+            .stdin(std::process::Stdio::piped()).spawn().expect("the copy of sh runs");
+        let ready = |pid| (0..100).any(|_| { std::thread::sleep(Duration::from_millis(10)); exe(pid).as_deref() == Some(&*browser) });
+        install();
+        let (mut first, mut helper) = (start("first"), start("--type=renderer"));
+        assert!(ready(first.id()) && ready(helper.id()));
+        install();
+        let old = std::fs::read_link(format!("/proc/{}/exe", first.id())).unwrap();
+        assert!(old.to_str().unwrap().ends_with(" (deleted)"), "control: {old:?}");
+
+        let mut frozen = Frozen::new(run_once(&[first.id(), helper.id()]));
+        let mut second = start("https://second.example");
+        assert!(ready(second.id()));
+        let seen = frozen.second_start();
+        let pid = second.id();
+        for child in [&mut first, &mut helper, &mut second] { let _ = child.kill(); let _ = child.wait(); }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(seen, Some(pid));
     }
 
     #[test]
