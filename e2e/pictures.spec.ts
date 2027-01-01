@@ -52,8 +52,9 @@ test("a poster that is still on its way is not asked for twice", async ({ page }
   await close();
   await open();
   expect(await asked()).toBe(once);
-  await close();
-  await page.clock.runFor(6000); // answered: none
-  await open();
+  // Answered: none. Opening it again was a wish to try again, and nobody moves the cursor now.
+  await page.clock.runFor(6000);
+  expect(await asked()).toBe(once * 2);
+  await page.clock.runFor(30_000); // those have none either: not again and again
   expect(await asked()).toBe(once * 2);
 });

@@ -7,12 +7,12 @@
   import type { App, Game, Config, Capability, MediaInfo, MediaItem, Settings, LiveApp } from "$lib/backend";
   import { clamp, railWindow } from "$lib/nav";
   import { mintLaunchId, baseId } from "$lib/launchId";
-  import { AskAgain } from "$lib/askAgain";
   import { HeldKeys, waited } from "$lib/heldKeys";
   import { artUrl } from "$lib/art";
   import { cardActions, launched, nowPlayingCards, overlayCard, type NowCard, type NpAction } from "$lib/npActions";
   import Modal from "$lib/Modal.svelte";
   import NowPlaying from "$lib/NowPlaying.svelte";
+  import { AskAgain } from "$lib/askAgain";
   import Wizard from "$lib/Wizard.svelte";
   import HelpModal from "$lib/HelpModal.svelte";
   import Icon from "$lib/Icon.svelte";
@@ -775,8 +775,10 @@
   // Stays in the page: $effect needs a component root and artUrl is page-local.
   const posterAsks = new AskAgain(20_000);
   const postersOut = new Set<string>(); // asked for, not answered yet
+  let posterMisses = $state(0); // looks again once one did not come: the list may have been opened anew meanwhile
   $effect(() => { if (!mediaNav.open) posterAsks.clear(); }); // opened again: try them all at once
   $effect(() => {
+    void posterMisses;
     if (!mediaNav.open || !mediaNav.view) return;
     const win = mediaNav.view.rows.slice(Math.max(0, mediaNav.focus - 4), mediaNav.focus + 14);
     for (const r of win) {
@@ -785,7 +787,7 @@
       api.mediaPoster(r.id)
         .then((p) => { if (p) mediaNav.posters = { ...mediaNav.posters, [r.id]: artUrl(p) }; })
         .catch(() => {})
-        .finally(() => postersOut.delete(r.id));
+        .finally(() => { postersOut.delete(r.id); if (!mediaNav.posters[r.id]) posterMisses++; });
     }
   });
 
