@@ -454,8 +454,7 @@ All notable changes to OmniDeck are documented here. Format follows
 - **A hanging helper behind a wrapper script** (a custom `mpv` or `pactl` on PATH) can no longer hold up
   playback or the PS button past the time limit; it is ended together with the script.
 - Starting a Steam game or opening its properties no longer leaves a dead process entry behind.
-- Suspend, restart and shut down can no longer freeze OmniDeck: started from a text console, `systemctl`
-  waited for a password behind the picture. A `flatpak` that hangs no longer leaves a blank screen.
+- A `flatpak` that hangs no longer leaves a blank screen at the start.
 - **Media server trouble in plain words**: the message showed the whole request address instead
   of a reason ("can't connect", "no answer in time", the HTTP status). The address is in the log.
   A film that the player cannot open now says so; before, Home came back without a word.

@@ -2214,7 +2214,7 @@ pub(crate) fn pause_hidden_games() {
 }
 
 fn is_stopped(pid: u32) -> bool {
-    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| {
+    crate::proc::read_proc(pid, "stat").is_some_and(|s| {
         s.rsplit_once(')').is_some_and(|(_, rest)| rest.trim_start().starts_with('T'))
     })
 }
