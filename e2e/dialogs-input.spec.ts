@@ -118,6 +118,26 @@ test("Tab and Shift+Tab out of the Power dialog reach no tile and no card, so Sp
   expect((await sent(page)).filter((c) => c.startsWith("launch"))).toEqual([]);
 });
 
+test("Help over the media library: Tab stays in Help, and the library has the focus back after it", async ({ page }) => {
+  await boot(page);
+  await page.keyboard.press("h");
+  for (let i = 0; i < 6 && (await page.locator(".xcat.sel .xclabel").textContent()) !== "Movies & TV"; i++) await page.keyboard.press("ArrowRight");
+  await page.locator(".xitem", { hasText: "Media Library" }).click();
+  await expect(page.locator("#dlg-media")).toBeVisible();
+  await page.keyboard.press("F1");
+  await expect(page.locator("#dlg-help")).toBeVisible();
+  const where = () => page.evaluate(() => document.activeElement?.closest('[role="dialog"]')?.getAttribute("aria-labelledby") ?? null);
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press(i < 6 ? "Shift+Tab" : "Tab");
+    expect(await where()).not.toBe("dlg-media");
+  }
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#dlg-help")).toHaveCount(0);
+  await expect.poll(where).toBe("dlg-media");
+  await page.keyboard.press("Tab");
+  expect(await where()).toBe("dlg-media");
+});
+
 test("the focus goes back to the button that opened a dialog, once the page is no longer inert", async ({ page }) => {
   await boot(page);
   const opener = (name: string) => page.getByRole("button", { name, exact: true }).first();

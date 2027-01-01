@@ -307,7 +307,8 @@
   // throws), so a hand-edited config or a library with a game twice left a whole rail empty (FE-19).
   const oncePerId = <T extends { id: string }>(xs: T[]): T[] => { const seen = new Set<string>(); return xs.filter((x) => !seen.has(x.id) && !!seen.add(x.id)); };
   let gameTiles = $derived<Tile[]>(oncePerId(games).map((g) => ({ kind: "game", id: g.id, cat: "games", game: g })));
-  let appTiles = $derived<Tile[]>(oncePerId(apps).map((a) => ({ kind: "app", id: a.id, cat: catOf(a), app: a })));
+  // The Media Library puts its own tile in (MEDIA_TILE): one of the user's with that id would be the same key twice.
+  let appTiles = $derived<Tile[]>(oncePerId(apps).filter((a) => !(mediaAvail && a.id === "media-library")).map((a) => ({ kind: "app", id: a.id, cat: catOf(a), app: a })));
   let allTiles = $derived<Tile[]>(oncePerId([...gameTiles, ...appTiles]));
   let catId = $derived(CATEGORIES[catSel].id);
   // Home = pinned favorites first, then recents (games by last-played, apps by launch order),

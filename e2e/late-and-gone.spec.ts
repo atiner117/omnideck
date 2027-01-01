@@ -91,6 +91,21 @@ test("an id twice in the config or the library does not empty a rail (FE-19)", a
   await expect(page.locator(".xitem").first()).toBeVisible();
 });
 
+test("a tile of one's own with the id of the Media Library does not empty Movies & TV or Home", async ({ page }) => {
+  const be = defaultBackend();
+  be.config.apps = [...be.config.apps, { ...be.config.apps[0], id: "media-library", name: "My films", category: "video" }];
+  be.config.favorites = ["media-library", ...be.config.favorites];
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await boot(page, { config: be.config });
+  await page.keyboard.press("h");
+  await expect(page.locator(".xitem").first()).toBeVisible();
+  for (let i = 0; i < 6 && (await page.locator(".xcat.sel .xclabel").textContent()) !== "Movies & TV"; i++) await page.keyboard.press("ArrowRight");
+  await expect(page.locator(".xcat.sel .xclabel")).toHaveText("Movies & TV");
+  await expect(page.locator(".xitem").first()).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("a page that goes away before its listeners answer leaves none behind (XF-22)", async ({ page }) => {
   await boot(page, { listenMs: 1500 });
   await page.waitForTimeout(2000); // every listen() of the page on screen has answered

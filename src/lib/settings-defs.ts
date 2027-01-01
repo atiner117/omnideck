@@ -288,7 +288,10 @@ export const SETTING_DEFS: SettingDef[] = [
     visible: (s) => s.search_mode === "searxng" || s.search_mode === "custom",
     value: (s) => s.search_provider || "(not set)",
     get: (s) => s?.search_provider ?? "",
-    set: (v) => ({ search_provider: v }),
+    set: (v) => {
+      if (!v) customSearchUrl = ""; // cleared on purpose: the next trip round must not bring it back
+      return { search_provider: v };
+    },
   },
   // Privacy: every optional outbound lookup is a row here, all off by default (README → Privacy).
   { key: "hdr-privacy", label: "Privacy", type: "header" },
