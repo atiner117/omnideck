@@ -969,6 +969,14 @@ mp.register_event("log-message", function(e)
 end)
 
 -- ---- bindings ---------------------------------------------------------------
+-- In the gamescope session there is no desktop to go back to: out of full screen the window gets the
+-- size of the film, and gamescope stretches it, subtitles and all. Escape is the controller's B, and
+-- Back on many remotes. Open menus take Escape before this, and keys of your own input.conf too.
+if os.getenv("GAMESCOPE_WAYLAND_DISPLAY") then
+  for _, key in ipairs({ "ESC", "MBTN_LEFT_DBL" }) do
+    mp.add_key_binding(key, "omnideck-stay-full-" .. key, function() end)
+  end
+end
 mp.add_key_binding("F1", "omnideck-reset", reset_all)
 mp.add_key_binding("F2", "omnideck-stretch", toggle_stretch)
 mp.add_key_binding("F3", "omnideck-denoise", toggle_denoise)
