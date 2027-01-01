@@ -1880,7 +1880,9 @@ mod tests {
             .args(["-c", "LUTRIS_GAME_UUID=x GAME_NAME=$0 setsid -w sleep 30 & sleep 30; sleep 30", &name])
             .process_group(0).spawn().expect("spawn sh");
         let group = app.id();
-        let own_session = || super::launcher_games(group).into_iter().find(|&(p, _)| crate::switcher::pgid_of(p) == p);
+        // Between `setsid` and `sleep` the process is there without its environment for a moment.
+        let runs = |p: u32| std::fs::read(format!("/proc/{p}/cmdline")).is_ok_and(|c| c.starts_with(b"sleep"));
+        let own_session = || super::launcher_games(group).into_iter().find(|&(p, _)| crate::switcher::pgid_of(p) == p && runs(p));
         assert!(wait_for(|| own_session().is_some()), "the game never started");
         let game = own_session().unwrap();
         super::track_group_for_test(group);
