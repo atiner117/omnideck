@@ -15,6 +15,23 @@
 // still dies "by SIGTERM" exactly as the sender expects (exit status included).
 use std::sync::atomic::{AtomicI32, Ordering};
 
+/// GLib sends its own process a SIGTERM when the session bus goes away (`exit-on-close`, its
+/// default for the connection that GTK uses). In the console session that was the end of everything:
+/// OmniDeck, the open game and gamescope, because the bus had crashed or was restarted. Nothing here
+/// needs it: Now Playing connects again by itself (mpris.rs). Call it once GTK is up.
+pub fn outlive_the_session_bus() {
+    use webkit2gtk::gio;
+    match gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
+        Ok(bus) => {
+            bus.set_exit_on_close(false);
+            // GLib keeps one connection for everybody, for as long as somebody has it. A later one
+            // would have the default again.
+            std::mem::forget(bus);
+        }
+        Err(e) => tracing::info!("no session bus: {e}"),
+    }
+}
+
 /// Write end of the self-pipe; -1 until `install` ran.
 static WAKE_FD: AtomicI32 = AtomicI32::new(-1);
 

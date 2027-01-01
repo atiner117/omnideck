@@ -174,6 +174,7 @@ pub fn run() {
             keyboard::keyboard_pictures
         ])
         .setup(|app| {
+            signals::outlive_the_session_bus();
             warm_steam_if_session();
             keyboard::init(app.handle().clone());
             let handle = app.handle().clone();
