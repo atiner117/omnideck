@@ -451,7 +451,8 @@ All notable changes to OmniDeck are documented here. Format follows
 ### Fixed
 - **Small text is readable in every theme:** captions, group headings, hints and the keys of the on-screen
   keyboard have a contrast of at least 4.5:1. In Light, the typed search was light blue on white. The keys that
-  are only a symbol, and the colour pickers, have names for screen readers.
+  are only a symbol, and the colour pickers, have names for screen readers. The information sheet of the Media
+  Library says "Your media server" and no longer "Command" with nothing behind it.
 - The List layout opens faster with a few thousand games.
 - **A player frozen with its app no longer plays on** (`mpris.rs`): a hidden app without sound is
   stopped (SIGSTOP), so its player sends nothing more. If its last word was "Playing", the Now

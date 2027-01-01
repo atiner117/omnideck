@@ -885,6 +885,7 @@
   }
   function appSource(a: App): string {
     const e = a.exec;
+    if (a.id === MEDIA_TILE.id) return "Your media server"; // opens here, it has no command
     if (e[0] === "flatpak") return "Flatpak · " + (e[2] ?? "");
     if (e[0] === "BROWSER") { const u = webUrl(a); return "Web app · " + (u ? (iconDomainText(u)) : "browser"); }
     return "Command · " + e.join(" ");
