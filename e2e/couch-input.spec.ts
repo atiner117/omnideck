@@ -323,6 +323,10 @@ test("ambient music plays on the menu only: not under a player or an app in fron
   await expect.poll(open, { timeout: 4000 }).toBe(0);
   await focus(true);
   await expect.poll(open).toBe(1);
+  await emit(page, "tv-mode", true); // the TV shows its own app
+  await expect.poll(open, { timeout: 4000 }).toBe(0);
+  await emit(page, "tv-mode", false);
+  await expect.poll(open).toBe(1);
 });
 
 test("with a game launched over music, L1 reaches the music, and down the game's card (FE-6)", async ({ page }) => {

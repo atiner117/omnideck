@@ -38,6 +38,15 @@ pub enum CliCommand {
         #[arg(long = "un")]
         un: bool,
     },
+    /// What the TV in `[tv]` shows, and which tiles open there. --open and --back try it out
+    Tv {
+        /// Open this link on the TV, e.g. https://www.netflix.com/title
+        #[arg(long, value_name = "LINK")]
+        open: Option<String>,
+        /// Switch the TV back to `[tv] input`
+        #[arg(long, conflicts_with = "open")]
+        back: bool,
+    },
     /// Render + report the auto-generated mpv profile set (VapourSynth interpolation)
     Mpvprofiles,
     /// Downscale a wallpaper into the display-sized cache and report the result
@@ -63,6 +72,29 @@ pub enum CliCommand {
         #[arg(long)]
         clear_art_cache: bool,
     },
+}
+
+async fn tv(open: Option<String>, back: bool) -> Result<(), String> {
+    let mut cfg = crate::config::load_or_create();
+    let tv = crate::tv::Tv::new(&cfg.tv)?;
+    let print = |s: &crate::tv::Shows| println!("the TV is {}, app: {}", if s.on { "on" } else { "off" }, s.app.as_deref().unwrap_or("(not said)"));
+    let before = tv.shows().await?;
+    print(&before);
+    if let Some(link) = open {
+        tv.open_link(&link).await?;
+    } else if back {
+        println!("{}", if tv.to_our_input(&before).await? { "switched back" } else { "asked, but it still shows the same" });
+    } else {
+        println!("streaming_on_tv: {}", cfg.settings.streaming_on_tv);
+        cfg.settings.streaming_on_tv = true;
+        for a in &cfg.apps {
+            if let Some(what) = crate::tv::for_tile(&cfg, &a.id, &a.exec) { println!("  · {} → {}", a.id, what.link()); }
+        }
+        return Ok(());
+    }
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    print(&tv.shows().await?);
+    Ok(())
 }
 
 /// The `omnideck.<date>.log` files in the state dir, oldest → newest. The date-stamped
@@ -375,6 +407,12 @@ pub fn run(command: CliCommand) {
         CliCommand::Logs { lines, path } => logs(lines, path),
         CliCommand::Watched { id, un } => watched(&id, un),
         CliCommand::Doctor { clear_art_cache } => doctor(clear_art_cache),
+        CliCommand::Tv { open, back } => {
+            if let Err(e) = tauri::async_runtime::block_on(tv(open, back)) {
+                println!("tv: {e}");
+                std::process::exit(1);
+            }
+        }
         CliCommand::Mediasrv => {
             let Some(srv) = crate::media_server::server() else {
                 println!("no media server configured (config [media_server] or shim pairing)");

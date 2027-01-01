@@ -291,6 +291,7 @@ dashboard_recents = 8                   # recently-played games on Dashboard (0 
 search_provider = "https://duckduckgo.com/?q="   # web-search prefix (e.g. a SearXNG URL)
 steamgriddb_key = ""                    # optional: free key from steamgriddb.com fills in box art
 fetch_remote_icons = false              # optional: fetch web-tile icons (DuckDuckGo + the site); see Privacy
+streaming_on_tv = false                 # open streaming apps on the TV itself; needs [tv], see "Streaming apps on the TV"
 check_updates = false                   # optional: opt in to update checks (none run automatically yet); see Privacy
 theme = "omnidark"                      # omnidark | oled | light | high-contrast | crt | deck
 search_mode = "duckduckgo"              # duckduckgo | google | brave | bing | searxng | custom
@@ -384,6 +385,12 @@ mpv_args = []                           # your own mpv flags; set, they replace 
 enabled = false                         # on the next start a token is written here, then open
 port = 8765                             # http://<this machine>:8765/#<token> on the phone
 
+[tv]                                    # the TV's own streaming apps; see "Streaming apps on the TV"
+url = ""                                # Home Assistant, e.g. "http://homeassistant.local:8123"
+token = ""                              # a long-lived access token
+entity = ""                             # e.g. "remote.living_room_tv"
+input = ""                              # how the TV gets back to this machine
+
 [launch_overrides."<tile id>"]          # custom launchers and catalog apps (not Steam games)
 env = { MANGOHUD = "1" }
 args = ["--verbose"]
@@ -400,10 +407,58 @@ OmniDeck has no screen for this yet, so it takes one edit by hand:
 It controls playback, volume and OmniDeck's own screens, not the app in front. Anyone with the token
 can use it, and the connection is plain HTTP, so keep it to a network you trust.
 
+### Streaming apps on the TV
+
+A browser on Linux gets 1080p at most from the big streaming services; the app on the TV itself
+gets 4K where the service and your plan have it. OmniDeck can open that app for you: you pick
+the tile, the TV changes to its own Netflix, your controller works there, and **Guide** brings
+OmniDeck back. It goes through [Home Assistant](https://www.home-assistant.io/), so no HDMI-CEC
+adapter is needed.
+
+1. In Home Assistant, set up the **Android TV Remote** integration for the TV (Android TV or
+   Google TV) and note the name of its `remote.…` entity. Leave its option for reading the
+   current app on.
+2. In your Home Assistant profile, under *Security*, create a long-lived access token.
+3. Fill in `[tv]` in `config.toml`. `input` is how the TV gets back to this machine: a link to the
+   HDMI input, or the name of a key for `remote.send_command`, like `TV_INPUT_HDMI_2`. On TCL
+   TVs the key did nothing and this link works for HDMI 2 (`…4128` at the end is HDMI 1,
+   `…4640` HDMI 3):
+
+   ```toml
+   input = "content://android.media.tv/passthrough/com.tcl.tvinput%2F.passthroughinput.TvPassThroughService%2FHW1413744384"
+   ```
+4. `omnideck tv` says whether that works and which tiles open there, `omnideck tv --open <link>`
+   and `omnideck tv --back` try it out.
+5. Restart OmniDeck and set *Settings → Launchers → Streaming apps open* to **on the TV**. The row
+   is only there once `[tv]` is complete.
+
+It knows Netflix, Disney+, Max, Hulu, Prime Video, Apple TV+, Peacock and Paramount+; so far only
+Netflix has been tried on a real TV. YouTube, Twitch and the like stay in the browser, which is
+not limited there. `[tv.links]` adds an app or keeps one here:
+
+```toml
+[tv.links]                              # tile id = link to open on the TV
+plex-web = "plex://"
+hulu = ""                               # empty: always in the browser
+```
+
+| Controller | On the TV |
+|---|---|
+| D-pad, left stick | Arrows (held: they repeat) |
+| A / ✕ · B / ◯ | OK · Back |
+| Y / △ | Play / pause |
+| L1 · R1 | Rewind · fast forward |
+| L2 · R2 | Volume down · up |
+| Start / Options | Menu |
+| Guide / PS | Back to OmniDeck |
+
+Backing out of the app to the TV's home screen also brings OmniDeck back. If the TV does not open
+the app, the tile opens in the browser as usual and OmniDeck says why.
+
 ### Debug helpers
 
 Headless, no window: `omnideck probe`, `scan`, `config`,
-`catalog`, `gridart <appid>`, `media`, `mediasrv`, `watched <id> [--un]`, `mpvprofiles`,
+`catalog`, `gridart <appid>`, `media`, `mediasrv`, `watched <id> [--un]`, `mpvprofiles`, `tv`,
 `bgprep <image>`, `logs`, `doctor` (and `omnideck --help` / `--version`).
 
 ## Privacy
@@ -417,6 +472,7 @@ Every network connection OmniDeck can make, with the setting that controls it:
 | Connection | When | Who sees what | Control |
 |---|---|---|---|
 | **Your media server** (Jellyfin) | Only once you configure `[media_server]` (or have paired `jellyfin-mpv-shim`, whose pairing is reused) | Your own server sees browse/play/artwork requests, and what you watch in mpv and where you stopped | Off until configured |
+| **Your TV** (Home Assistant) | Only once you configure `[tv]` and turn *Streaming apps open: on the TV* on, when you open such a tile and until you are back | Your own Home Assistant sees which app is opened and the buttons you press there | `streaming_on_tv`, **off by default** |
 | **Sites and apps you launch** | When you open a tile (Netflix, YouTube, a SearXNG search, …) | That site, in the browser/app you launched | You choose what to open |
 | **Web-tile icons** | When a web tile without a cached icon is shown | `icons.duckduckgo.com` and the site itself learn the tile's domain | `fetch_remote_icons`, **off by default** (Settings → Privacy → *Fetch site icons*) |
 | **Update check** | Never, in this build: the check exists but nothing in the app runs it yet | `api.github.com` would see your IP and that you run OmniDeck | `check_updates`, **off by default** (Settings → Privacy → *Update checks*), is the opt-in an automatic check must honour |
@@ -443,7 +499,8 @@ Commercial streaming on Linux uses Widevine **L3** (software DRM). Netflix plays
 1080p** in supported Linux browsers ([Netflix Help](https://help.netflix.com/en/node/30081)),
 and most services stop at **~1080p** too — **4K is not possible** in a Linux browser. Your
 **own** media (Plex/Jellyfin/mpv) plays at full quality including 4K, which is exactly
-where OmniDeck's media tuning shines.
+where OmniDeck's media tuning shines. For 4K from a streaming service, let OmniDeck open
+[the TV's own app](#streaming-apps-on-the-tv).
 
 ### Streaming enhancement (optional)
 

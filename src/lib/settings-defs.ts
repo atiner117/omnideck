@@ -66,8 +66,9 @@ type BaseDef = {
   key: string;
   label: string;
   /** Hide the row when this returns false (rows that only apply to a current selection).
-   *  Appearance is passed too for rows gated on the library layout (grid columns). */
-  visible?: (s: Settings, a?: Appearance) => boolean;
+   *  Appearance is passed too for rows gated on the library layout (grid columns), and whether
+   *  a TV is set up for the row that needs one. */
+  visible?: (s: Settings, a?: Appearance, tv?: boolean) => boolean;
 };
 export type HeaderDef = BaseDef & { type: "header" };
 export type ActionDef = BaseDef & { type: "action" };
@@ -306,6 +307,13 @@ export const SETTING_DEFS: SettingDef[] = [
     cycle: (s) => ({ check_updates: !s.check_updates }),
   },
   { key: "hdr-launchers", label: "Launchers", type: "header" },
+  {
+    // The TV's own apps (tv.rs). Without a `[tv]` in config.toml there is nothing to choose.
+    key: "streaming", label: "Streaming apps open", type: "cycle",
+    visible: (_s, _a, tv) => tv ?? false,
+    value: (s) => (s.streaming_on_tv ? "on the TV" : "in the browser"),
+    cycle: (s) => ({ streaming_on_tv: !s.streaming_on_tv }),
+  },
   { key: "addcustom", label: "Add custom launcher", type: "action" },
   // Pad-only reachability (pad audit D1/D5): before these rows, Help needed ?/F1 and the power
   // menu needed a mouse on the top-bar button, so the couch could neither read the controls

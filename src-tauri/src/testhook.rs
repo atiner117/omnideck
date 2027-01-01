@@ -44,8 +44,8 @@ pub fn spawn_if_enabled(app: tauri::AppHandle) {
                         Err(e) => tracing::error!("testhook: launch failed: {e}"),
                     }
                 }
-                Some("tap") => drop(app.emit("guide-tap", ())),
-                Some("hold") => drop(app.emit("guide-hold", ())),
+                Some("tap") => crate::gamepad::guide_tap(&app),
+                Some("hold") => crate::gamepad::guide_hold(&app),
                 Some("close") => if crate::watchdog::return_home() { drop(app.emit("app-closed", ())) },
                 Some("keyboard") => {
                     use crate::keyboard::{self, Act, Press};

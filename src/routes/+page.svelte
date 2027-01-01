@@ -355,7 +355,7 @@
     SETTING_DEFS.filter((d) => {
       if (d.type === "header") return true; // every section keeps ≥1 unconditional row
       const set = cfg?.settings; if (!set) return true;
-      return d.visible?.(set, cfg?.appearance) ?? true;
+      return d.visible?.(set, cfg?.appearance, cfg?.has_tv ?? false) ?? true;
     }),
   );
   // ---- library view mode (appearance.layout — rail | grid | grid-compact | list) ----
@@ -1615,6 +1615,7 @@
         if (i < 0) deckOnClose = false; // the selected app is gone: never on to the next one's Close
       }).catch(() => {});
     }));
+    off.push(api.onTvMode((e) => (onTv = e.payload)));
     off.push(api.onLaunchNote((e) => { launchNote = e.payload; noteCount++; noteSeen = false; }));
     // A tap dismisses an open overview, otherwise toggles Home / last owned app.
     off.push(api.onGuideTap(() => {
@@ -1772,8 +1773,9 @@
   // music for the menu only: it played on under every game and film (FE-15), so it also needs
   // OmniDeck in front (an app in front takes the window's focus) and no player playing.
   let inFront = $state(true);
+  let onTv = $state(false); // the TV shows its own app
   $effect(() => {
-    const on = (cfg?.settings?.ambient ?? false) && inFront && players[0]?.status !== "Playing";
+    const on = (cfg?.settings?.ambient ?? false) && inFront && !onTv && players[0]?.status !== "Playing";
     ambientApply(on, cfg?.settings?.ambient_volume ?? 0.35);
   });
   // fetch the current web-search provider's favicon (shown on the search "web" row)
