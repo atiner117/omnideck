@@ -14,17 +14,21 @@ use std::time::{Duration, Instant};
 /// The players (process groups) that were paused here. One that the user has paused stays paused.
 static WAITING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
-/// mpv answers within a frame. One that hangs must not hold up a Guide press.
-const ANSWER_WITHIN: Duration = Duration::from_millis(150);
+/// mpv answers within a frame, but not while it puts a filter in (interpolation) or starts a skip:
+/// 0.1 to 0.3 s. Home is there already when a film is told to wait, so nobody waits for this.
+const ANSWER_WITHIN: Duration = Duration::from_millis(700);
 
 /// Home comes in front of launched app `group`: pause it if it is a film that plays.
 pub fn wait(group: u32) {
     let Some(mut mpv) = Mpv::of(group) else { return };
     // Music has no picture, or the cover of the album. It goes on.
     let film = mpv.get("current-tracks/video/albumart") == Some(json!(false));
-    if film && mpv.get("pause") == Some(json!(false)) && mpv.pause(true) {
+    if film && mpv.get("pause") == Some(json!(false)) {
+        // Also without an answer: it has the command and pauses later. Then nobody knew that it was us,
+        // and the film stayed paused in front.
+        let answered = mpv.pause(true);
         lock_or_recover(&WAITING, "film.WAITING").push(group);
-        tracing::info!("film: player {group} waits behind Home");
+        tracing::info!("film: player {group} waits behind Home{}", if answered { "" } else { " (no answer yet)" });
     }
 }
 
@@ -162,6 +166,11 @@ pub(crate) mod tests {
     /// A made-up mpv: a process with the socket on its command line, and somebody who answers.
     /// Every answer comes after an event, as mpv does it.
     pub(crate) fn player(tag: &str, albumart: Value, paused: bool) -> (std::process::Child, Arc<Mutex<bool>>) {
+        busy_player(tag, albumart, paused, |_| 0)
+    }
+
+    /// `busy`: how many milliseconds it needs for a command, by its name.
+    fn busy_player(tag: &str, albumart: Value, paused: bool, busy: fn(&str) -> u64) -> (std::process::Child, Arc<Mutex<bool>>) {
         let socket = std::env::temp_dir().join(format!("omnideck-mpv-test-{tag}-{}.sock", std::process::id()));
         let _ = std::fs::remove_file(&socket);
         let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
@@ -172,6 +181,7 @@ pub(crate) mod tests {
                 let mut out = stream.try_clone().unwrap();
                 for line in BufReader::new(stream).lines().map_while(Result::ok) {
                     let q: Value = serde_json::from_str(&line).unwrap();
+                    std::thread::sleep(Duration::from_millis(busy(q["command"][0].as_str().unwrap())));
                     let mut paused = shared.lock().unwrap();
                     let data = match (q["command"][0].as_str(), q["command"][1].as_str()) {
                         (Some("set_property"), _) => { *paused = q["command"][2] == true; Value::Null }
@@ -180,8 +190,9 @@ pub(crate) mod tests {
                         _ => albumart.clone(),
                     };
                     let error = if q["command"][0] == "add" { "error running command" } else if data.is_null() && q["command"][0] == "get_property" { "property unavailable" } else { "success" };
-                    writeln!(out, "{}", json!({ "event": "property-change", "name": "pause" })).unwrap();
-                    writeln!(out, "{}", json!({ "data": data, "request_id": q["request_id"], "error": error })).unwrap();
+                    // Whoever asked may have gone, if the answer was late.
+                    let _ = writeln!(out, "{}", json!({ "event": "property-change", "name": "pause" }));
+                    let _ = writeln!(out, "{}", json!({ "data": data, "request_id": q["request_id"], "error": error }));
                 }
             }
         });
@@ -193,6 +204,29 @@ pub(crate) mod tests {
             std::thread::yield_now();
         }
         (child, state)
+    }
+
+    /// F4, then Home and back at once: mpv is putting the filter in and answers late.
+    #[test]
+    fn a_film_that_is_busy_waits_and_goes_on_too() {
+        let until = |s: &Arc<Mutex<bool>>, paused| {
+            let end = Instant::now() + Duration::from_secs(5);
+            while *s.lock().unwrap() != paused && Instant::now() < end { std::thread::sleep(Duration::from_millis(5)); }
+            *s.lock().unwrap() == paused
+        };
+        // For every answer, and only for the pause itself (longer than anybody waits).
+        let (mut slow, state) = busy_player("slow", json!(false), false, |_| 250);
+        let (mut late, state2) = busy_player("late", json!(false), false, |c| if c == "set_property" { 900 } else { 0 });
+        for (film, state) in [(&slow, &state), (&late, &state2)] {
+            wait(film.id());
+            assert!(until(state, true), "it plays on behind Home");
+            go_on(film.id());
+            assert!(until(state, false), "it stays paused in front");
+        }
+        for film in [&mut slow, &mut late] {
+            unsafe { libc::kill(-(film.id() as i32), libc::SIGKILL) };
+            let _ = film.wait();
+        }
     }
 
     #[test]
