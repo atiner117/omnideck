@@ -58,8 +58,7 @@ fn status_of(p: &PlayerState) -> &str {
 
 /// State `T` (SIGSTOP) in /proc/<pid>/stat. The name in brackets may hold spaces, so after the last `)`.
 fn process_stopped(pid: u32) -> bool {
-    std::fs::read_to_string(format!("/proc/{pid}/stat"))
-        .ok()
+    crate::proc::read_proc(pid, "stat")
         .and_then(|s| s.rsplit_once(") ").map(|(_, rest)| rest.starts_with(['T', 't'])))
         .unwrap_or(false)
 }

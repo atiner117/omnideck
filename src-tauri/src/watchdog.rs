@@ -41,6 +41,10 @@ pub struct LiveApp {
     #[serde(skip)]
     #[cfg_attr(test, ts(skip))]
     pub closing: bool,
+    /// It has shown a window. One that has none now did not just start: it closed to the tray.
+    #[serde(skip)]
+    #[cfg_attr(test, ts(skip))]
+    pub had_window: bool,
     /// Set on the cards of a browser that several tiles share (`switcher::split_by_window`): the
     /// X window of this one. The group is the whole browser's.
     #[cfg_attr(test, ts(optional = nullable))]
@@ -185,7 +189,7 @@ pub fn close_group(group: u32) -> bool {
 /// Kernel start time (clock ticks since boot) of `pid` from /proc/<pid>/stat field 22.
 /// None when the process is gone or unreadable.
 pub(crate) fn proc_start_time(pid: u32) -> Option<u64> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let stat = crate::proc::read_proc(pid, "stat")?;
     // comm (field 2) can contain spaces/parens — parse after the LAST ')'. The remaining
     // whitespace fields start at state (field 3), so starttime (field 22) is index 19.
     let rest = stat.rsplit_once(')')?.1;
@@ -196,12 +200,20 @@ pub(crate) fn proc_start_time(pid: u32) -> Option<u64> {
 /// again starts it again.
 const STARTING: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// The same for an app. Shorter, because one that starts in the tray shows no window at all, and
+/// pressing its tile again is how it opens.
+pub(crate) const APP_STARTING: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// Is a process with this kernel start time (`proc_start_time`) younger than [`STARTING`]?
 pub(crate) fn just_started(start: u64) -> bool {
+    younger_than(start, STARTING)
+}
+
+pub(crate) fn younger_than(start: u64, age: std::time::Duration) -> bool {
     let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64;
     let up = std::fs::read_to_string("/proc/uptime").ok()
         .and_then(|t| t.split_whitespace().next()?.parse::<f64>().ok());
-    up.is_some_and(|up| up - (start as f64 / ticks) < STARTING.as_secs_f64())
+    up.is_some_and(|up| up - (start as f64 / ticks) < age.as_secs_f64())
 }
 
 /// True while `group` is still the process group we launched: it is in LIVE_GROUPS and the
@@ -325,6 +337,11 @@ fn told_before(procs: &[(u32, u64)]) -> bool {
         if !told.iter().any(|(t, _)| *t == id) { told.push((id, std::time::Instant::now())); }
     }
     false
+}
+
+/// Did OmniDeck tell process `pid`, which has ended by now, to close?
+fn told(pid: u32) -> bool {
+    crate::sync::lock_or_recover(&TOLD, "watchdog.TOLD").iter().any(|((told, _), _)| *told == pid)
 }
 
 /// How long after a Close an app counts as on its way out: `CLOSE_GRACE`, then the time its
@@ -534,6 +551,7 @@ pub(crate) fn track_launch_for_test(group: u32, exec: &[&str]) {
         survivors: Vec::new(),
         exec: exec.iter().map(|a| a.to_string()).collect(),
         closing: false,
+        had_window: false,
         window: None,
     });
 }
@@ -568,14 +586,14 @@ fn failed_start(child: &mut std::process::Child, ran: std::time::Duration, closi
 /// Emit a launched event, then watch the child and emit an exited event when it ends.
 /// (Lets the UI show a "now playing" state and know when focus returns.)
 ///
-/// `handoff` is for a launcher that will hand its game to an instance of itself that is
-/// already running (`lutris lutris:rungameid/N` → the running Lutris over D-Bus): the child
-/// then exits at once and the game lives outside our process group. When it is set and the
-/// child exits within [`HANDOFF_WINDOW`], the game is followed by its env marker instead —
-/// `app-exited` waits until the marked processes are gone, and close-all reaches them through
-/// [`close_handoff_games`]. `rescue` runs when the launch fails to start. Callers pass `handoff` only when an instance IS already running: a cold
-/// launcher stays the game's parent in our group (full ownership), and a game that crashes on
-/// start must not be held open for the appear window.
+/// `imported` is for a game that Lutris or Heroic starts. If the launcher was open before
+/// (`handed_over`: `lutris lutris:rungameid/N` → the running Lutris over D-Bus), the child exits
+/// at once and the game lives outside our process group. When the child then exits within
+/// [`HANDOFF_WINDOW`], the game is followed by its env marker instead — `app-exited` waits until
+/// the marked processes are gone, and close-all reaches them through [`close_handoff_games`]. A
+/// cold launcher stays the game's parent in our group (full ownership), and a game that crashes
+/// on start must not be held open for the appear window.
+/// `rescue` runs when the launch fails to start.
 #[allow(clippy::too_many_arguments)] // two callers, and each argument is a separate fact about the launch
 pub fn watch_child(
     app: tauri::AppHandle,
@@ -583,12 +601,13 @@ pub fn watch_child(
     exec: Vec<String>,
     name: String,
     id: Option<String>,
-    handoff: Option<GameMarker>,
+    imported: Option<Imported>,
     game: bool,
     rescue: Option<Rescue>,
 ) {
     let pid = child.id();
     let spawned = std::time::Instant::now();
+    let copy_open = crate::switcher::other_copy_open(pid, &exec);
     crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS").push(LiveApp {
         group: pid,
         name: name.clone(),
@@ -600,11 +619,13 @@ pub fn watch_child(
         survivors: Vec::new(),
         exec,
         closing: false,
+        had_window: false,
         window: None,
     });
     // The frontend correlates Now Playing entries by this launch id (the tile id), falling back
     // to the name for any legacy caller, so two same-named launchables don't clobber on exit.
     let exit_key = id.unwrap_or_else(|| name.clone());
+    let shown_name = name.clone();
     let _ = app.emit("app-launched", name);
     std::thread::spawn(move || {
         // Windows only tell us something where OmniDeck manages them.
@@ -623,20 +644,60 @@ pub fn watch_child(
             }
             return;
         }
-        let quick = spawned.elapsed() < HANDOFF_WINDOW;
+        let ran = spawned.elapsed();
+        let quick = ran < HANDOFF_WINDOW;
+        let status = child.try_wait().ok().flatten();
+        let media = exit_key.starts_with("media-");
+        if media && status.is_some_and(could_not_play) {
+            tracing::warn!("watchdog: the player could not play '{exit_key}'");
+            let _ = app.emit("play-failed", &shown_name);
+        }
         let carried_on = watch_windows
             && follow_survivors(pid, had_window, STARTER_GRACE, std::time::Duration::from_millis(500), crate::switcher::has_window);
         // Clear only if a newer launch hasn't already replaced us as the current app.
         crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS").retain(|a| a.group != pid);
         crate::switcher::forget_recent(pid);
         crate::switcher::end_frozen_leftovers(pid);
-        if let Some(marker) = handoff.filter(|_| quick && !carried_on) {
-            follow_handoff(&marker, &exit_key);
+        // Nothing of it was ever seen: without a word it looks as if the press did not count. On a
+        // desktop nobody knows about its windows, so only what ends at once is meant there.
+        let closed_by_us = told(pid);
+        let unseen = if watch_windows { quick && !had_window && !carried_on } else { ran < std::time::Duration::from_secs(2) };
+        let game = imported.filter(|_| quick && !carried_on);
+        // An open launcher took the game over: then the game counts, not how the messenger ended.
+        // It can end with an error although the game comes.
+        let handed_over = game.as_ref().is_some_and(|g| g.handed_over);
+        let there = game.is_none_or(|g| if g.handed_over { follow_handoff(&g.marker, &exit_key) } else { !unseen });
+        if let Some(status) = status.filter(|&s| !handed_over && !media && unseen && !closed_by_us && !copy_open && failed(s)) {
+            tracing::warn!("watchdog: '{shown_name}' ended right after its start ({status})");
+            let _ = app.emit("start-failed", format!("{shown_name} stopped right after its start"));
+        } else if !there && !closed_by_us {
+            // A launcher that cannot start its game (the files are gone) ends without an error, or
+            // says so in a window of its own that is behind Home.
+            tracing::warn!("watchdog: the launcher of '{shown_name}' did not start it");
+            let _ = app.emit("start-failed", format!("{shown_name} did not start. Its launcher may show why"));
         }
         // A web tile that a running browser opened: its window is what ends it.
         if crate::switcher::web_tile_followed(&exit_key) { return; }
         let _ = app.emit("app-exited", exit_key);
     });
+}
+
+/// mpv's exit codes for a film it could not open (2) and for options it does not take (1). Closed
+/// by its user or by us it returns 0 or 4.
+fn could_not_play(status: std::process::ExitStatus) -> bool {
+    matches!(status.code(), Some(1 | 2))
+}
+
+/// Ended with an error or a crash of its own, not because it was told to end. A shell reports a
+/// signal that ended its program as 128 + its number.
+fn failed(status: std::process::ExitStatus) -> bool {
+    use std::os::unix::process::ExitStatusExt;
+    let told = [libc::SIGTERM, libc::SIGKILL, libc::SIGINT, libc::SIGHUP];
+    match (status.code(), status.signal()) {
+        (Some(code), _) => code != 0 && !told.contains(&(code - 128)),
+        (None, Some(signal)) => !told.contains(&signal),
+        _ => false,
+    }
 }
 
 /// How long the program behind a starter may take to show its window once the starter is gone.
@@ -646,6 +707,9 @@ const STARTER_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
 fn wait_noting_window(child: &mut std::process::Child, spawned: std::time::Instant) -> bool {
     while matches!(child.try_wait(), Ok(None)) {
         if crate::switcher::has_window(child.id()) {
+            let mut apps = crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS");
+            if let Some(app) = apps.iter_mut().find(|a| a.group == child.id()) { app.had_window = true; }
+            drop(apps);
             let _ = child.wait();
             return true;
         }
@@ -681,6 +745,7 @@ fn follow_survivors(
             .find(|a| a.group == group)
         {
             app.survivors = survivors;
+            app.had_window |= had_window;
         }
         if has_window(group) {
             if !carried_on {
@@ -727,6 +792,13 @@ const HANDOFF_APPEAR: std::time::Duration = std::time::Duration::from_secs(30);
 pub struct GameMarker {
     vars: Vec<(String, Option<String>)>,
     launcher: Vec<String>,
+}
+
+/// A game that a launcher starts for us.
+pub struct Imported {
+    pub marker: GameMarker,
+    /// The launcher was open already, so it takes the launch over.
+    pub handed_over: bool,
 }
 
 impl GameMarker {
@@ -817,13 +889,14 @@ fn launcher_games(group: u32) -> Vec<(u32, u64)> {
 static HANDOFF: Mutex<Vec<(String, GameMarker)>> = Mutex::new(Vec::new());
 
 /// Wait for a handed-off game to appear (up to [`HANDOFF_APPEAR`]) and then to exit. Returns
-/// once the game is gone or never showed up; the caller emits `app-exited` either way.
-fn follow_handoff(marker: &GameMarker, key: &str) {
+/// once the game is gone (true) or never showed up (false); the caller emits `app-exited` either
+/// way.
+fn follow_handoff(marker: &GameMarker, key: &str) -> bool {
     let deadline = std::time::Instant::now() + HANDOFF_APPEAR;
     while marker_processes(marker).is_empty() {
         if std::time::Instant::now() >= deadline {
             tracing::warn!("watchdog: '{key}' handed off but its game never appeared");
-            return;
+            return false;
         }
         std::thread::sleep(std::time::Duration::from_millis(500));
     }
@@ -838,6 +911,7 @@ fn follow_handoff(marker: &GameMarker, key: &str) {
     crate::sync::lock_or_recover(&HANDOFF, "watchdog.HANDOFF").retain(|(k, _)| k != key);
     tracing::info!("watchdog: handed-off '{key}' exited");
     crate::switcher::pause_hidden_games();
+    true
 }
 
 /// Close every handed-off game being followed. It is asked first (`end_after_grace`), then every
@@ -943,8 +1017,12 @@ fn steam_registry_path() -> Option<std::path::PathBuf> {
 /// Some(true)=running, Some(false)=present-and-stopped, None=unknown/not found.
 /// The quoted appid anchors the match so "570" can't hit inside "12570".
 fn steam_app_running(text: &str, appid: &str) -> Option<bool> {
-    let start = text.find(&format!("\"{appid}\""))?;
-    let window = &text[start..(start + 400).min(text.len())];
+    // Only its own block: many have no "running", and the next game's would be taken for it.
+    let key = format!("\"{appid}\"");
+    let window = text.match_indices(&key).find_map(|(at, _)| {
+        let block = text[at + key.len()..].trim_start().strip_prefix('{')?;
+        Some(&block[..block.find('}').unwrap_or(block.len())])
+    })?;
     // Steam has used both "running" and "Running" across versions.
     let (k, klen) = window
         .find("\"running\"")
@@ -1072,7 +1150,7 @@ pub(crate) fn steam_card(game: &SteamGame) -> LiveApp {
     let (name, id) = label.unwrap_or_else(|| {
         (crate::library::steam_title(&game.appid).unwrap_or_else(|| "Steam game".into()), None)
     });
-    LiveApp { group: game.reaper, name, id, starttime: game.starttime, game: true, exec: Vec::new(), survivors: Vec::new(), closing: false, window: None }
+    LiveApp { group: game.reaper, name, id, starttime: game.starttime, game: true, exec: Vec::new(), survivors: Vec::new(), closing: false, had_window: false, window: None }
 }
 
 /// Is a `reaper SteamLaunch AppId=<appid>` process alive? Scans /proc; the registry.vdf
@@ -1092,7 +1170,7 @@ fn steam_app_process_running(appid: &str) -> bool {
 /// `(ppid, starttime)` from /proc/<pid>/stat — same field discipline as `proc_start_time`
 /// (parse after the LAST ')' so a comm with spaces/parens can't shift the fields).
 fn proc_ppid_and_start(pid: u32) -> Option<(u32, u64)> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let stat = crate::proc::read_proc(pid, "stat")?;
     let rest = stat.rsplit_once(')')?.1;
     let mut f = rest.split_whitespace();
     let ppid = f.nth(1)?.parse().ok()?; // state, PPID
@@ -1188,14 +1266,32 @@ pub(crate) fn close_steam_game(appid: &str) -> bool {
     true
 }
 
-/// SIGTERM one Steam game's launch tree (see `close_steam_games`).
+/// SIGTERM one Steam game's launch tree (see `close_steam_games`). Steam's wrapper is left to end by
+/// itself while the game has a window. A game that hangs can be deaf to the signal (SDL makes an
+/// event of it that nobody reads), and without the wrapper it had no card any more, so no second
+/// Close could end it. Once the window has gone there is no card either: a helper that hangs (Wine's
+/// services do at times) would keep the wrapper, and with it the game's tile, busy for good.
 fn end_steam_game(appid: &str) -> bool {
+    let windowless = |appid: &str| steam_games().iter().find(|g| g.appid == appid)
+        .is_some_and(|g| crate::switcher::steam_game_shows(g) == Some(false));
     let tree = steam_app_process_tree(appid);
-    if tree.is_empty() {
-        return false;
+    let (ended, spared) = without_wrapper(tree, |pid| steam_game_of(pid).is_some(), windowless(appid));
+    if ended.is_empty() { return false; }
+    tracing::info!(appid, procs = ended.len(), "watchdog: ending the Steam game's process tree");
+    if let Some(run) = spared {
+        let appid = appid.to_string();
+        end_after_grace(move || proc_start_time(run.0) == Some(run.1), move || {
+            windowless(&appid) && signal_all(&steam_app_process_tree(&appid), libc::SIGTERM)
+        });
     }
-    tracing::info!(appid, procs = tree.len(), "watchdog: ending the Steam game's process tree");
-    signal_all(&tree, libc::SIGTERM)
+    signal_all(&ended, libc::SIGTERM)
+}
+
+/// What of a game's launch `tree` gets the signal, and the wrapper, if it is spared.
+#[allow(clippy::type_complexity)]
+fn without_wrapper(tree: Vec<(u32, u64)>, wrapper: impl Fn(u32) -> bool, windowless: bool) -> (Vec<(u32, u64)>, Option<(u32, u64)>) {
+    let (kept, rest): (Vec<_>, Vec<_>) = tree.iter().copied().partition(|&(pid, _)| wrapper(pid));
+    if windowless || rest.is_empty() { (tree, None) } else { (rest, kept.last().copied()) }
 }
 
 /// Exit watchdog for a Steam launch (M2): the `steam://` URI returns immediately, so we
@@ -1347,6 +1443,17 @@ mod tests {
     }
 
     #[test]
+    fn only_an_error_of_its_own_is_a_failed_start() {
+        let end = |script: &str| std::process::Command::new("sh").args(["-c", script]).status().unwrap();
+        for failed in ["exit 1", "exit 127", "kill -SEGV $$", "exit 139"] {
+            assert!(super::failed(end(failed)), "{failed}");
+        }
+        for fine in ["exit 0", "kill -TERM $$", "kill -KILL $$", "exit 143"] {
+            assert!(!super::failed(end(fine)), "{fine}");
+        }
+    }
+
+    #[test]
     fn detects_running_and_stopped() {
         assert_eq!(steam_app_running(SAMPLE, "570"), Some(true));
         assert_eq!(steam_app_running(SAMPLE, "440"), Some(false)); // case-insensitive key
@@ -1358,6 +1465,16 @@ mod tests {
     fn quoted_appid_does_not_match_substring() {
         // "57" must NOT match the "570"/"12570" blocks (quote-anchored).
         assert_eq!(steam_app_running(SAMPLE, "57"), None);
+    }
+
+    /// A game without "running" took the next one's, and its tile did nothing while that one ran.
+    #[test]
+    fn the_next_games_entry_is_not_its_own() {
+        let text = r#""apps" { "570" { "installed" "1" } "620" { "name" "Spiel™" "Running" "1" } }"#;
+        assert_eq!(steam_app_running(text, "570"), None);
+        assert_eq!(steam_app_running(text, "620"), Some(true));
+        let long = format!("\"apps\" {{ \"570\" {{ \"name\" \"{}\" }} }}", "é".repeat(300));
+        assert_eq!(steam_app_running(&long, "570"), None, "a long name with accents");
     }
 
     // A real /proc/<pid>/cmdline of Steam's launch wrapper (2026-09-13).
@@ -1389,7 +1506,7 @@ mod tests {
         let _serial = crate::sync::lock_or_recover(&TEST_REGISTRIES, "watchdog.TEST_REGISTRIES");
         let appid = format!("7{}", std::process::id());
         let mut sh = std::process::Command::new("sh")
-            .args(["-c", "sleep 30; sleep 30", "SteamLaunch", &format!("AppId={appid}")])
+            .args(["-c", "sleep 30; :", "SteamLaunch", &format!("AppId={appid}")])
             .stdin(std::process::Stdio::null())
             .spawn()
             .expect("spawn sh");
@@ -1450,7 +1567,7 @@ mod tests {
         let _guard = SteamWatchGuard::claim(&appid, "Game", None).expect("appid not yet watched");
         // Two commands, so sh must stay resident as the parent (a lone `sleep` gets exec'd).
         let mut sh = std::process::Command::new("sh")
-            .args(["-c", "sleep 30; sleep 30", "SteamLaunch", &format!("AppId={appid}")])
+            .args(["-c", "sleep 30; :", "SteamLaunch", &format!("AppId={appid}")])
             .stdin(std::process::Stdio::null())
             .spawn()
             .expect("spawn sh");
@@ -1461,12 +1578,47 @@ mod tests {
         assert_ne!(tree[0].0, sh.id());
 
         assert!(close_steam_games(), "no signal landed");
-        // sh dies on SIGTERM (default action) — reap it so the pid can't linger as a zombie.
-        assert!(wait_for(|| sh.try_wait().ok().flatten().is_some()), "sh survived SIGTERM");
+        // sh ends with its game, like Steam's wrapper — reap it so the pid can't linger as a zombie.
+        assert!(wait_for(|| sh.try_wait().ok().flatten().is_some()), "sh survived its game");
         let (kid, kid_start) = tree[0];
         assert!(wait_for(|| proc_start_time(kid) != Some(kid_start)), "the forked sleep survived SIGTERM");
         // The launch tree is gone: a second close is a no-op, not a blind kill.
         assert!(!close_steam_games());
+    }
+
+    /// A Windows game has ended, and a helper of Wine hangs below Steam's wrapper: no window and no
+    /// card, so nobody could close it a second time, and its tile stayed dead.
+    #[test]
+    fn steams_wrapper_is_spared_only_while_its_game_has_a_window() {
+        let tree = vec![(30, 3), (20, 2), (10, 1)]; // deepest first, 10 is the wrapper
+        let end = |tree: &[(u32, u64)], windowless| super::without_wrapper(tree.to_vec(), |pid| pid == 10, windowless);
+        assert_eq!(end(&tree, false), (vec![(30, 3), (20, 2)], Some((10, 1))));
+        assert_eq!(end(&tree, true), (tree.clone(), None));
+        assert_eq!(end(&tree[2..], false), (vec![(10, 1)], None), "only the wrapper is left");
+    }
+
+    /// A game that hangs and is deaf to SIGTERM keeps its card, and the second Close ends it.
+    #[test]
+    fn a_steam_game_that_ignores_the_first_close_can_be_closed_again() {
+        let _serial = crate::sync::lock_or_recover(&TEST_REGISTRIES, "watchdog.TEST_REGISTRIES");
+        let appid = format!("5{}", std::process::id());
+        let mut sh = std::process::Command::new("sh")
+            .args(["-c", "sh -c \"trap '' TERM; while :; do sleep .1; done\"; :", "SteamLaunch", &format!("AppId={appid}")])
+            .stdin(std::process::Stdio::null()).spawn().expect("spawn sh");
+        assert!(wait_for(|| steam_app_process_tree(&appid).len() >= 3), "the game never started");
+        let game = children_of(sh.id())[0];
+        let start = proc_start_time(game);
+
+        assert!(super::close_steam_game(&appid));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(proc_start_time(game), start, "control: it does not listen");
+        assert!(sh.try_wait().unwrap().is_none() && steam_games().iter().any(|g| g.appid == appid), "its card is gone");
+
+        super::TOLD.lock().unwrap().iter_mut().filter(|((pid, _), _)| *pid == sh.id())
+            .for_each(|t| t.1 = std::time::Instant::now() - super::CLOSE_GRACE * 2);
+        assert!(super::close_steam_game(&appid));
+        assert!(wait_for(|| proc_start_time(game) != start), "it survived the second Close");
+        assert!(wait_for(|| sh.try_wait().ok().flatten().is_some()));
     }
 
     /// Close ends the game, never the Steam client. A `steam://` handoff from inside a game

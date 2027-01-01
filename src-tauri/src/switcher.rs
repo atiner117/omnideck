@@ -413,7 +413,7 @@ fn remember_leaderless(f: &Frozen) {
 
 /// `(ppid, pgid)` for `pid` from /proc/<pid>/stat fields 4 and 5 (0s when gone/unreadable).
 fn parent_and_pgid(pid: u32) -> (u32, u32) {
-    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { return (0, 0) };
+    let Some(stat) = crate::proc::read_proc(pid, "stat") else { return (0, 0) };
     // comm (field 2) can contain spaces/parens — split after the LAST ')'. After that the
     // remaining whitespace fields are: state(0) ppid(1) pgrp(2) ...
     let Some(rest) = stat.rsplit_once(')').map(|(_, r)| r) else { return (0, 0) };
@@ -1187,12 +1187,20 @@ fn raise_foreign(win: Window, gen: u64, guard: Option<Over>) -> Reclaim {
         if !allowed || !there { return None; }
         aside.make_room(conn, root, win, &[]);
         let _ = set_mapped(conn, &[win], false);
-        Some(set_mapped(conn, &[win], true).is_empty())
+        // gamescope may stand still: then the request waits there, see `confirm`.
+        Some(set_mapped(conn, &[win], true).is_empty() || guard.is_none())
     }).flatten();
-    let confirm = || (0..10).any(|i| {
-        if i > 0 { std::thread::sleep(std::time::Duration::from_millis(50)); }
-        with_x11(|conn, root| gamescope_focused_window(conn, root) == Some(win)) == Some(true)
-    });
+    let confirm = || {
+        let asked = std::time::Instant::now();
+        loop {
+            let (front, on_home) = with_x11(|conn, root| (gamescope_focused_window(conn, root), deck_is_focused(conn, root))).unwrap_or_default();
+            if front == Some(win) { return true; }
+            // The user's own press: as long as Home is still in front, like `until_it_comes`.
+            let long = if guard.is_none() && on_home { COMES_BACK_WITHIN } else { std::time::Duration::from_millis(450) };
+            if asked.elapsed() >= long { return false; }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    };
     let outcome = reclaim_with(gen, mutate, confirm);
     if outcome == Reclaim::Done(true) { aside.until_settled(); }
     outcome
@@ -1213,6 +1221,13 @@ fn steam_game_window(conn: &RustConnection, root: Window, game: &SteamGame) -> O
     // gamescope's own list first: it is in focus order and has no helper windows in it.
     let by_focus = focusable_windows(conn, root).into_iter().find(|&w| is_the_games(w));
     by_focus.or_else(|| conn.query_tree(root).ok()?.reply().ok()?.children.into_iter().rev().find(|&w| is_the_games(w)))
+}
+
+/// Does this Steam game have a window, and so a card? None outside the session, or when X does not
+/// answer.
+pub(crate) fn steam_game_shows(game: &SteamGame) -> Option<bool> {
+    if !session_ok() { return None; }
+    with_x11(|conn, root| steam_game_window(conn, root, game).is_some())
 }
 
 fn is_game_window(pid: Option<u32>, appid: Option<u32>, game: &SteamGame, me: u32) -> bool {
@@ -1485,7 +1500,12 @@ pub fn home_toggle() -> SwitchResult {
         }
         return SwitchResult::Unchanged;
     }
+    // One that has a window and was waited for: gamescope stands still, and it comes up when that goes
+    // on. Another one asked for now would come up over it. One without a window fails at once.
+    let late = |tried: std::time::Instant| tried.elapsed() >= std::time::Duration::from_millis(300);
+    let tried = std::time::Instant::now();
     if on_deck && back_to_foreign(gen) { return SwitchResult::App; }
+    if on_deck && late(tried) { return SwitchResult::Unchanged; }
     if !on_deck {
         // Big Picture in front (Steam answered an earlier press, or a Steam tile), a Steam game,
         // or a window that belongs to no app of ours: Guide goes Home. raise_deck re-checks that
@@ -1497,12 +1517,14 @@ pub fn home_toggle() -> SwitchResult {
     let mut apps = recent_apps();
     apps.retain(|a| !crate::watchdog::group_is_closing(a.group));
     for app in &apps {
+        let tried = std::time::Instant::now();
         if let Some(game) = crate::watchdog::steam_game_of(app.group) {
             if show_steam_game_locked(&game, gen) { return SwitchResult::App; } // brings its own guard
         } else if app.window.map_or_else(|| show_group_locked(app.group, gen), |w| show_window_locked(app.group, w, gen)) {
             guard_from_steam(gen, Some(app.group)); // a fresh guard for the app just restored
             return SwitchResult::App;
         }
+        if late(tried) { return SwitchResult::Unchanged; }
     }
     // One without a window (closed to its tray, still starting, only a helper left) is not open.
     no_app_shown(apps.iter().filter(|a| has_window(a.group)).count())
@@ -1779,11 +1801,13 @@ impl HideOps for XHide {
         // re-queried right before the SIGSTOPs. TRANSITION already keeps the switcher's own
         // actions out of the gap since phase 1. The re-query covers anything else.
         with_x11(|conn, root| {
-            let viewable: Vec<u32> = visible_owned(conn, root, &crate::watchdog::live_groups())
-                .into_iter().map(|(_, g)| g).collect();
-            let visible = still_hidden(visible, &viewable);
-            let wins: Vec<Window> = visible.iter().map(|&(w, _)| w).collect();
+            let now = visible_owned(conn, root, &crate::watchdog::live_groups());
+            // Each window by itself: an app that put one of its windows back meanwhile would lose the
+            // others, they are neither on screen nor known as hidden then.
+            let wins: Vec<Window> = visible.iter().map(|&(w, _)| w).filter(|w| !now.iter().any(|(n, _)| n == w)).collect();
             self.keep_hidden(&wins);
+            let viewable: Vec<u32> = now.into_iter().map(|(_, g)| g).collect();
+            let visible = still_hidden(visible, &viewable);
             let still: Vec<u32> = candidates.iter().copied()
                 .filter(|g| visible.iter().any(|&(_, v)| v == *g)).collect();
             let frozen_now = freeze_groups(&still, &audible);
@@ -1837,6 +1861,14 @@ static CANCEL_BODY_RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::Atomi
 /// every other restore. A launch that landed first vetoes it (snapshot kept, the app stays
 /// hidden and recoverable), and one that lands meanwhile waits for it, off the UI thread.
 fn deck_cancel_locked(gen: u64) -> bool {
+    let front = crate::sync::lock_or_recover(&LAST_HIDE, "switcher.LAST_HIDE").2;
+    match front {
+        Some(group) => until_it_comes(group, gen, || deck_cancel_once(gen)),
+        None => deck_cancel_once(gen),
+    }
+}
+
+fn deck_cancel_once(gen: u64) -> bool {
     if_current(gen, || {
         let front = crate::sync::lock_or_recover(&LAST_HIDE, "switcher.LAST_HIDE").2;
         // Closed on its card, and not gone yet: a game has seconds to save. Home is where we are.
@@ -1940,6 +1972,12 @@ fn same_program(exec: &[String]) -> Vec<crate::watchdog::LiveApp> {
     apps
 }
 
+/// Is a copy of the program that `exec` starts open, besides app `group`? Many programs run only
+/// once: a second start hands its work to that one and ends, some of them with an error code.
+pub(crate) fn other_copy_open(group: u32, exec: &[String]) -> bool {
+    same_program(exec).iter().any(|a| a.group != group)
+}
+
 /// The web tiles' pages opened so far, as (window name, URL). The name has no query, so two
 /// pages can share one, and then nothing says which window shows which.
 static PAGES: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
@@ -2016,6 +2054,16 @@ fn may_have_tile(app: &crate::watchdog::LiveApp, id: Option<&str>, exec: &[Strin
         || (id.is_some() && app.id.as_deref().and_then(tile) == id.and_then(tile))
 }
 
+/// The tile of something was pressed whose window `win` is open: bring it back. True also if it did
+/// not come to the front: then it is still open, and a start would be a second copy. False if the
+/// window went away meanwhile. Caller holds TRANSITION for `gen`.
+fn bring_back(group: u32, win: Window, gen: u64) -> bool {
+    if show_window_locked(group, win, gen) { return true; }
+    let open = with_x11(|conn, root| app_windows(conn, root, group).contains(&win)) == Some(true);
+    if open { tracing::warn!("switcher: group {group} is open, but did not come to the front"); }
+    open
+}
+
 /// What `show_if_open` did.
 pub(crate) enum Open {
     /// The tile is open and in front now: nothing to start.
@@ -2074,7 +2122,7 @@ pub(crate) fn show_if_open(id: Option<&str>, exec: &[String], wake_browser: bool
             wins.into_iter().find(|&w| !is_page(w) && !(has_page && is_popup(conn, w))).map(|w| (a.group, w))
         })
     }).flatten();
-    if found.is_some_and(|(group, win)| show_window_locked(group, win, transition.gen)) {
+    if found.is_some_and(|(group, win)| bring_back(group, win, transition.gen)) {
         tracing::info!("switcher: {} is already open; showing it", id.unwrap_or("the page"));
         return Open::Shown;
     }
@@ -2184,13 +2232,16 @@ pub(crate) fn show_library_game(pids: &[(u32, u64)]) -> bool {
         ours.or_else(|| focusable_windows(conn, root).into_iter().find_map(|w| Some((w, None, owner(conn, w)?))))
     }).flatten();
     match found {
-        Some((win, Some(group), _)) => show_window_locked(group, win, transition.gen),
+        Some((win, Some(group), _)) => bring_back(group, win, transition.gen),
         Some((win, None, pid)) => {
             if with_x11(|conn, root| gamescope_focused_window(conn, root) == Some(win)) == Some(true) { return true; }
             crate::pause::resume_any_of(pids);
             *crate::sync::lock_or_recover(&FOREIGN, "switcher.FOREIGN") =
                 Some(Foreign { win, newest: true, under_overview: false, game: Some(pid) });
+            // Not in front in time, but still there (gamescope stands still): it comes up when that goes
+            // on. A start would be a second copy, see `bring_back`.
             back_to_foreign(transition.gen)
+                || with_x11(|conn, _| conn.get_window_attributes(win).is_ok_and(|c| c.reply().is_ok())) == Some(true)
         }
         // Not for long: Wine's helpers can outlive a game, and its tile must work again.
         None => pids.iter().all(|&(_, start)| crate::watchdog::just_started(start)),
@@ -2200,11 +2251,32 @@ pub(crate) fn show_library_game(pids: &[(u32, u64)]) -> bool {
 /// Was the tile of launch id `id` pressed a moment ago, and the launcher it started has not come
 /// up with the game yet? Then nothing carries the game's mark so far.
 pub(crate) fn tile_is_starting(id: Option<&str>) -> bool {
+    session_ok() && comes_up(&crate::watchdog::live_apps(), id, has_window).is_some()
+}
+
+/// The same for an app or a web tile: a second start would be a second copy, or one more window of
+/// the same page.
+pub(crate) fn app_is_starting(id: Option<&str>) -> bool {
+    session_ok() && comes_up(&crate::watchdog::live_apps(), id, has_window).is_some_and(is_slow_start)
+}
+
+/// Is `app`, which has no window, still on its way to one? Not if it had one already and closed to
+/// the tray, or started there: starting it again is how its window opens. A browser has no tray.
+/// (A game's launcher may show a window before the game does, so games do not ask this.)
+fn is_slow_start(app: &crate::watchdog::LiveApp) -> bool {
+    !app.had_window
+        && (web_tile(None, "", &app.exec).is_some() || crate::watchdog::younger_than(app.starttime, crate::watchdog::APP_STARTING))
+}
+
+/// The launch of the same tile as launch id `id` that was started a moment ago and has no window.
+fn comes_up<'a>(apps: &'a [crate::watchdog::LiveApp], id: Option<&str>, has_window: impl Fn(u32) -> bool) -> Option<&'a crate::watchdog::LiveApp> {
     let tile = |id: &str| id.split('#').next().map(str::to_string);
-    let Some(tile_id) = id.and_then(tile).filter(|_| session_ok()) else { return false };
-    crate::watchdog::live_apps().iter().any(|a| {
+    let tile_id = id.and_then(tile)?;
+    apps.iter().find(|a| {
         a.id.as_deref().and_then(tile).as_deref() == Some(&*tile_id)
-            && a.survivors.is_empty()
+            // A starter that ended at once has left its program behind, which is still coming up. After a
+            // window, what is left are helpers: then it is over.
+            && (a.survivors.is_empty() || !a.had_window)
             && !a.closing
             && crate::watchdog::just_started(a.starttime)
             && !has_window(a.group)
@@ -2288,9 +2360,60 @@ pub(crate) fn pause_hidden_games() {
 }
 
 fn is_stopped(pid: u32) -> bool {
-    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| {
+    crate::proc::read_proc(pid, "stat").is_some_and(|s| {
         s.rsplit_once(')').is_some_and(|(_, rest)| rest.trim_start().starts_with('T'))
     })
+}
+
+/// How long gamescope may stand still while an app is brought back.
+const COMES_BACK_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// `show` brings app `group` back in front of Home. gamescope can stand still for a moment (the
+/// picture mode changes, the card is busy), and then no window comes up in time. Given up at once,
+/// the app was frozen again, and came up like that as soon as gamescope went on. So try again while
+/// Home is still in front and nothing newer was asked for. Caller holds TRANSITION for `gen`.
+fn until_it_comes(group: u32, gen: u64, show: impl Fn() -> bool) -> bool {
+    let until = std::time::Instant::now() + COMES_BACK_WITHIN;
+    while !show() {
+        // Not if something was started since (between two attempts a launch does not wait): its window
+        // can have the number of one that is gone, and would be put away.
+        let waits = if_current(gen, || with_x11(|conn, root| {
+            let wins = app_windows(conn, root, group);
+            let Some(front) = gamescope_focused_window(conn, root) else { return !wins.is_empty() };
+            // Another app that was asked for in the same moment, given up and frozen: it came up late.
+            let late = !wins.contains(&front) && crate::sync::lock_or_recover(&HIDDEN, "switcher.HIDDEN").contains(&front);
+            if late { let _ = set_mapped(conn, &[front], false); }
+            // One of its own in front: gamescope went on just as `show` gave up.
+            !wins.is_empty() && (late || wins.contains(&front) || deck_is_focused(conn, root))
+        })).flatten();
+        if waits != Some(true) || generation() != gen { return false; }
+        if std::time::Instant::now() >= until {
+            wake_if_it_comes(group, gen);
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    true
+}
+
+/// `until_it_comes` has given up on `group` and frozen it again, but gamescope still has the request
+/// to show it in its queue, and carries it out when it goes on. Then it was asked for after all:
+/// finish what the press began, unless something newer was asked for. In front and frozen it would
+/// take no key.
+fn wake_if_it_comes(group: u32, gen: u64) {
+    std::thread::spawn(move || {
+        for _ in 0..240 {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            if generation() != gen { return; }
+            let came = with_x11(|conn, root| {
+                gamescope_focused_window(conn, root).is_some_and(|front| app_windows(conn, root, group).contains(&front))
+            });
+            if came != Some(true) { continue; }
+            let _transition = crate::sync::lock_or_recover(&TRANSITION, "switcher.TRANSITION");
+            if show_group_once(group, gen) { tracing::info!("switcher: group {group} came up late"); }
+            return;
+        }
+    });
 }
 
 /// `show_group` body. Caller holds TRANSITION (`deliberate`) for generation `gen`.
@@ -2300,6 +2423,10 @@ fn is_stopped(pid: u32) -> bool {
 /// landed first vetoes the show (nothing is touched), and one landing mid-show waits for the
 /// show and any rollback to finish (off the UI thread), instead of being covered by them.
 fn show_group_locked(group: u32, gen: u64) -> bool {
+    until_it_comes(group, gen, || show_group_once(group, gen))
+}
+
+fn show_group_once(group: u32, gen: u64) -> bool {
     if_current(gen, || {
         // Hidden last = was in front (see `unmap_front`).
         let front = with_x11(|conn, root| {
@@ -2504,21 +2631,34 @@ pub(crate) fn resume_stopped_groups() {
     }
 }
 
+/// `pactl list sink-inputs`, None when there is no answer.
+fn sound_streams() -> Option<String> {
+    // Bounded: `.output()` alone waits forever, and a wedged pipewire-pulse would hang the
+    // whole deck-open path (this runs on the Guide-tap flow) until pactl exited. Those 3 seconds
+    // are paid once a minute, not on every press.
+    static NOT_BEFORE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    let mut not_before = crate::sync::lock_or_recover(&NOT_BEFORE, "switcher.NOT_BEFORE");
+    if not_before.is_some_and(|t| std::time::Instant::now() < t) {
+        return None;
+    }
+    let mut cmd = std::process::Command::new("pactl");
+    cmd.args(["list", "sink-inputs"]).env("LC_ALL", "C");
+    let asked = std::time::Instant::now();
+    let answer = crate::proc::output_with_timeout(cmd, std::time::Duration::from_secs(3));
+    // An error that comes at once costs nothing, so the next press may ask again.
+    let costly = answer.as_ref().is_none_or(|o| !o.status.success() && asked.elapsed() > std::time::Duration::from_millis(500));
+    *not_before = costly.then(|| std::time::Instant::now() + std::time::Duration::from_secs(60));
+    answer.filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
 /// Which of `candidates` have an ACTIVE (uncorked) audio stream, via the PipeWire pulse
 /// shim: `pactl list sink-inputs` blocks carrying `application.process.id` whose process
 /// group matches. Fail-open — if pactl is missing or errors, every candidate counts as
 /// audible: leaving a silent app running is recoverable, freezing the user's music is rude.
 fn audible_groups(candidates: &[u32]) -> Vec<u32> {
-    // Bounded: `.output()` alone waits forever, and a wedged pipewire-pulse would hang the
-    // whole deck-open path (this runs on the Guide-tap flow) until pactl exited.
-    let mut cmd = std::process::Command::new("pactl");
-    cmd.args(["list", "sink-inputs"]).env("LC_ALL", "C");
-    let out = match crate::proc::output_with_timeout(cmd, std::time::Duration::from_secs(3)) {
-        Some(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).into_owned(),
-        _ => {
-            tracing::info!("switcher: pactl unavailable — treating all hidden groups as audible");
-            return candidates.to_vec();
-        }
+    let Some(out) = sound_streams() else {
+        tracing::info!("switcher: pactl unavailable — treating all hidden groups as audible");
+        return candidates.to_vec();
     };
     let sandboxed = sandboxed_pids(candidates);
     let mut audible = Vec::new();
@@ -2555,7 +2695,7 @@ fn sandboxed_pids(groups: &[u32]) -> Vec<(u32, u32)> {
     let Ok(entries) = std::fs::read_dir("/proc") else { return Vec::new() };
     let pids = entries.flatten().filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok());
     pids.filter_map(|pid| {
-        let inside = pid_inside(&std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?)?;
+        let inside = pid_inside(&crate::proc::read_proc(pid, "status")?)?;
         Some((inside, owning_group(pid, groups)?))
     })
     .collect()
@@ -2925,7 +3065,7 @@ mod tests {
     fn every_web_tile_has_a_card_of_its_own() {
         let app = |group: u32, name: &str, exec: &[&str]| crate::watchdog::LiveApp {
             group, name: name.into(), id: Some(format!("{name}#1")), starttime: 0, game: false,
-            survivors: Vec::new(), exec: argv(exec), closing: false, window: None,
+            survivors: Vec::new(), exec: argv(exec), closing: false, had_window: false, window: None,
         };
         let tile = |name: &str, exec: &[&str]| super::web_tile(Some(&format!("{name}#1")), name, &argv(exec)).expect("a browser");
         let hulu_exec = ["/usr/bin/brave", "--start-fullscreen", "--app=https://www.hulu.com"];
@@ -2989,7 +3129,7 @@ mod tests {
     fn a_plain_browser_tile_is_looked_for_in_what_a_web_tile_started() {
         let app = |id: &str, exec: &[&str]| crate::watchdog::LiveApp {
             group: 1, name: "a".into(), id: Some(id.into()), starttime: 0, game: false,
-            survivors: Vec::new(), exec: argv(exec), closing: false, window: None,
+            survivors: Vec::new(), exec: argv(exec), closing: false, had_window: false, window: None,
         };
         let may = |a, id, exec: &[&str]| super::may_have_tile(a, Some(id), &argv(exec));
         let netflix = app("netflix#3", &["brave", "--app=https://a.b"]);
@@ -3000,6 +3140,32 @@ mod tests {
         assert!(!may(&htop, "terminal#2", &["foot"]), "another tile's window");
         assert!(may(&htop, "htop#2", &["foot", "htop"]));
         assert!(!super::may_have_tile(&htop, None, &argv(&["foot"])));
+    }
+
+    #[test]
+    fn a_tile_pressed_again_while_it_comes_up_is_starting() {
+        let app = |id: &str, starttime: u64| crate::watchdog::LiveApp {
+            group: 7, name: "a".into(), id: Some(id.into()), starttime, game: false,
+            survivors: Vec::new(), exec: argv(&["a"]), closing: false, had_window: false, window: None,
+        };
+        let starting = |a: &crate::watchdog::LiveApp, id, window: bool| super::comes_up(std::slice::from_ref(a), Some(id), |_| window).is_some();
+        let (now, long_ago) = (u64::MAX, 0);
+        assert!(starting(&app("notes#1", now), "notes#2", false));
+        assert!(!starting(&app("notes#1", now), "notes#2", true), "its window is there: show it");
+        assert!(!starting(&app("notes#1", now), "other#2", false));
+        assert!(!starting(&app("notes#1", long_ago), "notes#2", false), "it hangs, or never has a window");
+        assert!(!starting(&crate::watchdog::LiveApp { closing: true, ..app("notes#1", now) }, "notes#2", false));
+        let forked = crate::watchdog::LiveApp { survivors: vec![(8, 1)], ..app("notes#1", now) };
+        assert!(starting(&forked, "notes#2", false), "its starter has ended, the program still comes up");
+        assert!(!starting(&crate::watchdog::LiveApp { had_window: true, ..forked }, "notes#2", false), "only helpers are left");
+
+        let up: f64 = std::fs::read_to_string("/proc/uptime").unwrap().split_whitespace().next().unwrap().parse().unwrap();
+        let half_a_minute_ago = ((up - 30.0).max(0.0) * unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as f64) as u64;
+        let slow = super::is_slow_start;
+        assert!(slow(&app("notes#1", now)));
+        assert!(!slow(&app("notes#1", half_a_minute_ago)), "it started in the tray");
+        assert!(slow(&crate::watchdog::LiveApp { exec: argv(&["brave", "--app=https://a.b"]), ..app("page#1", half_a_minute_ago) }), "a browser has no tray");
+        assert!(!slow(&crate::watchdog::LiveApp { had_window: true, ..app("notes#1", now) }), "it closed to the tray");
     }
 
     #[test]

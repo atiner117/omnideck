@@ -502,6 +502,20 @@ All notable changes to OmniDeck are documented here. Format follows
 - **Each song is on the card of its own app.** With two music or video apps open, both cards showed the song
   of the one that played, and so did an app's card for a player that OmniDeck had not opened. The buttons of a
   card reach its own player, also after another one has started.
+- **An app or web page that takes long to come up opens once,** also when its tile is pressed again meanwhile.
+  Each press after the first 1.5 seconds started one more copy, or one more browser window of the same page.
+- **Apps whose program name has long non-English words** can be paused and closed from the overview.
+  Linux cuts the name after 15 bytes, and OmniDeck could not read one that was cut inside a letter.
+- **A hanging helper behind a wrapper script** (a custom `mpv` or `pactl` on PATH) can no longer hold up
+  playback or the PS button past the time limit; it is ended together with the script.
+- Starting a Steam game or opening its properties no longer leaves a dead process entry behind.
+- A `flatpak` that hangs no longer leaves a blank screen at the start.
+- **Media server trouble in plain words**: the message showed the whole request address instead
+  of a reason ("can't connect", "no answer in time", the HTTP status). The address is in the log.
+  A film that the player cannot open now says so; before, Home came back without a word.
+- **An app that fails right at its start** now says so ("Heroic stopped right after its start").
+  Before, nothing at all happened on the screen, as if the press had not counted. The same for a
+  Lutris or Heroic game that its launcher cannot start, for example because its files are gone.
 - **The buttons of the phone remote stay where they are** when the next song has a long title.
 - **Closing a game from the couch.** In the overview, Down selects the Close under a card and the
   bottom button presses it. It is part of the card and names its app ("Close ELDEN RING"), and turns
@@ -616,9 +630,14 @@ All notable changes to OmniDeck are documented here. Format follows
   the time there is, so the film stuttered. It now does less work per picture there and aims for a rate
   the CPU can hold, 72 Hz on a 144 Hz display. Where not even twice the film's rate is possible, the
   film plays as it is. Up to 1080p nothing changes.
+- **A tile without an `id` keeps its star** when another tile of the same name is removed: it was
+  called `kodi-2` before and `kodi` after the next start.
 - **Switching interpolation or denoise off no longer stops the picture for 3 to 6 seconds** (`F1`, or
   `F4` and `F3` until they are off), nor does going on to the next mode with several quick presses. The
   sound went on and the picture waited for it.
+- **A Steam game that hangs can be closed from its card.** It could be deaf to the first Close while
+  Steam's own wrapper ended, and then it had no card any more and stayed on screen. Now the card
+  stays, and a second Close ends the game, as with every other app.
 - **Skipping while interpolating goes on at once, in sync.** With `smooth` and `ultra` the picture
   stood still after a skip, for up to 4 seconds, longer at 4K. With `ai`, a jump to an exact place (a
   click on the seek bar, a chapter) left the picture seconds ahead of the sound.

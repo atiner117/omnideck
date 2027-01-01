@@ -1560,6 +1560,14 @@
     };
   });
 
+  onMount(() => { // what failed after the press was done
+    const told = [
+      api.onStartFailed((e) => { status = ""; reportError(e.payload, e.payload); }),
+      api.onPlayFailed((e) => { status = ""; reportError(`Couldn't play ${e.payload}`, e.payload); }),
+    ];
+    return () => { for (const u of told) u.then((stop) => stop()).catch(() => {}); };
+  });
+
   onMount(() => {
     window.addEventListener("keydown", noteKeyDown, true);
     window.addEventListener("keyup", noteKeyUp, true);
