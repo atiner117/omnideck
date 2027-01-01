@@ -484,6 +484,8 @@ All notable changes to OmniDeck are documented here. Format follows
   card reach its own player, also after another one has started.
 - **An app or web page that takes long to come up opens once,** also when its tile is pressed again meanwhile.
   Each press after the first 1.5 seconds started one more copy, or one more browser window of the same page.
+- **Close ends a program that has a session of its own** (VS Code from Flathub, `setsid app` in a wrapper
+  script). Close ended only its starter, and the program ran on unseen.
 - **Apps whose program name has long non-English words** can be paused and closed from the overview.
   Linux cuts the name after 15 bytes, and OmniDeck could not read one that was cut inside a letter.
 - **A hanging helper behind a wrapper script** (a custom `mpv` or `pactl` on PATH) can no longer hold up

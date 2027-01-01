@@ -502,7 +502,23 @@ fn close_app(group: u32) -> bool {
     }
     // Lutris or Heroic itself, with a game running that was started in it.
     let games = launcher_games(group);
-    if games.is_empty() { return signal_group(group); }
+    if games.is_empty() {
+        // A wrapper can give its program a session of its own (`setsid app`): the group's signal does
+        // not reach that, and it would run on without its wrapper, its window put away for good.
+        // Only its first process, which ends the others itself: VS Code waits for ever for children
+        // that were ended under it. What that one leaves behind is told when it has gone.
+        let apart = outside_the_group(group);
+        if apart.is_empty() { return signal_group(group); }
+        told_before(&apart);
+        let first: Vec<(u32, u64)> = apart.iter().copied()
+            .filter(|&(pid, _)| proc_ppid_and_start(pid).is_none_or(|(parent, _)| !apart.iter().any(|&(p, _)| p == parent)))
+            .collect();
+        let any = signal_group(group) | signal_all(&first, libc::SIGTERM);
+        std::thread::spawn(move || {
+            if wait_for_close(|| first.iter().any(|&(pid, st)| proc_start_time(pid) == Some(st))) { signal_all(&apart, libc::SIGTERM); }
+        });
+        return any;
+    }
     if !crate::switcher::ask_to_close(&Closing::Processes(&games)) {
         // No window that can be asked. A game with a session of its own does not get the group's
         // signal, and would run on unseen; the others get only that one.
@@ -1708,6 +1724,24 @@ mod tests {
         assert!(!follow_survivors(group, true, Duration::from_secs(20), tick, |_| true));
         assert!(began.elapsed() < Duration::from_secs(2));
         super::forget_group_for_test(group);
+    }
+
+    /// `setsid app` in a wrapper script that waits for it.
+    #[test]
+    fn close_reaches_a_program_with_a_session_of_its_own() {
+        use std::os::unix::process::CommandExt;
+        let _serial = crate::sync::lock_or_recover(&TEST_REGISTRIES, "watchdog.TEST_REGISTRIES");
+        let mut sh = std::process::Command::new("sh").args(["-c", "setsid sh -c 'sleep 30; :' & wait"])
+            .process_group(0).stdin(std::process::Stdio::null()).spawn().expect("spawn sh");
+        super::track_group_for_test(sh.id());
+        let apart = |group| super::outside_the_group(group);
+        assert!(wait_for(|| apart(sh.id()).len() == 2), "the program never started");
+        let procs = apart(sh.id());
+        assert!(super::close_group(sh.id()));
+        // Also what the first process of that session leaves behind.
+        assert!(wait_for(|| procs.iter().all(|&(pid, start)| proc_start_time(pid) != Some(start))), "it runs on without its wrapper");
+        let _ = sh.wait();
+        super::forget_group_for_test(sh.id());
     }
 
     #[test]
