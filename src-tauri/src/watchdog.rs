@@ -485,7 +485,13 @@ fn close_app(group: u32) -> bool {
     }
     // Lutris or Heroic itself, with a game running that was started in it.
     let games = launcher_games(group);
-    if games.is_empty() || !crate::switcher::ask_to_close(&Closing::Processes(&games)) { return signal_group(group); }
+    if games.is_empty() { return signal_group(group); }
+    if !crate::switcher::ask_to_close(&Closing::Processes(&games)) {
+        // No window that can be asked. A game with a session of its own does not get the group's
+        // signal, and would run on unseen; the others get only that one.
+        let apart: Vec<(u32, u64)> = games.into_iter().filter(|&(pid, _)| crate::switcher::pgid_of(pid) != group).collect();
+        return signal_group(group) | signal_all(&apart, libc::SIGTERM);
+    }
     tracing::info!("watchdog: asked the game in group {group} to close");
     std::thread::spawn(move || {
         if !wait_for_close(|| games.iter().any(|&(pid, st)| proc_start_time(pid) == Some(st))) {
@@ -1622,9 +1628,10 @@ mod tests {
     }
 
     /// Two games of an open Lutris, the second has ended, and the first is paused behind Home by
-    /// itself. Closing Lutris asks it to close, and a stopped game would not hear that.
+    /// itself. Closing Lutris closes it too: a stopped game would not hear that, and the signal to
+    /// Lutris does not reach a game with a session of its own.
     #[test]
-    fn a_game_paused_by_itself_hears_that_its_launcher_is_closed() {
+    fn a_game_paused_by_itself_ends_with_its_launcher() {
         use std::os::unix::process::CommandExt;
         let _serial = crate::sync::lock_or_recover(&TEST_REGISTRIES, "watchdog.TEST_REGISTRIES");
         let name = format!("paused-{}", std::process::id());
@@ -1643,6 +1650,7 @@ mod tests {
         assert!(wait_for(stopped), "control: it is paused");
         assert!(super::close_app(group));
         assert!(wait_for(|| !stopped()), "it is still paused and hears nothing");
+        assert!(wait_for(|| super::proc_start_time(game.0) != Some(game.1)), "it was woken and left running");
 
         HANDOFF.lock().unwrap().retain(|(k, _)| *k != name);
         signal_pid_verified(game.0, game.1, libc::SIGKILL);
