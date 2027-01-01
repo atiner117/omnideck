@@ -10,6 +10,8 @@ use std::time::Duration;
 
 static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 static SERVER_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+/// The same, but it keeps no connection for later.
+static SERVER_FRESH: OnceLock<reqwest::Client> = OnceLock::new();
 
 /// True if `host` (possibly `ip:port`) is a loopback/private/link-local address we must not
 /// probe — a crafted/imported config tile URL like `http://169.254.169.254` would otherwise
@@ -181,19 +183,30 @@ pub async fn server_send_body(
     headers: HeaderMap,
     body: Option<Vec<u8>>,
 ) -> Result<reqwest::Response, ServerError> {
-    let client = SERVER_CLIENT.get_or_init(|| {
-        builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .expect("HTTP client build failed (TLS backend init)")
-    });
+    let make = |b: reqwest::ClientBuilder| {
+        b.redirect(reqwest::redirect::Policy::none()).build().expect("HTTP client build failed (TLS backend init)")
+    };
+    let client = SERVER_CLIENT.get_or_init(|| make(builder()));
     let mut url = url.to_string();
     for _ in 0..5 {
-        let mut req = client.request(method.clone(), &url).headers(headers.clone()).header(AUTHORIZATION, auth);
-        if let Some(b) = &body {
-            req = req.body(b.clone());
+        let send = |client: &reqwest::Client| {
+            let mut req = client.request(method.clone(), &url).headers(headers.clone()).header(AUTHORIZATION, auth);
+            if let Some(b) = &body {
+                req = req.body(b.clone());
+            }
+            req.send()
+        };
+        let resp = match send(client).await {
+            // While this machine slept the server closed the connections we had kept, and the first
+            // request on each finds out by failing. Once more, on a connection of its own: the next
+            // kept one is just as dead.
+            Err(e) if e.is_request() && !e.is_connect() && !e.is_timeout() => {
+                tracing::debug!("media server: the connection was gone ({e:?}), sending again on a new one");
+                send(SERVER_FRESH.get_or_init(|| make(builder().pool_max_idle_per_host(0)))).await
+            }
+            r => r,
         }
-        let resp = req.send().await.map_err(ServerError::Net)?;
+        .map_err(ServerError::Net)?;
         if !matches!(resp.status().as_u16(), 301 | 302 | 307 | 308) {
             return Ok(resp);
         }
@@ -211,6 +224,36 @@ pub async fn server_send_body(
 #[cfg(test)]
 mod tests {
     use super::is_blocked_host;
+
+    /// After sleep: the connections that were kept are dead, and nobody has told us.
+    #[test]
+    fn a_kept_connection_that_died_does_not_cost_the_request() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/x", listener.local_addr().unwrap());
+        // Every connection answers one request and hangs up on the next.
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                std::thread::spawn(move || {
+                    let mut buf = [0; 4096];
+                    let _ = stream.read(&mut buf);
+                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+                    let _ = stream.read(&mut buf);
+                });
+            }
+        });
+        let auth = reqwest::header::HeaderValue::from_static("x");
+        tauri::async_runtime::block_on(async {
+            let get = || super::server_send(reqwest::Method::GET, &url, &auth, Default::default());
+            // Two at a time, so that two are kept.
+            for _ in 0..3 {
+                let (a, b) = tokio::join!(get(), get());
+                assert_eq!(a.expect("first").text().await.unwrap(), "ok");
+                assert_eq!(b.expect("second").text().await.unwrap(), "ok");
+            }
+        });
+    }
 
     #[test]
     fn blocks_resolver_short_and_hex_ip_forms() {
