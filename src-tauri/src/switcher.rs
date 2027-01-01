@@ -1712,11 +1712,13 @@ impl HideOps for XHide {
         // re-queried right before the SIGSTOPs. TRANSITION already keeps the switcher's own
         // actions out of the gap since phase 1. The re-query covers anything else.
         with_x11(|conn, root| {
-            let viewable: Vec<u32> = visible_owned(conn, root, &crate::watchdog::live_groups())
-                .into_iter().map(|(_, g)| g).collect();
-            let visible = still_hidden(visible, &viewable);
-            let wins: Vec<Window> = visible.iter().map(|&(w, _)| w).collect();
+            let now = visible_owned(conn, root, &crate::watchdog::live_groups());
+            // Each window by itself: an app that put one of its windows back meanwhile would lose the
+            // others, they are neither on screen nor known as hidden then.
+            let wins: Vec<Window> = visible.iter().map(|&(w, _)| w).filter(|w| !now.iter().any(|(n, _)| n == w)).collect();
             self.keep_hidden(&wins);
+            let viewable: Vec<u32> = now.into_iter().map(|(_, g)| g).collect();
+            let visible = still_hidden(visible, &viewable);
             let still: Vec<u32> = candidates.iter().copied()
                 .filter(|g| visible.iter().any(|&(_, v)| v == *g)).collect();
             let frozen_now = freeze_groups(&still, &audible);
