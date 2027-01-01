@@ -74,8 +74,8 @@ test("an app that ends before its launch has answered leaves no card behind (XF-
 });
 
 test("a slow first media answer does not hide music that started meanwhile (XF-17)", async ({ page }) => {
-  await boot(page, { nowPlaying: null, mediaMs: 1500 }); // the first answer: nothing plays
-  await emit(page, "media-changed", PLAYING); // and then music starts, before that answer is in
+  await boot(page, { nowPlaying: [], mediaMs: 1500 }); // the first answer: nothing plays
+  await emit(page, "media-changed", [PLAYING]); // and then music starts, before that answer is in
   await expect(page.locator(".nowplaying")).toHaveCount(1);
   await page.waitForTimeout(1800); // the old answer has come back by now
   await expect(page.locator(".nowplaying")).toHaveCount(1);

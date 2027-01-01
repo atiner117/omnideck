@@ -11,7 +11,7 @@
 # Why: the switcher SIGSTOPs hidden silent apps ("switcher: froze silent hidden group").
 # When its primary client exits, gamescopereaper SIGTERMs the remaining tree and waits for
 # every descendant — and a stopped process never acts on SIGTERM, so gamescope stayed up
-# on a dead screen forever (r2d2 couch box: `omnideck-display restart` and the power-menu
+# on a dead screen forever (seen on a couch box: `omnideck-display restart` and the power-menu
 # quit both hung behind a frozen Brave/Jellyfin PWA; recovery was a hand-run
 # `kill -CONT -- -<pgid>; kill -TERM -- -<pgid>` per stopped group). OmniDeck thaws its
 # own frozen groups on a graceful exit, but a signal death, panic or SIGKILL skips that —

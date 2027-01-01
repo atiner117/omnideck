@@ -251,7 +251,7 @@ fn render(template: &str, dir: &Path, tier: &Tier) -> String {
     // must not be baked as if it were real, or mpv paces at it while interpolation targets 60.
     let hint = effective_hz(tier);
     // Ultra's sustainability budget: src_pixels × target_fps the CPU can be trusted to
-    // FlowFPS through real film. 12 Mpx/s per thread, anchored to ares' known-good
+    // FlowFPS through real film. 12 Mpx/s per thread, anchored to an i7-14700K's known-good
     // (1080p→82.5 on 28t) and known-desync (1080p→165) real-world data points; 0
     // (unknown thread count) disables the cap in the script.
     let budget_px = tier.cpu_threads as f64 * 12_000_000.0;

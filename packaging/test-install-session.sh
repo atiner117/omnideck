@@ -76,14 +76,14 @@ check cachyos source /usr/lib/sddm/sddm.conf.d/general.conf
 check cachyos fix "$DROPIN"
 check_advice cachyos "sudo tee $DROPIN"
 
-# 3. The r2d2 workaround: an /etc drop-in restores both dirs; /etc wins over /usr/lib.
-newroot r2d2
+# 3. A workaround by hand: an /etc drop-in restores both dirs; /etc wins over /usr/lib.
+newroot dropin
 put usr/lib/sddm/sddm.conf.d/general.conf '[Wayland]\nSessionDir=/usr/share/wayland-sessions\n'
 put etc/sddm.conf.d/zz-autologin.conf '[Autologin]\nUser=me\nSession=omnideck\n\n[Wayland]\nSessionDir=/usr/local/share/wayland-sessions,/usr/share/wayland-sessions\n'
-check r2d2 sessiondir "$L $U"
-check r2d2 link ""
-check r2d2 source /etc/sddm.conf.d/zz-autologin.conf
-check r2d2 fix ""
+check dropin sessiondir "$L $U"
+check dropin link ""
+check dropin source /etc/sddm.conf.d/zz-autologin.conf
+check dropin fix ""
 
 # 4. /etc/sddm.conf is read last and beats every conf.d file.
 newroot mainconf
