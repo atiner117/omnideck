@@ -57,6 +57,23 @@ test("a game that starts long after its launch was given up has its card again",
   await expect(page.locator(".nowplaying")).toHaveCount(0);
 });
 
+test("a game that comes late to a page that was loaded again keeps its card when its tile is pressed", async ({ page }) => {
+  await boot(page, { inSession: true });
+  await page.evaluate(() => { const m = window.__omnideckMock as unknown as { ids: string[] }; m.ids = []; const t = (window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a: { launchId?: string; id?: string }) => unknown } }).__TAURI_INTERNALS__;
+    const real = t.invoke; t.invoke = (c, a) => { if (c.startsWith("launch_")) m.ids.push(JSON.stringify(a)); return real(c, a); }; });
+  const name = (await page.locator(".xitem.focused .xname").first().innerText()).trim();
+  await page.keyboard.press("Enter"); // the first launch of this page
+  const asked = () => page.evaluate(() => (window.__omnideckMock as unknown as { ids: string[] }).ids.join());
+  await expect.poll(asked).toContain("#1");
+  const base = /"([^"]+)#1"/.exec(await asked())![1];
+  await emit(page, "app-exited", `${base}#1`);
+  await emit(page, "app-came-late", { group: 4821, name, id: `${base}#7` }); // launched before the page was loaded again
+  await expect(page.locator(".nowplaying")).toHaveCount(1);
+  await page.waitForTimeout(1500);
+  await page.keyboard.press("Enter");
+  await expect.poll(asked).toContain("#8");
+});
+
 test("clearing the background image while it is prepared keeps it cleared (XF-20)", async ({ page }) => {
   const be = defaultBackend();
   Object.assign(be.config.settings, { background_default: "image", background_image: "/pics/a.jpg" });

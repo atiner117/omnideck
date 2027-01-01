@@ -622,7 +622,7 @@ All notable changes to OmniDeck are documented here. Format follows
   after an app was opened.
 - Reading Lutris' library with little room in `/tmp` no longer fills the rest of it with pieces of the copy.
 - **A film stands still when PS is pressed on a window of Steam's** (a survey, news, a sign-in) that came up
-  over it. It played on behind Home, and an app was not paused.
+  over it. It played on behind Home, and an app was not paused. The same under a game that an open Lutris or Heroic brought up later.
 - **When memory runs out, an app ends and not the whole session.** Everything in it was equally likely to be
   ended, Xwayland too, and then the menu and all other apps were gone with it.
 - **The cards of open apps are back on Home** after the menu's own page had crashed and was loaded again.

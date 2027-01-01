@@ -1633,6 +1633,7 @@
     }));
     off.push(api.onAppCameLate((e) => {
       exitedEarly.delete(e.payload.id ?? ""); // its card had ended
+      noteLaunchIds([e.payload.id ?? ""]); // the page may have been loaded again since
       stillOpen([e.payload], () => undefined).forEach(addNowCard);
     }));
     off.push(api.onLaunchNote((e) => { launchNote = e.payload; noteCount++; noteSeen = false; }));

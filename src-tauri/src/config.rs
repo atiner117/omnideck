@@ -907,7 +907,7 @@ fn keep_credentials(cfg: &mut Config, current: Config) {
 fn credentials_in(text: &str) -> Config {
     let (mut cfg, mut section) = (Config::default(), "");
     for line in text.lines().map(str::trim) {
-        if line.starts_with('[') { section = line; }
+        if line.starts_with('[') { section = line.split('#').next().unwrap_or(line).trim_end(); }
         let Ok(line) = line.parse::<toml::Table>() else { continue };
         for (key, value) in line.iter().filter_map(|(k, v)| Some((k.as_str(), v.as_str()?))) {
             let to = match (section, key) {
@@ -1467,7 +1467,8 @@ args = ["--verbose"]
     #[test]
     fn restoring_over_a_broken_file_keeps_its_credentials() {
         let good = "[settings]\nsteamgriddb_key = \"k1\"\npin_hash = \"$argon2id$v=19$a,b\"\n[media_server]\ntoken = 't2'\n[remote]\nenabled = true\ntoken = \"t3\" # phone\n[launch_overrides.x.env]\ntoken = \"no\"\n";
-        for broken in [format!("{good}[screensaver]\nidle_dim_secs = \"soon\"\n"), format!("{good}[settings]\n"), format!("grid = = 6\n{good}")] {
+        for broken in [format!("{good}[screensaver]\nidle_dim_secs = \"soon\"\n"), format!("{good}[settings]\n"), format!("grid = = 6\n{good}"),
+            format!("grid = = 6\n{}", good.replace("]\n", "] # mine\n"))] {
             assert!(toml::from_str::<Config>(&broken).is_err(), "{broken}");
             let mut cfg = Config::default();
             super::keep_credentials(&mut cfg, super::credentials_in(&broken));
