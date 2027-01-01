@@ -521,10 +521,29 @@ test("the next episode is offered after one has ended, and plays only when asked
   await expect(dialog).toHaveCount(1);
   await press("East");
   // Nor behind something that was started after the film.
+  await page.waitForTimeout(1600); // one start at a time
   await press("South");
   await emit(page, "media-next", next);
   await page.waitForTimeout(200);
   await expect(dialog).toHaveCount(0);
+});
+
+test("a second press while a film comes up does not open the library behind it", async ({ page }) => {
+  await boot(page);
+  await nav(page, "ArrowRight"); // Games -> Movies & TV: the Media Library tile is first
+  const library = page.locator("#dlg-media");
+  const plays = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c === "media_play").length);
+  await page.keyboard.press("Enter");
+  await expect(library).toBeVisible();
+  await expect(page.locator(".crow").first()).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect.poll(plays).toBe(1);
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(200);
+  await expect(library).toHaveCount(0);
+  await page.waitForTimeout(1500); // and then it opens again
+  await page.keyboard.press("Enter");
+  await expect(library).toBeVisible();
 });
 
 test("the Media Library tile can be pinned to Home and opened from there (XF-15)", async ({ page }) => {
