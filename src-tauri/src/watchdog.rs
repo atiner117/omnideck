@@ -657,6 +657,7 @@ pub fn watch_child(
         // Clear only if a newer launch hasn't already replaced us as the current app.
         crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS").retain(|a| a.group != pid);
         crate::switcher::forget_recent(pid);
+        crate::film::forget(pid);
         crate::switcher::end_frozen_leftovers(pid);
         // Nothing of it was ever seen: without a word it looks as if the press did not count. On a
         // desktop nobody knows about its windows, so only what ends at once is meant there.

@@ -49,6 +49,11 @@ pub fn go_on(group: u32) {
     });
 }
 
+/// Launched app `group` has ended. Closed behind Home it never went on, and a later film can get its number.
+pub fn forget(group: u32) {
+    lock_or_recover(&WAITING, "film.WAITING").retain(|&g| g != group);
+}
+
 fn players() -> Vec<u32> {
     crate::watchdog::live_apps().iter().map(|a| a.group).collect()
 }
@@ -99,6 +104,23 @@ pub fn is_film(group: u32) -> bool {
 
 struct Mpv(BufReader<UnixStream>);
 
+/// `UnixStream::connect`, but not connected at once is not connected. That one waits for a place in the
+/// queue of a program that takes no calls any more, and here the switcher or the pad would wait with it.
+fn connect(path: &str) -> Option<UnixStream> {
+    use std::os::fd::FromRawFd;
+    let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    addr.sun_family = libc::AF_UNIX as libc::sa_family_t;
+    if path.len() >= addr.sun_path.len() { return None; } // it ends with a zero
+    addr.sun_path.iter_mut().zip(path.bytes()).for_each(|(to, from)| *to = from as libc::c_char);
+    let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK, 0) };
+    if fd < 0 { return None; }
+    let stream = unsafe { UnixStream::from_raw_fd(fd) };
+    let size = std::mem::size_of_val(&addr) as libc::socklen_t;
+    if unsafe { libc::connect(fd, std::ptr::from_ref(&addr).cast(), size) } != 0 { return None; }
+    stream.set_nonblocking(false).ok()?;
+    Some(stream)
+}
+
 impl Mpv {
     /// The control socket is on the command line that commands.rs `media_play` made.
     fn of(group: u32) -> Option<Self> {
@@ -107,7 +129,7 @@ impl Mpv {
         let socket = cmdline.split(|&b| b == 0).filter_map(|a| std::str::from_utf8(a).ok())
             .filter_map(|a| a.strip_prefix("--input-ipc-server=")).next_back()
             .filter(|s| s.rsplit('/').next().is_some_and(|name| name.starts_with("omnideck-mpv-")))?;
-        let stream = UnixStream::connect(socket).ok()?;
+        let stream = connect(socket)?;
         stream.set_read_timeout(Some(ANSWER_WITHIN)).ok()?;
         stream.set_write_timeout(Some(ANSWER_WITHIN)).ok()?;
         Some(Self(BufReader::new(stream)))
@@ -211,6 +233,10 @@ pub(crate) mod tests {
                 }
             }
         });
+        (process_with(&socket), state)
+    }
+
+    fn process_with(socket: &std::path::Path) -> std::process::Child {
         let child = std::process::Command::new("sh")
             .args(["-c", "sleep 20; :", "mpv", "--input-ipc-server=/tmp/of-the-user", &format!("--input-ipc-server={}", socket.display())])
             .process_group(0).spawn().unwrap();
@@ -218,7 +244,40 @@ pub(crate) mod tests {
         while !std::fs::read_to_string(format!("/proc/{}/cmdline", child.id())).unwrap().contains("omnideck-mpv-") {
             std::thread::yield_now();
         }
-        (child, state)
+        child
+    }
+
+    fn end(mut film: std::process::Child) {
+        unsafe { libc::kill(-(film.id() as i32), libc::SIGKILL) };
+        let _ = film.wait();
+    }
+
+    /// An mpv that hangs takes no calls. Once its queue was full, whoever asked next waited for a place in
+    /// it: the switcher, and PS with it.
+    #[test]
+    fn a_player_that_takes_no_calls_holds_nobody_up() {
+        let socket = std::env::temp_dir().join(format!("omnideck-mpv-test-full-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&socket);
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        unsafe { libc::listen(std::os::fd::AsRawFd::as_raw_fd(&listener), 0) }; // room for one
+        let _first = UnixStream::connect(&socket).unwrap();
+        let film = process_with(&socket);
+        let (id, (done, told)) = (film.id(), std::sync::mpsc::channel());
+        std::thread::spawn(move || done.send(is_film(id)));
+        assert_eq!(told.recv_timeout(Duration::from_secs(2)), Ok(false));
+        end(film);
+    }
+
+    /// The next film can get its number, and was told to go on although the user had paused it.
+    #[test]
+    fn a_film_that_was_closed_behind_home_is_forgotten() {
+        let (film, state) = player("closed", json!(false), false);
+        wait(film.id());
+        forget(film.id());
+        go_on(film.id());
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(*state.lock().unwrap());
+        end(film);
     }
 
     /// Nobody waits until a film goes on, so a test has to.
