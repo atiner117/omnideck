@@ -301,11 +301,7 @@ export const SETTING_DEFS: SettingDef[] = [
     value: (s) => (s.fetch_remote_icons ? "on" : "off"),
     cycle: (s) => ({ fetch_remote_icons: !s.fetch_remote_icons }),
   },
-  {
-    key: "updatecheck", label: "Update checks", type: "cycle",
-    value: (s) => (s.check_updates ? "on" : "off"),
-    cycle: (s) => ({ check_updates: !s.check_updates }),
-  },
+  // No row for `check_updates`: nothing runs the check yet, so the switch did nothing.
   { key: "hdr-launchers", label: "Launchers", type: "header" },
   {
     // The TV's own apps (tv.rs). Without a `[tv]` in config.toml there is nothing to choose.

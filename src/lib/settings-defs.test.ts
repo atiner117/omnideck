@@ -418,12 +418,15 @@ describe("Privacy settings rows", () => {
     const keys = SETTING_DEFS.map((d) => d.key);
     const hdr = keys.indexOf("hdr-privacy");
     expect(hdr).toBeGreaterThanOrEqual(0);
-    expect(keys.slice(hdr + 1, hdr + 3)).toEqual(["siteicons", "updatecheck"]);
+    expect(keys[hdr + 1]).toBe("siteicons");
   });
 
   it("default to off, like the backend", () => {
     expect(cyc("siteicons").value(settings())).toBe("off");
-    expect(cyc("updatecheck").value(settings())).toBe("off");
+  });
+
+  it("have no switch for the update check, which nothing runs yet", () => {
+    expect(SETTING_DEFS.some((d) => /update/i.test(d.key + d.label))).toBe(false);
   });
 
   it("streaming apps: a choice only with a TV, and the browser unless chosen", () => {
@@ -441,18 +444,5 @@ describe("Privacy settings rows", () => {
     expect(d.cycle(settings({ fetch_remote_icons: false }))).toEqual({ fetch_remote_icons: true });
     expect(d.value(settings({ fetch_remote_icons: true }))).toBe("on");
     expect(d.cycle(settings({ fetch_remote_icons: true }))).toEqual({ fetch_remote_icons: false });
-  });
-
-  it("toggle check_updates", () => {
-    const d = cyc("updatecheck");
-    expect(d.value(settings({ check_updates: true }))).toBe("on");
-    expect(d.cycle(settings({ check_updates: true }))).toEqual({ check_updates: false });
-    expect(d.cycle(settings({ check_updates: false }))).toEqual({ check_updates: true });
-  });
-
-  it("never claim the update check runs at startup", () => {
-    // Nothing calls checkUpdate automatically yet (review P3 on #103) — the label must not
-    // promise a boot-time check.
-    expect(cyc("updatecheck").label.toLowerCase()).not.toContain("startup");
   });
 });

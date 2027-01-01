@@ -292,7 +292,7 @@ search_provider = "https://duckduckgo.com/?q="   # web-search prefix (e.g. a Sea
 steamgriddb_key = ""                    # optional: free key from steamgriddb.com fills in box art
 fetch_remote_icons = false              # optional: fetch web-tile icons (DuckDuckGo + the site); see Privacy
 streaming_on_tv = false                 # open streaming apps on the TV itself; needs [tv], see "Streaming apps on the TV"
-check_updates = false                   # optional: opt in to update checks (none run automatically yet); see Privacy
+check_updates = false                   # does nothing yet: OmniDeck does not look for updates of itself
 theme = "omnidark"                      # omnidark | oled | light | high-contrast | crt | deck
 search_mode = "duckduckgo"              # duckduckgo | google | brave | bing | searxng | custom
                                         # (searxng and custom use search_provider)
@@ -475,7 +475,6 @@ Every network connection OmniDeck can make, with the setting that controls it:
 | **Your TV** (Home Assistant) | Only once you configure `[tv]` and turn *Streaming apps open: on the TV* on, when you open such a tile and until you are back | Your own Home Assistant sees which app is opened and the buttons you press there | `streaming_on_tv`, **off by default** |
 | **Sites and apps you launch** | When you open a tile (Netflix, YouTube, a SearXNG search, …) | That site, in the browser/app you launched | You choose what to open |
 | **Web-tile icons** | When a web tile without a cached icon is shown | `icons.duckduckgo.com` and the site itself learn the tile's domain | `fetch_remote_icons`, **off by default** (Settings → Privacy → *Fetch site icons*) |
-| **Update check** | Never, in this build: the check exists but nothing in the app runs it yet | `api.github.com` would see your IP and that you run OmniDeck | `check_updates`, **off by default** (Settings → Privacy → *Update checks*), is the opt-in an automatic check must honour |
 | **Box art** (SteamGridDB) | When a game has no box art | `steamgriddb.com` sees your API key and the game: its Steam app id, or its title for Lutris, Epic, GOG and Amazon games | Off until you set `steamgriddb_key` |
 
 Notes:
@@ -489,9 +488,7 @@ Notes:
   address routes outward (a UDP `connect()` that sends no packet).
 - Apps you launch — browsers, Steam, Heroic, mpv, `jellyfin-mpv-shim` — have their own
   network behavior and privacy policies; OmniDeck does not add to or proxy their traffic.
-- Before this release `check_updates` defaulted to on. An existing `config.toml` that already
-  contains `check_updates = true` keeps that choice — set it to `false` (or use Settings) to
-  opt out.
+- OmniDeck does not look for updates of itself.
 
 ## A note on streaming quality
 
