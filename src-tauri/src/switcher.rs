@@ -1770,6 +1770,14 @@ static CANCEL_BODY_RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::Atomi
 /// every other restore. A launch that landed first vetoes it (snapshot kept, the app stays
 /// hidden and recoverable), and one that lands meanwhile waits for it, off the UI thread.
 fn deck_cancel_locked(gen: u64) -> bool {
+    let front = crate::sync::lock_or_recover(&LAST_HIDE, "switcher.LAST_HIDE").2;
+    match front {
+        Some(group) => until_it_comes(group, gen, || deck_cancel_once(gen)),
+        None => deck_cancel_once(gen),
+    }
+}
+
+fn deck_cancel_once(gen: u64) -> bool {
     if_current(gen, || {
         let front = crate::sync::lock_or_recover(&LAST_HIDE, "switcher.LAST_HIDE").2;
         // Closed on its card, and not gone yet: a game has seconds to save. Home is where we are.
@@ -1938,6 +1946,16 @@ fn may_have_tile(app: &crate::watchdog::LiveApp, id: Option<&str>, exec: &[Strin
         || (id.is_some() && app.id.as_deref().and_then(tile) == id.and_then(tile))
 }
 
+/// The tile of something was pressed whose window `win` is open: bring it back. True also if it did
+/// not come to the front: then it is still open, and a start would be a second copy. False if the
+/// window went away meanwhile. Caller holds TRANSITION for `gen`.
+fn bring_back(group: u32, win: Window, gen: u64) -> bool {
+    if show_window_locked(group, win, gen) { return true; }
+    let open = with_x11(|conn, root| app_windows(conn, root, group).contains(&win)) == Some(true);
+    if open { tracing::warn!("switcher: group {group} is open, but did not come to the front"); }
+    open
+}
+
 /// What `show_if_open` did.
 pub(crate) enum Open {
     /// The tile is open and in front now: nothing to start.
@@ -1996,7 +2014,7 @@ pub(crate) fn show_if_open(id: Option<&str>, exec: &[String], wake_browser: bool
             wins.into_iter().find(|&w| !is_page(w) && !(has_page && is_popup(conn, w))).map(|w| (a.group, w))
         })
     }).flatten();
-    if found.is_some_and(|(group, win)| show_window_locked(group, win, transition.gen)) {
+    if found.is_some_and(|(group, win)| bring_back(group, win, transition.gen)) {
         tracing::info!("switcher: {} is already open; showing it", id.unwrap_or("the page"));
         return Open::Shown;
     }
@@ -2106,7 +2124,7 @@ pub(crate) fn show_library_game(pids: &[(u32, u64)]) -> bool {
         ours.or_else(|| focusable_windows(conn, root).into_iter().find_map(|w| Some((w, None, owner(conn, w)?))))
     }).flatten();
     match found {
-        Some((win, Some(group), _)) => show_window_locked(group, win, transition.gen),
+        Some((win, Some(group), _)) => bring_back(group, win, transition.gen),
         Some((win, None, pid)) => {
             if with_x11(|conn, root| gamescope_focused_window(conn, root) == Some(win)) == Some(true) { return true; }
             crate::pause::resume_any_of(pids);
@@ -2238,6 +2256,31 @@ fn is_stopped(pid: u32) -> bool {
     })
 }
 
+/// How long gamescope may stand still while an app is brought back.
+const COMES_BACK_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// `show` brings app `group` back in front of Home. gamescope can stand still for a moment (the
+/// picture mode changes, the card is busy), and then no window comes up in time. Given up at once,
+/// the app was frozen again, and came up like that as soon as gamescope went on. So try again while
+/// Home is still in front and nothing newer was asked for. Caller holds TRANSITION for `gen`.
+fn until_it_comes(group: u32, gen: u64, show: impl Fn() -> bool) -> bool {
+    let until = std::time::Instant::now() + COMES_BACK_WITHIN;
+    while !show() {
+        let waits = with_x11(|conn, root| {
+            let wins = app_windows(conn, root, group);
+            let Some(front) = gamescope_focused_window(conn, root) else { return !wins.is_empty() };
+            // Another app that was asked for in the same moment, given up and frozen: it came up late.
+            let late = !wins.contains(&front) && crate::sync::lock_or_recover(&HIDDEN, "switcher.HIDDEN").contains(&front);
+            if late { let _ = set_mapped(conn, &[front], false); }
+            // One of its own in front: gamescope went on just as `show` gave up.
+            !wins.is_empty() && (late || wins.contains(&front) || deck_is_focused(conn, root))
+        });
+        if waits != Some(true) || generation() != gen || std::time::Instant::now() >= until { return false; }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    true
+}
+
 /// `show_group` body. Caller holds TRANSITION (`deliberate`) for generation `gen`.
 ///
 /// The body maps the app AND, on failure, `rollback_show` re-maps what was visible before. Both
@@ -2245,6 +2288,10 @@ fn is_stopped(pid: u32) -> bool {
 /// landed first vetoes the show (nothing is touched), and one landing mid-show waits for the
 /// show and any rollback to finish (off the UI thread), instead of being covered by them.
 fn show_group_locked(group: u32, gen: u64) -> bool {
+    until_it_comes(group, gen, || show_group_once(group, gen))
+}
+
+fn show_group_once(group: u32, gen: u64) -> bool {
     if_current(gen, || {
         // Hidden last = was in front (see `unmap_front`).
         let front = with_x11(|conn, root| {
