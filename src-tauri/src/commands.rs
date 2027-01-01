@@ -149,8 +149,8 @@ fn valid_backup_path(p: &std::path::Path) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn get_capability() -> capability::Capability {
-    capability::probe()
+pub async fn get_capability() -> Result<capability::Capability, String> {
+    blocking(capability::probe).await
 }
 
 #[tauri::command]
@@ -331,20 +331,20 @@ fn launch_game_now(app: tauri::AppHandle, appid: String, name: Option<String>, i
     // When Steam isn't open yet, this very process becomes Steam.
     let mut steam = std::process::Command::new("steam");
     steam.arg(format!("steam://rungameid/{appid}"));
-    crate::proc::spawn_lasting(steam).map_err(|e| spawn_error("steam", &e))?;
+    crate::proc::spawn_and_forget(steam).map_err(|e| spawn_error("steam", &e))?;
     let _ = app.emit("app-launched", label.clone());
     watchdog::watch_steam_game(app, appid, label, id, guard);
     Ok(())
 }
 
 #[tauri::command]
-pub fn get_apps() -> Vec<apps::App> {
-    apps::list()
+pub async fn get_apps() -> Result<Vec<apps::App>, String> {
+    blocking(apps::list).await
 }
 
 #[tauri::command]
-pub fn get_config() -> config::Config {
-    for_ipc(config::load_or_create())
+pub async fn get_config() -> Result<config::Config, String> {
+    blocking(|| for_ipc(config::load_or_create())).await
 }
 
 /// The config as the webview may see it — every credential masked, presence flags set.
@@ -1082,8 +1082,8 @@ fn build_command(
 }
 
 #[tauri::command]
-pub fn get_catalog() -> Vec<apps::App> {
-    apps::catalog()
+pub async fn get_catalog() -> Result<Vec<apps::App>, String> {
+    blocking(apps::catalog).await
 }
 
 #[tauri::command]
@@ -1117,9 +1117,9 @@ pub fn game_properties(appid: String) -> Result<(), String> {
     if !valid_appid(&appid) {
         return Err("invalid appid".into());
     }
-    std::process::Command::new("steam")
-        .arg(format!("steam://gameproperties/{appid}"))
-        .spawn()
+    let mut steam = std::process::Command::new("steam");
+    steam.arg(format!("steam://gameproperties/{appid}"));
+    crate::proc::spawn_and_forget(steam)
         .map(|_| ())
         .map_err(|e| spawn_error("steam", &e))
 }

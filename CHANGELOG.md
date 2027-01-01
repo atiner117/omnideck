@@ -451,6 +451,11 @@ All notable changes to OmniDeck are documented here. Format follows
 ### Fixed
 - **Apps whose program name has long non-English words** can be paused and closed from the overview.
   Linux cuts the name after 15 bytes, and OmniDeck could not read one that was cut inside a letter.
+- **A hanging helper behind a wrapper script** (a custom `mpv` or `pactl` on PATH) can no longer hold up
+  playback or the PS button past the time limit; it is ended together with the script.
+- Starting a Steam game or opening its properties no longer leaves a dead process entry behind.
+- Suspend, restart and shut down can no longer freeze OmniDeck: started from a text console, `systemctl`
+  waited for a password behind the picture. A `flatpak` that hangs no longer leaves a blank screen.
 - **A player frozen with its app no longer plays on** (`mpris.rs`): a hidden app without sound is
   stopped (SIGSTOP), so its player sends nothing more. If its last word was "Playing", the Now
   Playing card kept playing on Home, its bars kept moving, and the screensaver never came. A
