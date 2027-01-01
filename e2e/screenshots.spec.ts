@@ -366,7 +366,8 @@ for (const hz of [30, 144]) {
     }, hz);
     await boot(page);
     await page.keyboard.press("F3");
-    await expect(page.locator(".fpsbtn")).toHaveText(new RegExp(`^${hz} fps`));
+    // A second of this clock is that many real frames, which a busy computer paints slowly.
+    await expect(page.locator(".fpsbtn")).toHaveText(new RegExp(`^${hz} fps`), { timeout: 20_000 });
     if (hz === 30) {
       const canvas = page.locator(".waves canvas");
       await expect(canvas).toBeVisible();
