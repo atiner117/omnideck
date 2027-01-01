@@ -1638,7 +1638,13 @@
     }));
     off.push(api.onLaunchNote((e) => { launchNote = e.payload; noteCount++; noteSeen = false; }));
     // A tap dismisses an open overview, otherwise toggles Home / last owned app.
+    let lastTap = -Infinity;
     off.push(api.onGuideTap(() => {
+      // The page stood still for a moment and somebody pressed again: both presses come at once, and the
+      // second would take back what the first did. No thumb is that fast, so together they are one.
+      const atOnce = performance.now() - lastTap < 100;
+      lastTap = performance.now();
+      if (atOnce) return;
       if (overviewCovered()) deckOpen = false;
       if (deckOpen) closeDeck();
       else if (!deckBusy) api.switchApp().then((target) => {
