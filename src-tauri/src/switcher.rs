@@ -2145,7 +2145,10 @@ pub(crate) fn show_library_game(pids: &[(u32, u64)]) -> bool {
             crate::pause::resume_any_of(pids);
             *crate::sync::lock_or_recover(&FOREIGN, "switcher.FOREIGN") =
                 Some(Foreign { win, newest: true, under_overview: false, game: Some(pid) });
+            // Not in front in time, but still there (gamescope stands still): it comes up when that goes
+            // on. A start would be a second copy, see `bring_back`.
             back_to_foreign(transition.gen)
+                || with_x11(|conn, _| conn.get_window_attributes(win).is_ok_and(|c| c.reply().is_ok())) == Some(true)
         }
         // Not for long: Wine's helpers can outlive a game, and its tile must work again.
         None => pids.iter().all(|&(_, start)| crate::watchdog::just_started(start)),
