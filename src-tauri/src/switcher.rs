@@ -1429,7 +1429,11 @@ pub fn home_toggle() -> SwitchResult {
     }
     let mut apps = recent_apps();
     apps.retain(|a| !crate::watchdog::group_is_closing(a.group));
+    let pressed = std::time::Instant::now();
     for app in &apps {
+        // gamescope stands still: the app tried first comes up when it goes on (`wake_if_it_comes`).
+        // Another one asked for now would come up over it.
+        if pressed.elapsed() >= COMES_BACK_WITHIN { return SwitchResult::Unchanged; }
         if let Some(game) = crate::watchdog::steam_game_of(app.group) {
             if show_steam_game_locked(&game, gen) { return SwitchResult::App; } // brings its own guard
         } else if app.window.map_or_else(|| show_group_locked(app.group, gen), |w| show_window_locked(app.group, w, gen)) {
