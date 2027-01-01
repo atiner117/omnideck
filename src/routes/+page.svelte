@@ -807,7 +807,7 @@
   // a fresh steam:// / spawn. The backend dedupes Steam games too; this keeps commands honest.
   // Launch ids whose exit came before their launch had answered: a command that ends at once, or
   // a single-instance app's helper. Its card was added after its only exit event and stayed for
-  // good (XF-19). Ids are unique per launch, so a kept id never matches a later one.
+  // good (XF-19). What has ended never comes back under the same id.
   const exitedEarly = new Set<string>();
   function exitedBeforeCard(id: string) {
     exitedEarly.add(id);
@@ -1596,7 +1596,7 @@
     // the process/game exits — correlate by the launch id (the tile id), not the display name.
     off.push(api.onAppExited((e) => {
       const id = String(e.payload ?? "");
-      if (!nowList.some((x) => x.id === id)) exitedBeforeCard(id);
+      exitedBeforeCard(id); // also one with a card: a film that is picked again keeps its id
       nowList = nowList.filter((x) => x.id !== id);
       // Keep the overview honest if an app dies. Even with no cards left, keep Home visible;
       // dismissal remains explicit and can restore a leaderless stopped survivor if needed.

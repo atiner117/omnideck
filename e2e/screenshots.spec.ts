@@ -570,6 +570,33 @@ test("the next episode is still offered when the answer comes while the last sta
   await expect(dialog).toHaveCount(0);
 });
 
+test("a film that ends just as it is picked again leaves no card behind", async ({ page }) => {
+  await boot(page);
+  const next = { ...defaultBackend().mediaSections.next_up[0] };
+  const cards = page.locator(".nowplaying");
+  const play = async () => {
+    await emit(page, "media-next", next);
+    await emit(page, "gamepad-event", { kind: "button_pressed", code: "South" });
+    await emit(page, "gamepad-event", { kind: "button_released", code: "South" });
+  };
+  await play();
+  await expect(cards).toHaveCount(1);
+  await page.waitForTimeout(1600); // one start at a time
+  // The film that is open is shown, under the id it has, and it ends before the page hears that.
+  await page.evaluate(() => {
+    const w = window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: unknown) => Promise<unknown> } };
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      const answer = await invoke(cmd, args);
+      if (cmd === "media_play") window.__omnideckMock.emit("app-exited", answer);
+      return answer;
+    };
+  });
+  await play();
+  await page.waitForTimeout(400);
+  await expect(cards).toHaveCount(0);
+});
+
 test("the Media Library tile can be pinned to Home and opened from there (XF-15)", async ({ page }) => {
   await boot(page);
   await page.keyboard.press("h");
