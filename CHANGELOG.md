@@ -626,6 +626,9 @@ All notable changes to OmniDeck are documented here. Format follows
 - **When memory runs out, an app ends and not the whole session.** Everything in it was equally likely to be
   ended, Xwayland too, and then the menu and all other apps were gone with it.
 - **The cards of open apps are back on Home** after the menu's own page had crashed and was loaded again.
+- **A game that needs long to start has its card all the same.** With an update first, or on a slow machine, a
+  game from Steam, Lutris or Heroic came up after OmniDeck had stopped waiting for it: it had no card, and
+  closing everything left it running. OmniDeck now looks for it for an hour; its tile stays free meanwhile.
 - Restoring a backup over a settings file that does not parse keeps the PIN and the pairings in it, and a
   `nan` in that file counts as not set.
 - **Home comes back when its page crashes or hangs**: WebKit draws the page in a process of its

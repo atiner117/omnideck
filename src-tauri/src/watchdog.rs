@@ -2035,9 +2035,6 @@ mod tests {
         }
     }
 
-    /// A handed-off Lutris game is not our child; close-all must still end it, by marker, and
-    /// only the marked processes. Stand-in: `sh` carrying the marker env with a forked child
-    /// (inheriting it, as wine does), next to an unmarked `sleep` that must survive.
     /// An open launcher may need longer than we wait. Its game is waited for by its last launch only.
     #[test]
     fn a_handed_off_game_is_waited_for_by_its_last_launch() {
@@ -2057,6 +2054,9 @@ mod tests {
         assert!(!old, "the launch before would have added a second card");
     }
 
+    /// A handed-off Lutris game is not our child; close-all must still end it, by marker, and
+    /// only the marked processes. Stand-in: `sh` carrying the marker env with a forked child
+    /// (inheriting it, as wine does), next to an unmarked `sleep` that must survive.
     #[test]
     fn close_handoff_games_terminates_only_marked_processes() {
         let _serial = crate::sync::lock_or_recover(&TEST_REGISTRIES, "watchdog.TEST_REGISTRIES");
