@@ -127,10 +127,12 @@ pub(crate) fn close_everything() {
 
 /// `games`: the Steam games to close, also those that were started in Steam itself.
 fn close_and_wait(games: Vec<SteamGame>, limit: std::time::Duration) {
-    let deadline = std::time::Instant::now() + limit;
-    let gone = |procs: &[(u32, u64)]| {
+    let begun = std::time::Instant::now();
+    let mut writes = Writes::default();
+    let mut gone = |procs: &[(u32, u64)]| {
         while procs.iter().any(|&(pid, st)| proc_start_time(pid) == Some(st)) {
-            if std::time::Instant::now() >= deadline { return false; }
+            let saving = begun.elapsed() + SAVE_PAUSE >= limit && writes.look(procs);
+            if begun.elapsed() >= limit && !(saving && begun.elapsed() < SAVING_WITHIN) { return false; }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
         true
@@ -307,6 +309,81 @@ fn end_after_grace(running: impl Fn() -> bool + Send + 'static, end: impl FnOnce
     });
 }
 
+/// The same for a game whose processes are `procs`, but one that is still writing its save is left
+/// to finish it, for `SAVING_WITHIN` at most: Wine ends a Windows game in the middle on SIGTERM.
+fn end_once_saved(
+    running: impl Fn() -> bool + Send + 'static,
+    procs: impl Fn() -> Vec<(u32, u64)> + Send + 'static,
+    end: impl FnOnce() -> bool + Send + 'static,
+) {
+    std::thread::spawn(move || {
+        if !wait_until_saved(running, procs) { end(); }
+    });
+}
+
+/// How long a game may write its save after a Close, a big world on a slow disk.
+const SAVING_WITHIN: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// A game that has not written for this long has finished its save, or never had one.
+const SAVE_PAUSE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Did it stop `running` within `CLOSE_GRACE`, or while it was still saving?
+fn wait_until_saved(running: impl Fn() -> bool, procs: impl Fn() -> Vec<(u32, u64)>) -> bool {
+    let asked = std::time::Instant::now();
+    let mut writes = Writes::default();
+    let mut told = false;
+    while running() {
+        if asked.elapsed() + SAVE_PAUSE >= CLOSE_GRACE {
+            let procs = procs();
+            let saving = writes.look(&procs);
+            if asked.elapsed() >= CLOSE_GRACE {
+                if !saving || asked.elapsed() >= SAVING_WITHIN { return false; }
+                if !told { tracing::info!("watchdog: it is still saving; it may finish that"); }
+                told = true;
+                still_closing(&procs);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    true
+}
+
+/// What some processes write to the disk, looked at several times a second.
+#[derive(Default)]
+struct Writes {
+    /// Bytes, as of the last look that found more.
+    written: Option<u64>,
+    /// Looks in a row at which one of them waited for the disk.
+    waited: u32,
+    last: Option<std::time::Instant>,
+}
+
+impl Writes {
+    /// Have `procs` written within `SAVE_PAUSE`?
+    fn look(&mut self, procs: &[(u32, u64)]) -> bool {
+        let written = procs.iter().filter_map(|&(pid, _)| {
+            crate::proc::read_proc(pid, "io")?.lines().find_map(|l| l.strip_prefix("write_bytes: ")?.trim().parse::<u64>().ok())
+        }).sum();
+        let waits = procs.iter().any(|&(pid, _)| {
+            std::fs::read_dir(format!("/proc/{pid}/task")).into_iter().flatten().flatten().any(|thread| {
+                std::fs::read_to_string(thread.path().join("stat")).is_ok_and(|s| s.rsplit_once(')').is_some_and(|(_, r)| r.starts_with(" D")))
+            })
+        });
+        self.note(std::time::Instant::now(), written, waits)
+    }
+
+    /// A log line or a setting is no save: that takes 64 KiB. What was written goes to a slow disk
+    /// all at once at the end, and then a thread waits there for seconds.
+    fn note(&mut self, now: std::time::Instant, written: u64, waits: bool) -> bool {
+        self.waited = if waits { self.waited + 1 } else { 0 };
+        let more = self.written.is_some_and(|before| written >= before + 64 * 1024);
+        if more || self.waited >= 3 { self.last = Some(now); }
+        // Less, when one of them has ended.
+        if more || self.written.is_none_or(|before| written < before) { self.written = Some(written); }
+        self.last.is_some_and(|last| now.duration_since(last) < SAVE_PAUSE)
+    }
+}
+
 /// Did it stop `running` within `CLOSE_GRACE`?
 fn wait_for_close(running: impl Fn() -> bool) -> bool {
     let deadline = std::time::Instant::now() + CLOSE_GRACE;
@@ -337,6 +414,15 @@ fn told_before(procs: &[(u32, u64)]) -> bool {
         if !told.iter().any(|(t, _)| *t == id) { told.push((id, std::time::Instant::now())); }
     }
     false
+}
+
+/// `procs` were told to close and are saving: they stay on their way out (`is_closing`), and another
+/// Close meanwhile does not count as the second one, which kills.
+fn still_closing(procs: &[(u32, u64)]) {
+    let Some(when) = std::time::Instant::now().checked_sub(CLOSE_GRACE) else { return };
+    for (id, told) in crate::sync::lock_or_recover(&TOLD, "watchdog.TOLD").iter_mut() {
+        if procs.contains(id) { *told = when; }
+    }
 }
 
 /// Did OmniDeck tell process `pid`, which has ended by now, to close?
@@ -470,7 +556,7 @@ pub(crate) fn pause_foreign_game(key: u32) {
     }
 }
 
-/// Close one launched app: a game is asked first (`end_after_grace`), anything else gets SIGTERM
+/// Close one launched app: a game is asked first (`end_once_saved`), anything else gets SIGTERM
 /// at once, which browsers and desktop apps take as a request to quit. What is still there when
 /// the user closes it once more is killed.
 fn close_app(group: u32) -> bool {
@@ -497,7 +583,8 @@ fn close_app(group: u32) -> bool {
         }
         // Its launcher or helpers can outlive the game's window; they are ended with the rest then.
         let same_launch = move || live_apps().iter().any(|a| a.group == group && a.starttime == app.starttime);
-        end_after_grace(same_launch, move || end_game_group(group));
+        let procs = move || { let mut all = crate::switcher::group_members(group); all.extend(outside_the_group(group)); all };
+        end_once_saved(same_launch, procs, move || end_game_group(group));
         return true;
     }
     // Lutris or Heroic itself, with a game running that was started in it.
@@ -512,7 +599,7 @@ fn close_app(group: u32) -> bool {
     tracing::info!("watchdog: asked the game in group {group} to close");
     std::thread::spawn(move || {
         told_before(&games); // they have a while to save, see `is_closing`
-        if !wait_for_close(|| games.iter().any(|&(pid, st)| proc_start_time(pid) == Some(st))) {
+        if !wait_until_saved(|| games.iter().any(|&(pid, st)| proc_start_time(pid) == Some(st)), || games.clone()) {
             signal_all(&games, libc::SIGTERM);
         }
         // The launcher goes too, whether or not its game did what it was asked.
@@ -914,7 +1001,7 @@ fn follow_handoff(marker: &GameMarker, key: &str) -> bool {
     true
 }
 
-/// Close every handed-off game being followed. It is asked first (`end_after_grace`), then every
+/// Close every handed-off game being followed. It is asked first (`end_once_saved`), then every
 /// process of it gets SIGTERM, each verified against the start time read moments ago. The marker is inherited by the whole game tree (the launcher's
 /// wrapper, wine, the game) and never set on the launcher itself, so this ends the game and
 /// leaves the launcher running. Returns true if any signal landed.
@@ -949,7 +1036,8 @@ pub(crate) fn close_handoff_games() -> bool {
         // Only the processes of now: the game may be started again meanwhile.
         let now = pids.clone();
         let running = move || now.iter().any(|&(pid, st)| proc_start_time(pid) == Some(st));
-        end_after_grace(running, move || signal_all(&pids, libc::SIGTERM));
+        let procs = pids.clone();
+        end_once_saved(running, move || procs.clone(), move || signal_all(&pids, libc::SIGTERM));
     }
     any
 }
@@ -1248,7 +1336,7 @@ pub(crate) fn close_steam_games() -> bool {
 /// from Big Picture too, because the user pointed at it. False if nothing of it is running
 /// (still launching, or already gone).
 ///
-/// Its window is asked first (`end_after_grace`).
+/// Its window is asked first (`end_once_saved`).
 pub(crate) fn close_steam_game(appid: &str) -> bool {
     let game = steam_games().into_iter().find(|g| g.appid == appid);
     if game.as_ref().is_some_and(|g| told_before(&[(g.reaper, g.starttime)])) {
@@ -1262,7 +1350,8 @@ pub(crate) fn close_steam_game(appid: &str) -> bool {
     // This very run of it: the same game may be started again meanwhile.
     let same_run = move || proc_start_time(game.reaper) == Some(game.starttime);
     let appid = appid.to_string();
-    end_after_grace(same_run, move || end_steam_game(&appid));
+    let of = appid.clone();
+    end_once_saved(same_run, move || steam_app_process_tree(&of), move || end_steam_game(&appid));
     true
 }
 
@@ -1560,6 +1649,22 @@ mod tests {
     /// AppId=<id> -- game` is `sh` carrying the marker in its argv as unused positional
     /// parameters, with a forked child like the real reaper. The tree must come back deepest
     /// first and the close must take BOTH processes.
+    #[test]
+    fn a_game_that_writes_or_waits_for_the_disk_is_saving() {
+        let (start, mut writes) = (std::time::Instant::now(), super::Writes::default());
+        let mut note = |ms: u64, kib: u64, waits| writes.note(start + std::time::Duration::from_millis(ms), kib * 1024, waits);
+        assert!(!note(0, 90_000, false), "what it wrote while it was played");
+        assert!(!note(200, 90_004, false), "a line in its log");
+        assert!(note(400, 90_500, false));
+        assert!(note(2_300, 90_500, false), "a pause between two parts");
+        assert!(!note(2_500, 90_500, false), "done, and it is still here");
+        assert!(!note(2_700, 90_500, true), "every program waits for the disk now and then");
+        assert!(!note(2_900, 90_500, true));
+        assert!(note(3_100, 90_500, true), "all of it goes to a slow disk now");
+        assert!(!note(5_200, 400, false), "its helper has ended");
+        assert!(note(5_400, 500, false), "and the game goes on");
+    }
+
     #[test]
     fn close_steam_games_terminates_the_whole_reaper_tree_deepest_first() {
         let _serial = crate::sync::lock_or_recover(&TEST_REGISTRIES, "watchdog.TEST_REGISTRIES");
