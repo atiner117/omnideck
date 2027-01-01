@@ -175,10 +175,13 @@ static PLAYING_PAGES: Mutex<Vec<(u32, PlayingPage)>> = Mutex::new(Vec::new());
 fn page_that_plays(pages: &[(Window, &str)], song: &str, playing: bool, front: Option<Window>, before: Option<PlayingPage>) -> Option<PlayingPage> {
     let before = before.filter(|b| pages.iter().any(|(w, _)| *w == b.window));
     let same = before.clone().filter(|b| b.song == song);
-    if same.as_ref().is_some_and(|b| b.sure) { return same; }
     let page = |window, sure| PlayingPage { window, song: song.to_string(), sure };
     let mut named = pages.iter().filter(|(_, title)| names(title, song));
-    if let (Some((window, _)), None) = (named.next(), named.next()) { return Some(page(*window, true)); }
+    let only = match (named.next(), named.next()) { (Some((window, _)), None) => Some(*window), _ => None };
+    // Paused, it keeps the song (see above), and the other title may have the word in it by chance. But
+    // while it plays, one page alone naming it is the one: the same song was started over there.
+    if same.as_ref().is_some_and(|b| b.sure) && !(playing && only.is_some()) { return same; }
+    if let Some(window) = only { return Some(page(window, true)); }
     let front = front.filter(|f| playing && pages.iter().any(|(w, _)| w == f)).map(|w| page(w, false));
     same.or(front).or(before.map(|b| page(b.window, false)))
 }
@@ -2961,6 +2964,8 @@ mod tests {
         assert_eq!(plays(["Blue • Band", "A film - Video"], "A film", Some(video), on(music, "Blue", true)), on(video, "A film", true));
         // Paused, the music app takes the song out of its title, and one of the other page's has the word in it.
         assert_eq!(rests(["Music", "Blue planet"], "Blue", Some(video), on(music, "Blue", true)), on(music, "Blue", true));
+        // The same song on the other page, after it: that page names it now.
+        assert_eq!(plays(["Music", "Blue - Video"], "Blue", Some(video), on(music, "Blue", true)), on(video, "Blue", true));
         // A page that never names its song: it was in front when it started, and keeps it when it is not any more.
         assert_eq!(plays(["Blue • Band", "Video"], "A film", Some(video), on(music, "Blue", true)), on(video, "A film", false));
         assert_eq!(plays(["Music", "Video"], "A film", Some(music), on(video, "A film", false)), on(video, "A film", false));
