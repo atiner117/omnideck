@@ -985,7 +985,7 @@ mp.add_key_binding("F9", "omnideck-status", show_status)
 for key, n in pairs({ PGUP = 1, PGDWN = -1, ["@"] = 1, ["!"] = -1 }) do
   mp.add_key_binding(key, "omnideck-chapter-" .. key, function() skip_chapter(n) end)
 end
-mp.register_script_message("omnideck-chapter", function(n) skip_chapter(tonumber(n) or 1, true) end)
+mp.register_script_message("omnideck-chapter", function(n, show) skip_chapter(tonumber(n) or 1, show ~= "show") end)
 -- Deterministic test hooks (`script-message omnideck-interp ai`); they change nothing else.
 mp.register_script_message("omnideck-interp", function(name)
   for i, q in ipairs(INTERP) do if q.name == name then set_interp(i); return end end
