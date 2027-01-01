@@ -79,7 +79,7 @@ export const setFavorite = (id: string, on: boolean) => save<void>("set_favorite
 export const addRecentApp = (id: string) => save<void>("add_recent_app", { id });
 export const gameProperties = (appid: string) => invoke<void>("game_properties", { appid });
 /** Write a sanitized TOML backup of config.toml to `dest`; resolves to the path written.
- *  Credentials (media-server token, SteamGridDB key) are excluded unless opted in. */
+ *  Credentials (server and remote token, SteamGridDB key, PIN hash) are excluded unless opted in. */
 export const backupConfig = (dest: string, includeCredentials = false) =>
   invoke<string>("backup_config", { dest, includeCredentials });
 /** Restore config.toml from a backup file (normalized like a hand-edit); resolves to the
@@ -157,6 +157,10 @@ export const pageError = (message: string) => invoke<void>("page_error", { messa
 /** An episode was watched to its end: the one after it. */
 export const onMediaNext = (cb: EventCallback<MediaItem>): Promise<UnlistenFn> => listen<MediaItem>("media-next", cb);
 export const onAppExited = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("app-exited", cb);
+/** A started program was gone before anything of it was seen; the payload says it in words. */
+export const onStartFailed = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("start-failed", cb);
+/** A film the player could not open; the payload is its name. */
+export const onPlayFailed = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("play-failed", cb);
 /** Something about a launch the user should know (an enhanced tile that opened normally). */
 export const onLaunchNote = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("launch-note", cb);
 export const onGamepad = (cb: EventCallback<GamepadEvent>): Promise<UnlistenFn> =>

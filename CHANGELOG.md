@@ -470,6 +470,12 @@ All notable changes to OmniDeck are documented here. Format follows
 - **A film from the Media Library waits while Home or the overview is in front.** It has sound, so it
   went on like music does, and that part was missed. It goes on when it is in front again, unless it
   was paused by hand.
+- **A pointer that only rests there picks nothing.** When the overview, Now Playing's buttons, an
+  information sheet or the Power menu opened under a mouse pointer, that spot was selected: over a
+  card's Close, A closed the game instead of opening it. Hover now needs a real move, as it
+  already did in the lists.
+- **A click that wakes a dimmed screen only wakes it.** It also started the tile under the pointer;
+  a turn of the wheel moved the cursor.
 - **One player that hangs no longer stops Now Playing for all the others.** The card kept the song of a player
   that was long gone, and a new one did not appear. What a player says while it is still starting counts too.
 - **Now Playing means the right player** when there are several: a player without a title, or one that has
@@ -487,9 +493,29 @@ All notable changes to OmniDeck are documented here. Format follows
   song and its own Play, also with more than three things open, so Play on a paused card changes over. A
   paused card says "Paused". A film from the Media Library that starts or goes on pauses the music too.
   Players that OmniDeck did not open are left alone.
+  A player that does not listen (a live stream) is told once, not without an end, and closing an app that
+  sleeps behind Home no longer stops the music.
+- **That holds for two web apps too**, such as Spotify and YouTube in one browser: the page that starts last
+  plays, the other one is paused. The browser does this itself; OmniDeck starts it with an option, in the
+  gamescope session only, and keeps a feature list of your own in the browser's flags file. The song and its
+  buttons are only on the card of the page that plays. Web music behind a cloud game plays on.
 - **Each song is on the card of its own app.** With two music or video apps open, both cards showed the song
   of the one that played, and so did an app's card for a player that OmniDeck had not opened. The buttons of a
   card reach its own player, also after another one has started.
+- **An app or web page that takes long to come up opens once,** also when its tile is pressed again meanwhile.
+  Each press after the first 1.5 seconds started one more copy, or one more browser window of the same page.
+- **Apps whose program name has long non-English words** can be paused and closed from the overview.
+  Linux cuts the name after 15 bytes, and OmniDeck could not read one that was cut inside a letter.
+- **A hanging helper behind a wrapper script** (a custom `mpv` or `pactl` on PATH) can no longer hold up
+  playback or the PS button past the time limit; it is ended together with the script.
+- Starting a Steam game or opening its properties no longer leaves a dead process entry behind.
+- A `flatpak` that hangs no longer leaves a blank screen at the start.
+- **Media server trouble in plain words**: the message showed the whole request address instead
+  of a reason ("can't connect", "no answer in time", the HTTP status). The address is in the log.
+  A film that the player cannot open now says so; before, Home came back without a word.
+- **An app that fails right at its start** now says so ("Heroic stopped right after its start").
+  Before, nothing at all happened on the screen, as if the press had not counted. The same for a
+  Lutris or Heroic game that its launcher cannot start, for example because its files are gone.
 - **The buttons of the phone remote stay where they are** when the next song has a long title.
 - **Closing a game from the couch.** In the overview, Down selects the Close under a card and the
   bottom button presses it. It is part of the card and names its app ("Close ELDEN RING"), and turns
@@ -626,9 +652,14 @@ All notable changes to OmniDeck are documented here. Format follows
   the time there is, so the film stuttered. It now does less work per picture there and aims for a rate
   the CPU can hold, 72 Hz on a 144 Hz display. Where not even twice the film's rate is possible, the
   film plays as it is. Up to 1080p nothing changes.
+- **A tile without an `id` keeps its star** when another tile of the same name is removed: it was
+  called `kodi-2` before and `kodi` after the next start.
 - **Switching interpolation or denoise off no longer stops the picture for 3 to 6 seconds** (`F1`, or
   `F4` and `F3` until they are off), nor does going on to the next mode with several quick presses. The
   sound went on and the picture waited for it.
+- **A Steam game that hangs can be closed from its card.** It could be deaf to the first Close while
+  Steam's own wrapper ended, and then it had no card any more and stayed on screen. Now the card
+  stays, and a second Close ends the game, as with every other app.
 - **Skipping while interpolating goes on at once, in sync.** With `smooth` and `ultra` the picture
   stood still after a skip, for up to 4 seconds, longer at 4K. With `ai`, a jump to an exact place (a
   click on the seek bar, a chapter) left the picture seconds ahead of the sound.
@@ -910,7 +941,7 @@ All notable changes to OmniDeck are documented here. Format follows
   argv-only and never through a shell, so a crafted frontend value has nowhere to go
   (unit-tested with an injection-shaped id).
 - **Credentials stay out of backups and off the wire**: config backups exclude the
-  media-server token and the SteamGridDB key by default (a backup is meant to travel), and a
+  media-server token, the SteamGridDB key and the PIN hash by default (a backup is meant to travel), and a
   restore carrying none keeps the credentials already on the machine. The phone remote's
   token is masked over IPC, stripped from backups the same way, compared in constant time
   (length differences fold into the accumulator — no early return), and never logged.

@@ -131,16 +131,76 @@ fn cards_of(app: crate::watchdog::LiveApp) -> Vec<crate::watchdog::LiveApp> {
     split_by_window(app, &wins, &tiles)
 }
 
-/// The launch ids that process `pid` belongs to: its app's, or those of all tiles that are open in
-/// that browser. Not knowing the process, it can be any.
-pub(crate) fn launch_ids_of(pid: Option<u32>) -> Vec<String> {
-    let mut live = crate::watchdog::live_apps();
-    if let Some(pid) = pid {
-        let groups: Vec<u32> = live.iter().map(|a| a.group).collect();
-        let Some(group) = owning_group(pid, &groups) else { return Vec::new() };
-        live = live.into_iter().find(|a| a.group == group).map(cards_of).unwrap_or_default();
+/// The launch ids that the player of process `pid` belongs to, and whether that is sure: its app's. To
+/// the system a browser is one player, so if several tiles are open in it, the one that plays `song`
+/// (see `page_that_plays`), or all of them if nothing tells. Not knowing the process, it can be any.
+pub(crate) fn launch_ids_of(pid: Option<u32>, song: &str, playing: bool) -> (Vec<String>, bool) {
+    let ids = |cards: Vec<crate::watchdog::LiveApp>| cards.into_iter().filter_map(|a| a.id).collect::<Vec<_>>();
+    let live = crate::watchdog::live_apps();
+    let Some(pid) = pid else { return (ids(live), true) };
+    let groups: Vec<u32> = live.iter().map(|a| a.group).collect();
+    let Some(group) = owning_group(pid, &groups) else { return (Vec::new(), true) };
+    let mut cards = live.into_iter().find(|a| a.group == group).map(cards_of).unwrap_or_default();
+    if cards.len() < 2 { return (ids(cards), true); }
+    let (titles, front) = with_x11(|conn, root| {
+        let titles = cards.iter().map(|c| c.window.and_then(|w| title_of(conn, w)).unwrap_or_default()).collect::<Vec<_>>();
+        (titles, gamescope_focused_window(conn, root))
+    }).unwrap_or_default();
+    let pages: Vec<(Window, &str)> = cards.iter().zip(&titles).map(|(c, t)| (c.window.unwrap_or(0), t.as_str())).collect();
+    let mut playing_pages = crate::sync::lock_or_recover(&PLAYING_PAGES, "switcher.PLAYING_PAGES");
+    playing_pages.retain(|(g, _)| groups.contains(g));
+    let before = playing_pages.iter().position(|(g, _)| *g == group).map(|i| playing_pages.remove(i).1);
+    let Some(page) = page_that_plays(&pages, song, playing, front, before) else { return (ids(cards), false) };
+    let (win, sure) = (page.window, page.sure);
+    playing_pages.push((group, page));
+    cards.retain(|c| c.window == Some(win));
+    (ids(cards), sure)
+}
+
+/// The window whose page a browser's player means.
+#[derive(Clone, Debug, PartialEq)]
+struct PlayingPage {
+    window: Window,
+    song: String,
+    /// Its title named the song. Only the window in front, otherwise.
+    sure: bool,
+}
+
+/// By the browser's process group.
+static PLAYING_PAGES: Mutex<Vec<(u32, PlayingPage)>> = Mutex::new(Vec::new());
+
+/// Which of `pages` (window, title) plays `song`: the one that names it in its title, as nearly all do
+/// while they play. Without that, a page that starts to play is in front. It keeps the song then: many
+/// take it out of the title when they are paused, and another page comes in front without playing.
+fn page_that_plays(pages: &[(Window, &str)], song: &str, playing: bool, front: Option<Window>, before: Option<PlayingPage>) -> Option<PlayingPage> {
+    let before = before.filter(|b| pages.iter().any(|(w, _)| *w == b.window));
+    let same = before.clone().filter(|b| b.song == song);
+    let page = |window, sure| PlayingPage { window, song: song.to_string(), sure };
+    let mut named = pages.iter().filter(|(_, title)| names(title, song));
+    let only = match (named.next(), named.next()) { (Some((window, _)), None) => Some(*window), _ => None };
+    // Paused, it keeps the song (see above), and the other title may have the word in it by chance. But
+    // while it plays, one page alone naming it is the one: the same song was started over there.
+    if let Some(b) = same.clone().filter(|b| b.sure && !(playing && only.is_some())) {
+        // Playing without its name in the title: it may have gone over already, and that title is late.
+        let named = pages.iter().any(|(w, title)| *w == b.window && names(title, song));
+        return Some(PlayingPage { sure: named || !playing, ..b });
     }
-    live.into_iter().filter_map(|a| a.id).collect()
+    if let Some(window) = only { return Some(page(window, true)); }
+    let front = front.filter(|f| playing && pages.iter().any(|(w, _)| w == f)).map(|w| page(w, false));
+    same.or(front).or(before.map(|b| page(b.window, false)))
+}
+
+/// Does `title` have `song` in it, as whole words?
+fn names(title: &str, song: &str) -> bool {
+    !song.is_empty() && title.match_indices(song).any(|(at, _)| {
+        !title[..at].ends_with(char::is_alphanumeric) && !title[at + song.len()..].starts_with(char::is_alphanumeric)
+    })
+}
+
+fn title_of(conn: &RustConnection, win: Window) -> Option<String> {
+    let atom = conn.intern_atom(false, b"_NET_WM_NAME").ok()?.reply().ok()?.atom;
+    let prop = conn.get_property(false, win, atom, AtomEnum::ANY, 0, 1024).ok()?.reply().ok()?;
+    Some(String::from_utf8_lossy(&prop.value).into_owned())
 }
 
 /// `wins`: the browser's windows with their names, the one in front last first.
@@ -353,7 +413,7 @@ fn remember_leaderless(f: &Frozen) {
 
 /// `(ppid, pgid)` for `pid` from /proc/<pid>/stat fields 4 and 5 (0s when gone/unreadable).
 fn parent_and_pgid(pid: u32) -> (u32, u32) {
-    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { return (0, 0) };
+    let Some(stat) = crate::proc::read_proc(pid, "stat") else { return (0, 0) };
     // comm (field 2) can contain spaces/parens — split after the LAST ')'. After that the
     // remaining whitespace fields are: state(0) ppid(1) pgrp(2) ...
     let Some(rest) = stat.rsplit_once(')').map(|(_, r)| r) else { return (0, 0) };
@@ -741,6 +801,13 @@ pub fn front_kind() -> crate::power_save::Front {
 /// The process whose window gamescope presents.
 pub(crate) fn pid_in_front() -> Option<u32> {
     with_x11(|conn, root| window_pid(conn, gamescope_focused_window(conn, root)?)).flatten()
+}
+
+/// Is the app that process `pid` belongs to in front?
+pub(crate) fn app_in_front(pid: u32) -> bool {
+    let groups = crate::watchdog::live_groups();
+    let front = pid_in_front().and_then(|front| owning_group(front, &groups));
+    front.is_some() && front == owning_group(pid, &groups)
 }
 
 /// The process behind a window, as a pid we can look up. The X server knows who is at the other
@@ -1154,6 +1221,13 @@ fn steam_game_window(conn: &RustConnection, root: Window, game: &SteamGame) -> O
     // gamescope's own list first: it is in focus order and has no helper windows in it.
     let by_focus = focusable_windows(conn, root).into_iter().find(|&w| is_the_games(w));
     by_focus.or_else(|| conn.query_tree(root).ok()?.reply().ok()?.children.into_iter().rev().find(|&w| is_the_games(w)))
+}
+
+/// Does this Steam game have a window, and so a card? None outside the session, or when X does not
+/// answer.
+pub(crate) fn steam_game_shows(game: &SteamGame) -> Option<bool> {
+    if !session_ok() { return None; }
+    with_x11(|conn, root| steam_game_window(conn, root, game).is_some())
 }
 
 fn is_game_window(pid: Option<u32>, appid: Option<u32>, game: &SteamGame, me: u32) -> bool {
@@ -1898,6 +1972,12 @@ fn same_program(exec: &[String]) -> Vec<crate::watchdog::LiveApp> {
     apps
 }
 
+/// Is a copy of the program that `exec` starts open, besides app `group`? Many programs run only
+/// once: a second start hands its work to that one and ends, some of them with an error code.
+pub(crate) fn other_copy_open(group: u32, exec: &[String]) -> bool {
+    same_program(exec).iter().any(|a| a.group != group)
+}
+
 /// The web tiles' pages opened so far, as (window name, URL). The name has no query, so two
 /// pages can share one, and then nothing says which window shows which.
 static PAGES: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
@@ -1932,6 +2012,19 @@ pub(crate) fn wm_instance(conn: &RustConnection, win: Window) -> Option<String> 
 pub(crate) fn cloud_game_in_front() -> bool {
     let name = with_x11(|conn, root| wm_instance(conn, gamescope_focused_window(conn, root)?)).flatten();
     name.is_some_and(|n| is_games_page(&crate::config::load_or_create().apps, &n))
+}
+
+/// The player of process `pid` was paused just now. Was it a cloud game in the same browser, whose
+/// stream has started? The browser takes that for one more page that plays (see
+/// `apps::one_page_plays`), but music behind a game plays on. True once per game page: after that it
+/// was somebody's wish.
+pub(crate) fn cloud_game_paused_it(pid: u32) -> bool {
+    static KNOWN: Mutex<Vec<Window>> = Mutex::new(Vec::new());
+    let groups = crate::watchdog::live_groups();
+    let Some(group) = owning_group(pid, &groups).filter(|_| cloud_game_in_front()) else { return false };
+    let game = with_x11(|conn, root| gamescope_focused_window(conn, root).filter(|w| windows_of_group(conn, root, group).contains(w))).flatten();
+    let mut known = crate::sync::lock_or_recover(&KNOWN, "switcher.cloud_game_paused_it");
+    game.is_some_and(|w| !known.contains(&w) && { known.push(w); true })
 }
 
 fn is_games_page(apps: &[crate::apps::App], window: &str) -> bool {
@@ -2183,11 +2276,32 @@ fn is_launch_of(app: &crate::watchdog::LiveApp, tile: &str) -> bool {
 /// Was the tile of launch id `id` pressed a moment ago, and the launcher it started has not come
 /// up with the game yet? Then nothing carries the game's mark so far.
 pub(crate) fn tile_is_starting(id: Option<&str>) -> bool {
+    session_ok() && comes_up(&crate::watchdog::live_apps(), id, has_window).is_some()
+}
+
+/// The same for an app or a web tile: a second start would be a second copy, or one more window of
+/// the same page.
+pub(crate) fn app_is_starting(id: Option<&str>) -> bool {
+    session_ok() && comes_up(&crate::watchdog::live_apps(), id, has_window).is_some_and(is_slow_start)
+}
+
+/// Is `app`, which has no window, still on its way to one? Not if it had one already and closed to
+/// the tray, or started there: starting it again is how its window opens. A browser has no tray.
+/// (A game's launcher may show a window before the game does, so games do not ask this.)
+fn is_slow_start(app: &crate::watchdog::LiveApp) -> bool {
+    !app.had_window
+        && (web_tile(None, "", &app.exec).is_some() || crate::watchdog::younger_than(app.starttime, crate::watchdog::APP_STARTING))
+}
+
+/// The launch of the same tile as launch id `id` that was started a moment ago and has no window.
+fn comes_up<'a>(apps: &'a [crate::watchdog::LiveApp], id: Option<&str>, has_window: impl Fn(u32) -> bool) -> Option<&'a crate::watchdog::LiveApp> {
     let tile = |id: &str| id.split('#').next().map(str::to_string);
-    let Some(tile_id) = id.and_then(tile).filter(|_| session_ok()) else { return false };
-    crate::watchdog::live_apps().iter().any(|a| {
+    let tile_id = id.and_then(tile)?;
+    apps.iter().find(|a| {
         a.id.as_deref().and_then(tile).as_deref() == Some(&*tile_id)
-            && a.survivors.is_empty()
+            // A starter that ended at once has left its program behind, which is still coming up. After a
+            // window, what is left are helpers: then it is over.
+            && (a.survivors.is_empty() || !a.had_window)
             && !a.closing
             && crate::watchdog::just_started(a.starttime)
             && !has_window(a.group)
@@ -2271,7 +2385,7 @@ pub(crate) fn pause_hidden_games() {
 }
 
 fn is_stopped(pid: u32) -> bool {
-    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| {
+    crate::proc::read_proc(pid, "stat").is_some_and(|s| {
         s.rsplit_once(')').is_some_and(|(_, rest)| rest.trim_start().starts_with('T'))
     })
 }
@@ -2286,7 +2400,9 @@ const COMES_BACK_WITHIN: std::time::Duration = std::time::Duration::from_secs(5)
 fn until_it_comes(group: u32, gen: u64, show: impl Fn() -> bool) -> bool {
     let until = std::time::Instant::now() + COMES_BACK_WITHIN;
     while !show() {
-        let waits = with_x11(|conn, root| {
+        // Not if something was started since (between two attempts a launch does not wait): its window
+        // can have the number of one that is gone, and would be put away.
+        let waits = if_current(gen, || with_x11(|conn, root| {
             let wins = app_windows(conn, root, group);
             let Some(front) = gamescope_focused_window(conn, root) else { return !wins.is_empty() };
             // Another app that was asked for in the same moment, given up and frozen: it came up late.
@@ -2294,7 +2410,7 @@ fn until_it_comes(group: u32, gen: u64, show: impl Fn() -> bool) -> bool {
             if late { let _ = set_mapped(conn, &[front], false); }
             // One of its own in front: gamescope went on just as `show` gave up.
             !wins.is_empty() && (late || wins.contains(&front) || deck_is_focused(conn, root))
-        });
+        })).flatten();
         if waits != Some(true) || generation() != gen { return false; }
         if std::time::Instant::now() >= until {
             wake_if_it_comes(group, gen);
@@ -2540,21 +2656,34 @@ pub(crate) fn resume_stopped_groups() {
     }
 }
 
+/// `pactl list sink-inputs`, None when there is no answer.
+fn sound_streams() -> Option<String> {
+    // Bounded: `.output()` alone waits forever, and a wedged pipewire-pulse would hang the
+    // whole deck-open path (this runs on the Guide-tap flow) until pactl exited. Those 3 seconds
+    // are paid once a minute, not on every press.
+    static NOT_BEFORE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    let mut not_before = crate::sync::lock_or_recover(&NOT_BEFORE, "switcher.NOT_BEFORE");
+    if not_before.is_some_and(|t| std::time::Instant::now() < t) {
+        return None;
+    }
+    let mut cmd = std::process::Command::new("pactl");
+    cmd.args(["list", "sink-inputs"]).env("LC_ALL", "C");
+    let asked = std::time::Instant::now();
+    let answer = crate::proc::output_with_timeout(cmd, std::time::Duration::from_secs(3));
+    // An error that comes at once costs nothing, so the next press may ask again.
+    let costly = answer.as_ref().is_none_or(|o| !o.status.success() && asked.elapsed() > std::time::Duration::from_millis(500));
+    *not_before = costly.then(|| std::time::Instant::now() + std::time::Duration::from_secs(60));
+    answer.filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
 /// Which of `candidates` have an ACTIVE (uncorked) audio stream, via the PipeWire pulse
 /// shim: `pactl list sink-inputs` blocks carrying `application.process.id` whose process
 /// group matches. Fail-open — if pactl is missing or errors, every candidate counts as
 /// audible: leaving a silent app running is recoverable, freezing the user's music is rude.
 fn audible_groups(candidates: &[u32]) -> Vec<u32> {
-    // Bounded: `.output()` alone waits forever, and a wedged pipewire-pulse would hang the
-    // whole deck-open path (this runs on the Guide-tap flow) until pactl exited.
-    let mut cmd = std::process::Command::new("pactl");
-    cmd.args(["list", "sink-inputs"]).env("LC_ALL", "C");
-    let out = match crate::proc::output_with_timeout(cmd, std::time::Duration::from_secs(3)) {
-        Some(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).into_owned(),
-        _ => {
-            tracing::info!("switcher: pactl unavailable — treating all hidden groups as audible");
-            return candidates.to_vec();
-        }
+    let Some(out) = sound_streams() else {
+        tracing::info!("switcher: pactl unavailable — treating all hidden groups as audible");
+        return candidates.to_vec();
     };
     let sandboxed = sandboxed_pids(candidates);
     let mut audible = Vec::new();
@@ -2591,7 +2720,7 @@ fn sandboxed_pids(groups: &[u32]) -> Vec<(u32, u32)> {
     let Ok(entries) = std::fs::read_dir("/proc") else { return Vec::new() };
     let pids = entries.flatten().filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok());
     pids.filter_map(|pid| {
-        let inside = pid_inside(&std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?)?;
+        let inside = pid_inside(&crate::proc::read_proc(pid, "status")?)?;
         Some((inside, owning_group(pid, groups)?))
     })
     .collect()
@@ -2965,7 +3094,7 @@ mod tests {
     fn every_web_tile_has_a_card_of_its_own() {
         let app = |group: u32, name: &str, exec: &[&str]| crate::watchdog::LiveApp {
             group, name: name.into(), id: Some(format!("{name}#1")), starttime: 0, game: false,
-            survivors: Vec::new(), exec: argv(exec), closing: false, window: None,
+            survivors: Vec::new(), exec: argv(exec), closing: false, had_window: false, window: None,
         };
         let tile = |name: &str, exec: &[&str]| super::web_tile(Some(&format!("{name}#1")), name, &argv(exec)).expect("a browser");
         let hulu_exec = ["/usr/bin/brave", "--start-fullscreen", "--app=https://www.hulu.com"];
@@ -2994,11 +3123,42 @@ mod tests {
         assert_eq!(order(&[Group(20), Group(10), Window(2), Window(1)]), ["game", "jellyfin", "hulu", "new"]);
     }
 
+    /// Two web tiles in one browser, which is one player to the system: both cards had the same song.
+    #[test]
+    fn a_song_belongs_to_the_page_that_plays_it() {
+        use super::{page_that_plays, PlayingPage};
+        let (music, video) = (1, 2);
+        let on = |window, song: &str, sure| Some(PlayingPage { window, song: song.into(), sure });
+        let plays = |titles: [&str; 2], song, front, before| page_that_plays(&[(music, titles[0]), (video, titles[1])], song, true, front, before);
+        let rests = |titles: [&str; 2], song, front, before| page_that_plays(&[(music, titles[0]), (video, titles[1])], song, false, front, before);
+
+        // The title says it, whatever is in front.
+        assert_eq!(plays(["Blue • Band", "Video"], "Blue", Some(video), None), on(music, "Blue", true));
+        assert_eq!(plays(["Blue • Band", "A film - Video"], "A film", Some(video), on(music, "Blue", true)), on(video, "A film", true));
+        // Paused, the music app takes the song out of its title, and one of the other page's has the word in it.
+        assert_eq!(rests(["Music", "Blue planet"], "Blue", Some(video), on(music, "Blue", true)), on(music, "Blue", true));
+        // The same song on the other page, after it: that page names it now.
+        assert_eq!(plays(["Music", "Blue - Video"], "Blue", Some(video), on(music, "Blue", true)), on(video, "Blue", true));
+        // That page's title comes a moment later: not sure until then, so it is looked at again.
+        assert_eq!(plays(["Music", "Video"], "Blue", Some(video), on(music, "Blue", true)), on(music, "Blue", false));
+        assert_eq!(rests(["Music", "Video"], "Blue", Some(video), on(music, "Blue", true)), on(music, "Blue", true));
+        // A page that never names its song: it was in front when it started, and keeps it when it is not any more.
+        assert_eq!(plays(["Blue • Band", "Video"], "A film", Some(video), on(music, "Blue", true)), on(video, "A film", false));
+        assert_eq!(plays(["Music", "Video"], "A film", Some(music), on(video, "A film", false)), on(video, "A film", false));
+        assert_eq!(plays(["Music", "Video"], "Next film", None, on(video, "A film", false)), on(video, "Next film", false));
+        // The title comes a moment after the song: looked at again, it is the other page.
+        assert_eq!(plays(["Green • Band", "Video"], "Green", Some(video), on(video, "Green", false)), on(music, "Green", true));
+        // Nothing tells: both titles name it and OmniDeck is in front, or the page that played is closed.
+        assert_eq!(plays(["Home • Band", "Home - Video"], "Home", None, None), None);
+        assert_eq!(rests(["Music", "Video"], "Blue", Some(music), on(7, "Blue", true)), None);
+        assert!(super::names("(3) Blue - Video", "Blue") && !super::names("Bluebird - Video", "Blue") && !super::names("Video", ""));
+    }
+
     #[test]
     fn a_plain_browser_tile_is_looked_for_in_what_a_web_tile_started() {
         let app = |id: &str, exec: &[&str]| crate::watchdog::LiveApp {
             group: 1, name: "a".into(), id: Some(id.into()), starttime: 0, game: false,
-            survivors: Vec::new(), exec: argv(exec), closing: false, window: None,
+            survivors: Vec::new(), exec: argv(exec), closing: false, had_window: false, window: None,
         };
         let may = |a, id, exec: &[&str]| super::may_have_tile(a, Some(id), &argv(exec));
         let netflix = app("netflix#3", &["brave", "--app=https://a.b"]);
@@ -3009,6 +3169,32 @@ mod tests {
         assert!(!may(&htop, "terminal#2", &["foot"]), "another tile's window");
         assert!(may(&htop, "htop#2", &["foot", "htop"]));
         assert!(!super::may_have_tile(&htop, None, &argv(&["foot"])));
+    }
+
+    #[test]
+    fn a_tile_pressed_again_while_it_comes_up_is_starting() {
+        let app = |id: &str, starttime: u64| crate::watchdog::LiveApp {
+            group: 7, name: "a".into(), id: Some(id.into()), starttime, game: false,
+            survivors: Vec::new(), exec: argv(&["a"]), closing: false, had_window: false, window: None,
+        };
+        let starting = |a: &crate::watchdog::LiveApp, id, window: bool| super::comes_up(std::slice::from_ref(a), Some(id), |_| window).is_some();
+        let (now, long_ago) = (u64::MAX, 0);
+        assert!(starting(&app("notes#1", now), "notes#2", false));
+        assert!(!starting(&app("notes#1", now), "notes#2", true), "its window is there: show it");
+        assert!(!starting(&app("notes#1", now), "other#2", false));
+        assert!(!starting(&app("notes#1", long_ago), "notes#2", false), "it hangs, or never has a window");
+        assert!(!starting(&crate::watchdog::LiveApp { closing: true, ..app("notes#1", now) }, "notes#2", false));
+        let forked = crate::watchdog::LiveApp { survivors: vec![(8, 1)], ..app("notes#1", now) };
+        assert!(starting(&forked, "notes#2", false), "its starter has ended, the program still comes up");
+        assert!(!starting(&crate::watchdog::LiveApp { had_window: true, ..forked }, "notes#2", false), "only helpers are left");
+
+        let up: f64 = std::fs::read_to_string("/proc/uptime").unwrap().split_whitespace().next().unwrap().parse().unwrap();
+        let half_a_minute_ago = ((up - 30.0).max(0.0) * unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as f64) as u64;
+        let slow = super::is_slow_start;
+        assert!(slow(&app("notes#1", now)));
+        assert!(!slow(&app("notes#1", half_a_minute_ago)), "it started in the tray");
+        assert!(slow(&crate::watchdog::LiveApp { exec: argv(&["brave", "--app=https://a.b"]), ..app("page#1", half_a_minute_ago) }), "a browser has no tray");
+        assert!(!slow(&crate::watchdog::LiveApp { had_window: true, ..app("notes#1", now) }), "it closed to the tray");
     }
 
     #[test]
@@ -3093,9 +3279,9 @@ mod tests {
             crate::watchdog::track_launch_for_test(child.id(), &[exec]);
             crate::watchdog::set_launch_id_for_test(child.id(), exec);
         }
-        assert_eq!(super::launch_ids_of(Some(player)), ["music"]);
-        assert_eq!(super::launch_ids_of(Some(film.id())), ["film"]);
-        assert!(super::launch_ids_of(Some(std::process::id())).is_empty()); // not one of ours
+        assert_eq!(super::launch_ids_of(Some(player), "", true).0, ["music"]);
+        assert_eq!(super::launch_ids_of(Some(film.id()), "", true).0, ["film"]);
+        assert!(super::launch_ids_of(Some(std::process::id()), "", true).0.is_empty()); // not one of ours
         for child in [&mut music, &mut film] {
             crate::watchdog::forget_group_for_test(child.id());
             unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
