@@ -449,12 +449,6 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
-- **A pointer that only rests there picks nothing.** When the overview, Now Playing's buttons, an
-  information sheet or the Power menu opened under a mouse pointer, that spot was selected: over a
-  card's Close, A closed the game instead of opening it. Hover now needs a real move, as it
-  already did in the lists.
-- **A click that wakes a dimmed screen only wakes it.** It also started the tile under the pointer;
-  a turn of the wheel moved the cursor.
 - **A player frozen with its app no longer plays on** (`mpris.rs`): a hidden app without sound is
   stopped (SIGSTOP), so its player sends nothing more. If its last word was "Playing", the Now
   Playing card kept playing on Home, its bars kept moving, and the screensaver never came. A
@@ -468,6 +462,12 @@ All notable changes to OmniDeck are documented here. Format follows
 - **A film from the Media Library waits while Home or the overview is in front.** It has sound, so it
   went on like music does, and that part was missed. It goes on when it is in front again, unless it
   was paused by hand.
+- **A pointer that only rests there picks nothing.** When the overview, Now Playing's buttons, an
+  information sheet or the Power menu opened under a mouse pointer, that spot was selected: over a
+  card's Close, A closed the game instead of opening it. Hover now needs a real move, as it
+  already did in the lists.
+- **A click that wakes a dimmed screen only wakes it.** It also started the tile under the pointer;
+  a turn of the wheel moved the cursor.
 - **One player that hangs no longer stops Now Playing for all the others.** The card kept the song of a player
   that was long gone, and a new one did not appear. What a player says while it is still starting counts too.
 - **Now Playing means the right player** when there are several: a player without a title, or one that has
