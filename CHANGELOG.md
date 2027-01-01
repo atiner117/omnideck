@@ -194,11 +194,11 @@ All notable changes to OmniDeck are documented here. Format follows
   (`interpolate-basic-stretched` et al) are gone — four dimensions would have needed 24
   of them. Also fixes the **ultra seek-desync** (couch find: skipping around while
   optical-flow interpolation is active desynced audio *without* the A-V counter
-  noticing): the script drops and re-applies the filter around every seek, verified over
-  IPC (ultra stays 82.54 fps across seeks).
+  noticing): picture and sound stay together after every skip, see
+  "Skipping while interpolating" below.
 - **Deck switcher — iOS-style app cards** (`switcher.rs`/`watchdog.rs` + `+page.svelte`):
   a Guide hold (or Ctrl+Alt+Insert) opens a row of cards, one per running app — pick one
-  to bring it forward, **Select** (or the card's ✕) to close it, **B/Guide** to dismiss.
+  to bring it forward, **Select** (or Down, then the bottom button) to close it, **B/Guide** to dismiss.
   A Guide tap switches between Home and the last app, and `Ctrl+Alt+End` closes everything.
   The backend hides every app when the deck opens (so its overlay shows) and maps just the
   chosen one. Verified end-to-end in the nested harness (`pad-deck`/`pad-pick`).
@@ -577,6 +577,8 @@ All notable changes to OmniDeck are documented here. Format follows
   are only a symbol, and the colour pickers, have names for screen readers. The information sheet of the Media
   Library says "Your media server" and no longer "Command" with nothing behind it.
 - The List layout opens faster with a few thousand games.
+- **The selected card in the overview keeps clear of the edge of the screen.** From the third app on it was
+  cut off there, and more so on a TV with overscan.
 - **The session installer** takes a relative path to the binary (it wrote it as it was, and the session went
   straight back to the login screen), works with a strict umask, and also makes the entry show up in LightDM
   and ly. The Arch package says on an upgrade that the session files need a new run, on removal how to
