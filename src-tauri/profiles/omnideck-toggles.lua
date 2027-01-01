@@ -169,18 +169,30 @@ local function mark_rate() rate_mark = mp.get_time() end
 -- the picture stood still for 3 to 6 s until it had caught up (measured). So mpv goes to where it is then,
 -- and reads those pictures again.
 local lost = false
-local function read_again()   -- true if it goes there
-  local go = lost and mp.get_property_bool("seekable")
-  lost = false
-  if go then mp.commandv("seek", 0, "relative+exact") end
-  return go
-end
 -- Remove a labeled vf entry only when it is present (a failed filter may already be gone).
 local function remove(label)
   if label == "omniinterp" then remove("omnirate") end
   for _, vf in ipairs(mp.get_property_native("vf", {})) do
     if vf.label == label then mark_rate(); lost = true; mp.commandv("vf", "remove", "@" .. label); return end
   end
+end
+
+-- All filters out, and `go` in the same step: a command for mpv, or else to where the film is now. Two
+-- steps were one too many: a picture that mpv took in between is 3 s ahead, and with hardware decoding
+-- it stayed for these 3 s before anything else happened (about one time in three). True if it goes there.
+local function take_out(go)
+  local steps = {}
+  for _, vf in ipairs(mp.get_property_native("vf", {})) do
+    if vf.label == "omnirate" or vf.label == "omnidn" or vf.label == "omniinterp" then
+      steps[#steps + 1] = "no-osd vf remove @" .. vf.label
+    end
+  end
+  if #steps > 0 then mark_rate(); lost = true end
+  if not go and lost and mp.get_property_bool("seekable") then go = "no-osd seek 0 relative+exact" end
+  lost = false
+  if go then steps[#steps + 1] = go end
+  if #steps > 0 then mp.command(table.concat(steps, "; ")) end
+  return go ~= nil
 end
 
 -- Blocking subprocess, always bounded: without coreutils `timeout` it is not run at all.
@@ -218,7 +230,7 @@ local function publish()
     deband = mp.get_property_bool("deband") or false, active = INTERP[eff].name, ud = cur.ud or "", engine = st.engine or "",
     target = st.target or 0, k = st.k or 0, cls = st.cls or "", status_reason = st.reason or "",
     reason = last_reason or "", scale = scale_eff and scale_eff.name or "", scale_note = scale_note or "",
-    status_time = st.time or 0 })
+    status_time = st.time or 0, chapters = true })   -- chapters: `omnideck-chapter` is there (OmniDeck's film.rs)
 end
 
 -- ---- AI sizing + preflight ------------------------------------------------------
@@ -587,12 +599,11 @@ local function append_interp(ctx)
 end
 
 function rebuild_vf(ctx)
-  remove("omnidn")
-  remove("omniinterp")
+  local goes = take_out()
   mark_rate()
   -- The new ones come when the film is there. mpv reads from the last keyframe on, and in the chain already
   -- they had to work through all of that: the picture stood still for up to 10 s, by the distance (measured).
-  if read_again() and (denoise or INTERP[eff].file) then
+  if goes and (denoise or INTERP[eff].file) then
     if waiting ~= "enter" then waiting = ctx or "enter" end
     publish()
     until_it_moves()
@@ -685,7 +696,9 @@ mp.add_periodic_timer(2, watchdog_tick)
 -- A key answers at once, but the filters change only while the picture moves: not between the first
 -- picture and the second, at a start or after a seek (there mpv's gpu-next output stood still for 10 s,
 -- seen on a graphics card without free memory for it), and not once per press when several come
--- quickly. In a paused film nothing moves, so it does not wait.
+-- quickly. In a paused film nothing moves, so it does not wait, except for interpolation: mpv would read
+-- on from the last keyframe through it, only to show the same picture, and the film then stood still for
+-- up to 12 s when it went on.
 local settle, change_vf
 local function not_running()
   running = false
@@ -695,6 +708,7 @@ function until_it_moves()
   not_running()
   local from = mp.get_property_number("time-pos", 0)
   settle = mp.add_periodic_timer(0.05, function()
+    if mp.get_property_bool("seeking") then return end
     if not mp.get_property_bool("pause") and mp.get_property_number("time-pos", from) < from + 0.1 then return end
     settle:kill(); settle = nil
     running = true
@@ -707,7 +721,8 @@ mp.register_event("start-file", not_running)
 mp.register_event("seek", not_running)
 mp.register_event("playback-restart", until_it_moves)
 function change_vf(ctx)   -- "enter": to the mode selected now; "step": with the running one
-  if not running then
+  local to = ctx == "enter" and interp or eff
+  if not running or (INTERP[to].file and mp.get_property_bool("pause")) then
     if waiting ~= "enter" then waiting = ctx end
     publish()
     return false
@@ -716,6 +731,25 @@ function change_vf(ctx)   -- "enter": to the mode selected now; "step": with the
   rebuild_vf(ctx)
   until_it_moves()   -- the next key too: three quick presses are one or two changes
   return true
+end
+
+mp.observe_property("pause", "bool", function(_, paused)
+  if not paused and waiting then until_it_moves() end
+end)
+
+-- A skip to a chapter goes to its very first picture, so mpv reads from the keyframe before it, and the
+-- interpolation worked through all of that: the picture stood still for 2 to 14 s, by the distance
+-- (measured). So the filters are out for the skip. They come back once the film moves.
+local function skip_chapter(n, quietly)
+  local skip = (quietly and "no-osd " or "") .. "add chapter " .. n
+  if INTERP[eff].file and mp.get_property_number("chapters", 0) > 0 then
+    if waiting ~= "enter" then waiting = "step" end
+    take_out(skip)
+    publish()
+    until_it_moves()
+  else
+    mp.command(skip)
+  end
 end
 
 local function set_interp(i)
@@ -862,7 +896,11 @@ local function take_over()
   if #said == 0 then return end
   osd("As before: " .. table.concat(said, ", "), 3)
   taken = true
-  if interp ~= OFF or denoise then set_eff(interp); rebuild_vf("enter") else publish() end
+  -- Not for a start in the middle: that is a skip too (see skip_chapter). There it comes once the film moves.
+  local start = mp.get_property("start") or "none"
+  if interp ~= OFF and start ~= "none" and tonumber(start) ~= 0 then waiting = "enter"; publish()
+  elseif interp ~= OFF or denoise then set_eff(interp); rebuild_vf("enter")
+  else publish() end
 end
 mp.add_hook("on_preloaded", 50, take_over)
 
@@ -926,9 +964,7 @@ mp.register_event("log-message", function(e)
   else interp = OFF end
   denoise = false
   set_eff(OFF)
-  remove("omniinterp")
-  remove("omnidn")
-  read_again()
+  take_out()
   cur.ud, cur.status = nil, nil
   reapply_scale()
   publish()
@@ -945,6 +981,11 @@ mp.add_key_binding("F4", "omnideck-interp", cycle_interp)
 mp.add_key_binding("F5", "omnideck-upscale", cycle_upscale)
 mp.add_key_binding("F6", "omnideck-deband", toggle_deband)
 mp.add_key_binding("F9", "omnideck-status", show_status)
+-- mpv's own chapter keys. Yours in an input.conf go before these.
+for key, n in pairs({ PGUP = 1, PGDWN = -1, ["@"] = 1, ["!"] = -1 }) do
+  mp.add_key_binding(key, "omnideck-chapter-" .. key, function() skip_chapter(n) end)
+end
+mp.register_script_message("omnideck-chapter", function(n) skip_chapter(tonumber(n) or 1, true) end)
 -- Deterministic test hooks (`script-message omnideck-interp ai`); they change nothing else.
 mp.register_script_message("omnideck-interp", function(name)
   for i, q in ipairs(INTERP) do if q.name == name then set_interp(i); return end end

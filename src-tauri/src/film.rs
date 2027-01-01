@@ -127,8 +127,8 @@ impl Mpv {
     fn press(&mut self, action: &str) -> Result<(), String> {
         let (command, refused) = match action {
             "play-pause" => (json!(["cycle", "pause"]), "the film does not answer"),
-            "next" => (json!(["add", "chapter", 1]), "this film has no chapters"),
-            "previous" => (json!(["add", "chapter", -1]), "this film has no chapters"),
+            "next" => (self.chapter(1), "this film has no chapters"),
+            "previous" => (self.chapter(-1), "this film has no chapters"),
             "stop" => {
                 self.ask(json!(["quit"])); // it may be gone before the answer
                 return Ok(());
@@ -136,6 +136,16 @@ impl Mpv {
             _ => return Err(format!("unknown media action: {action}")),
         };
         self.ask(command).map(drop).ok_or_else(|| refused.into())
+    }
+
+    /// Our own player script skips without its picture filters: through them it took up to 14 s. mpv
+    /// calls a message a success even if the script does not know it, so ask whether it does. (It
+    /// says so from its first key on; until then there are no filters.)
+    fn chapter(&mut self, step: i32) -> Value {
+        let ours = self.get("user-data/omnideck-toggles/chapters") == Some(json!(true))
+            && self.get("chapters").and_then(|n| n.as_u64()).is_some_and(|n| n > 0);
+        if ours { json!(["script-message-to", "omnideck_toggles", "omnideck-chapter", step.to_string()]) }
+        else { json!(["add", "chapter", step]) }
     }
 
     fn pause(&mut self, on: bool) -> bool {

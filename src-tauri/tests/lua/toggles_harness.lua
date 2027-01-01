@@ -110,6 +110,7 @@ local function log_line(prefix, level, text)
   timer(function() fire("log-message", table.remove(W.log, 1)) end, 0, false)
 end
 
+local labels
 local function install_mock()
   local mp = { msg = { warn = function(t) log_line("omnideck_toggles", "warn", t .. "\n") end } }
   function mp.get_time() return W.now end
@@ -157,6 +158,11 @@ local function install_mock()
   end
   function mp.commandv(cmd, op, a)
     if cmd == "seek" then W.ops[#W.ops + 1] = "seek " .. op .. " " .. a; seek_event(false) end
+    if cmd == "add" then
+      W.ops[#W.ops + 1] = "add " .. op .. " " .. a
+      W.filters_at_skip = labels()
+      if op == "chapter" and (W.props.chapters or 0) > 0 then seek_event(false) end
+    end
     if cmd ~= "vf" then return true end
     W.ops[#W.ops + 1] = op .. " " .. a
     if op == "remove" then
@@ -172,6 +178,15 @@ local function install_mock()
       end
     end
     vf_changed()
+    return true
+  end
+  function mp.command(list)
+    W.steps = list
+    for one in (list .. ";"):gmatch("%s*(.-)%s*;") do
+      local words = {}
+      for w in one:gmatch("%S+") do if w ~= "no-osd" then words[#words + 1] = w end end
+      mp.commandv(unpack(words))
+    end
     return true
   end
   local utils = {
@@ -226,7 +241,7 @@ local function chain()
   for _, e in ipairs(W.vf) do if e.label == "omniinterp" then return e.file:match("([%w%-]+)%.vpy$") end end
   return "none"
 end
-local function labels()
+function labels()
   local l = {}
   for _, e in ipairs(W.vf) do l[#l + 1] = e.label end
   return table.concat(l, " ")
@@ -692,6 +707,61 @@ scenario("the next episode starts with what was on in the one before", function(
   check(W.filters_at_start == 2 and adds == 1, "ai is put in once, got " .. adds)
   start({ props = { ["script-opts"] = { ["omnideck-interp"] = "off", ["omnideck-denoise"] = "no", ["omnideck-upscale"] = "gone" } } })
   check(chain() == "none" and #W.osd == 0, "nothing on, nothing said")
+end)
+
+scenario("a skip to a chapter goes without interpolation, which comes back", function()
+  start({ props = { chapters = 5 } })
+  W.keys["PGUP"](); advance(1)
+  check(#W.ops == 1 and W.ops[1] == "add chapter 1", "nothing on: only the skip, got " .. table.concat(W.ops, "; "))
+  key("F3"); key("PGUP")
+  check(W.filters_at_skip == "omnidn" and labels() == "omnidn", "denoise alone is quick enough and stays")
+  key("F4")
+  local on, before = labels(), #W.ops
+  check(on == "omnirate omnidn omniinterp", "interpolation and denoise run: " .. on)
+  check(state().chapters == true, "OmniDeck can see that the script does the skips")
+  W.keys["PGDWN"]()
+  check(W.filters_at_skip == "" and W.ops[#W.ops] == "add chapter -1", "no filter during the skip, got " .. W.filters_at_skip)
+  check(W.steps:find("vf remove @omniinterp; add chapter -1", 1, true) ~= nil, "in one step, or a picture 3 s ahead gets in between: " .. W.steps)
+  check(state().interp == "smooth" and state().denoise, "both stay chosen")
+  advance(0.2)
+  check(labels() == "", "nor while mpv still looks for the place")
+  advance(1.3)
+  check(labels() == on, "then the same again, got " .. labels())
+  for i = before + 1, #W.ops do check(not W.ops[i]:find("^seek"), "one skip, not a second one: " .. W.ops[i]) end
+  local function adds() local n = 0; for _, op in ipairs(W.ops) do if op:find("omniinterp:", 1, true) then n = n + 1 end end; return n end
+  local was = adds()
+  W.keys["@"](); advance(0.05); W.keys["@"](); advance(0.1); W.msgs["omnideck-chapter"]("1"); advance(1.5)
+  check(adds() == was + 1 and labels() == on, "three quick ones put it in once, got " .. adds() - was)
+  W.props.chapters = 0; before = #W.ops
+  W.keys["PGUP"](); advance(1)
+  check(#W.ops == before + 1 and labels() == on, "a film without chapters: nothing changes")
+end)
+
+scenario("in a paused film interpolation waits until it goes on", function()
+  start({})
+  local function pause(on) W.props.pause = on; W.observers["pause"]("pause", on); advance(1.5) end
+  pause(true)
+  key("F3")
+  check(labels() == "omnidn", "denoise can be seen on the paused picture")
+  key("F4"); advance(5)
+  check(labels() == "omnidn" and state().interp == "smooth", "chosen, but not put in: " .. labels())
+  check(table.concat(W.osd, "|"):find("Interpolation: SMOOTH", 1, true) ~= nil, "and it says so")
+  pause(false)
+  check(labels() == "omnirate omnidn omniinterp", "it comes when the film goes on, got " .. labels())
+  pause(true)
+  key("F1")
+  check(labels() == "", "off is off at once")
+  pause(false)
+  check(labels() == "" and state().interp == "off", "and stays off")
+end)
+
+scenario("a film that starts in the middle gets interpolation once it runs", function()
+  local opts = { ["omnideck-interp"] = "smooth", ["omnideck-denoise"] = "yes" }
+  start({ props = { start = "47", ["script-opts"] = opts } })
+  check(W.filters_at_start == 0, "the way there is a skip too, got " .. W.filters_at_start)
+  check(labels() == "omnirate omnidn omniinterp", "then it is there, got " .. labels())
+  start({ props = { start = "0", ["script-opts"] = opts } })
+  check(W.filters_at_start == 3, "from the beginning it is there at once")
 end)
 
 print(("%d checks passed, %d failed"):format(passed, failures))

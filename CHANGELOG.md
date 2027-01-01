@@ -589,6 +589,9 @@ All notable changes to OmniDeck are documented here. Format follows
 - **Subtitle files next to a film are there in mpv.** Only the subtitles inside the video file were
   offered; an `.srt`, `.ass` or `.vtt` beside it was missing. They are in mpv's subtitle list now,
   with their name and language, and the one your Jellyfin settings ask for is switched on.
+- **A chapter skip with interpolation on no longer stops the picture** for 2 to 14 seconds, from the keyboard and
+  from the phone. The same for an episode that starts in the middle with interpolation on (10 seconds), and for
+  a film that goes on after interpolation was chosen while it was paused (up to 12 seconds).
 - **Interpolation (`F4`) and denoise (`F3`) work again with mpv 0.42 on Arch.** mpv found
   VapourSynth through a link, VapourSynth did not recognise itself under that path, and every filter
   failed. OmniDeck names the real file to every mpv it starts.
