@@ -33,6 +33,20 @@ test("the token of the pairing link is kept, sent, and gone from the address bar
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
+test("a long title does not move the buttons", async ({ page }) => {
+  await page.clock.install();
+  let title = "Short";
+  await open(page, (_, route) => route.fulfill(status(title)));
+  const next = page.getByRole("button", { name: "next" });
+  await expect(page.locator("#np")).toContainText("Short");
+  const before = await next.boundingBox();
+  title = "A long title of a podcast episode, with a guest and a second guest ".repeat(4);
+  await page.clock.runFor(4100);
+  await expect(page.locator("#np")).toContainText("second guest");
+  expect(await next.boundingBox()).toEqual(before);
+  await expect(page.locator("#np")).toContainText("Playing · mpv");
+});
+
 test("a refused press says why and is not shown as a lost connection", async ({ page }) => {
   await page.clock.install();
   await open(page, (path, route) =>
