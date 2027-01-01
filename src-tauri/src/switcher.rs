@@ -2262,10 +2262,31 @@ pub(crate) fn app_is_starting(id: Option<&str>) -> bool {
 
 /// Is `app`, which has no window, still on its way to one? Not if it had one already and closed to
 /// the tray, or started there: starting it again is how its window opens. A browser has no tray.
+/// From a slow disk a big program needs longer than `APP_STARTING`, and then it is busy; one that
+/// sits in the tray is not.
 /// (A game's launcher may show a window before the game does, so games do not ask this.)
 fn is_slow_start(app: &crate::watchdog::LiveApp) -> bool {
     !app.had_window
-        && (web_tile(None, "", &app.exec).is_some() || crate::watchdog::younger_than(app.starttime, crate::watchdog::APP_STARTING))
+        && (web_tile(None, "", &app.exec).is_some()
+            || crate::watchdog::younger_than(app.starttime, crate::watchdog::APP_STARTING)
+            || is_working(app.group))
+}
+
+/// Do the processes of `group` compute (a tenth of a core or more) or wait for a disk? Takes up to 0.3 s.
+fn is_working(group: u32) -> bool {
+    let look = || group_members(group).iter().filter_map(|&(pid, _)| {
+        let stat = crate::proc::read_proc(pid, "stat")?;
+        let mut rest = stat.rsplit_once(')')?.1.split_whitespace();
+        let on_disk = rest.next()? == "D";
+        // Its own time and that of the commands it ran: fields 14 to 17.
+        Some((on_disk, rest.skip(10).take(4).filter_map(|t| t.parse::<u64>().ok()).sum::<u64>()))
+    }).fold((false, 0), |(any, sum), (disk, ticks)| (any | disk, sum + ticks));
+    let (on_disk, before) = look();
+    on_disk || (0..5).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        let (on_disk, ticks) = look();
+        on_disk || ticks >= before + 3
+    })
 }
 
 /// The launch of the same tile as launch id `id` that was started a moment ago and has no window.
@@ -3163,7 +3184,17 @@ mod tests {
         let half_a_minute_ago = ((up - 30.0).max(0.0) * unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as f64) as u64;
         let slow = super::is_slow_start;
         assert!(slow(&app("notes#1", now)));
-        assert!(!slow(&app("notes#1", half_a_minute_ago)), "it started in the tray");
+        let run = |script: &str| {
+            use std::os::unix::process::CommandExt;
+            let group = std::process::Command::new("sh").args(["-c", script]).process_group(0).spawn().unwrap().id();
+            std::thread::sleep(Duration::from_millis(200)); // its own start is work too
+            (KillGroup(group), crate::watchdog::LiveApp { group, ..app("notes#1", half_a_minute_ago) })
+        };
+        let (_end, in_tray) = run("exec sleep 30");
+        assert!(!slow(&in_tray), "it started in the tray");
+        let (_end, loading) = run("while :; do :; done");
+        assert!(slow(&loading), "a big program on a slow machine");
+        assert!(!slow(&crate::watchdog::LiveApp { had_window: true, ..loading }), "busy in the tray");
         assert!(slow(&crate::watchdog::LiveApp { exec: argv(&["brave", "--app=https://a.b"]), ..app("page#1", half_a_minute_ago) }), "a browser has no tray");
         assert!(!slow(&crate::watchdog::LiveApp { had_window: true, ..app("notes#1", now) }), "it closed to the tray");
     }
