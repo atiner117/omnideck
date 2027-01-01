@@ -12,6 +12,15 @@ export function mintLaunchId(base: string): string {
   return `${base}#${++seq}`;
 }
 
+/** Ids that are in use already. The page is loaded again when its process has died, and counted from
+ * 1 again while the apps of before were still open: the exit of one then took another's card. */
+export function noteLaunchIds(ids: string[]): void {
+  for (const id of ids) {
+    const n = Number(id.split("#")[1]);
+    if (n > seq) seq = n;
+  }
+}
+
 /** The base (tile) id a launch id was minted from — the favorites/recents/icon lookup key. */
 export function baseId(launchId: string): string {
   return launchId.split("#")[0];

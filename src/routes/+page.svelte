@@ -32,6 +32,8 @@
   import { initSfx, blip, sfxMove, sfxEnter } from "$lib/sfx";
   import OverscanCalibration from "$lib/components/OverscanCalibration.svelte";
   import { ambientApply, ambientStop } from "$lib/ambient";
+  import { noteLaunchIds } from "$lib/launchId";
+  import { stillOpen } from "$lib/npActions";
   import { OSK_ROWS, OSK_FLAT, OSK_COLS } from "$lib/osk";
   import { drawKeyboard } from "$lib/keyboardPicture";
   import { splitArgv } from "$lib/argv";
@@ -860,6 +862,13 @@
     }
     later(() => (status = ""), 3500);
   }
+  /** The page can start while apps are open: it is loaded again when its process has died. */
+  async function showWhatIsOpen() {
+    const live = await api.deckList().catch(() => []);
+    noteLaunchIds(live.flatMap((a) => a.id ?? []));
+    const open = stillOpen(live, (id) => { const a = apps.find((x) => x.id === id); return a && { category: catOf(a) }; });
+    nowList = [...nowList, ...open.filter((c) => !exitedEarly.delete(c.id) && !nowList.some((x) => x.id === c.id))];
+  }
   function recordRecentApp(id: string) {
     recentApps = [id, ...recentApps.filter((x) => x !== id)].slice(0, 20);
     api.addRecentApp(id).catch((e) => reportError("Couldn't save recents", e));
@@ -1484,6 +1493,7 @@
       setBootError("config", `Couldn't load settings: ${e}`);
       return; // no cfg — don't load the library into a half-initialized state
     }
+    void showWhatIsOpen();
     await loadLibrary();
   }
   async function loadLibrary() {
