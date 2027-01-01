@@ -107,6 +107,42 @@ const CHROMIUM: [&str; 9] = ["brave", "brave-browser", "chromium", "chromium-bro
 
 pub fn is_chromium(program: &str) -> bool { CHROMIUM.contains(&program) }
 
+/// With this, a page that starts to play pauses the one that plays. To the system a browser is one
+/// player, whatever its pages do, so mpris.rs (one at a time) cannot do it.
+const ONE_PAGE_PLAYS: &str = "AudioFocusEnforcement";
+
+/// The argument that turns this on for the command `cmd` with `args`, None if that is no such browser.
+/// Only the last `--enable-features` counts, so ours repeats the list that it replaces: the one in
+/// `args`, or else in the file of flags that the start script of the package puts before them.
+pub fn one_page_plays(cmd: &str, args: &[String]) -> Option<String> {
+    let program = cmd.rsplit('/').next().filter(|p| is_chromium(p))?;
+    let (system, user) = flags_files(program);
+    let read = |p: std::path::PathBuf| std::fs::read_to_string(p).unwrap_or_default();
+    let file = system.map(|p| read(p.into())).unwrap_or_default() + "\n" + &crate::config::config_base().map(|b| read(b.join(user))).unwrap_or_default();
+    with_one_page_plays(&file, args)
+}
+
+/// Where Arch's and the AUR's packages look for flags.
+fn flags_files(program: &str) -> (Option<&'static str>, &'static str) {
+    match program {
+        "chromium" | "chromium-browser" => (Some("/etc/chromium-flags.conf"), "chromium-flags.conf"),
+        "google-chrome" | "google-chrome-stable" => (None, "chrome-flags.conf"),
+        "vivaldi" | "vivaldi-stable" => (None, "vivaldi-stable.conf"),
+        "microsoft-edge" => (None, "microsoft-edge-stable-flags.conf"),
+        _ => (None, "brave-flags.conf"),
+    }
+}
+
+fn with_one_page_plays(file: &str, args: &[String]) -> Option<String> {
+    if args.iter().any(|a| a == "--") { return None; } // everything behind it is an address
+    let list = |flag: &str| flag.trim_matches(['"', '\'']).strip_prefix("--enable-features=").map(|l| l.trim_matches(['"', '\'']).to_string());
+    let in_file = || file.lines().filter(|l| !l.trim_start().starts_with('#')).flat_map(str::split_whitespace).filter_map(list).next_back();
+    let mut features = args.iter().filter_map(|a| list(a)).next_back().or_else(in_file).unwrap_or_default();
+    if features.split(',').any(|f| f == ONE_PAGE_PLAYS) { return None; }
+    if !features.is_empty() { features.push(','); }
+    Some(format!("--enable-features={features}{ONE_PAGE_PLAYS}"))
+}
+
 /// What to call a window of `program`: "Brave", "Google Chrome".
 pub fn browser_name(program: &str) -> String {
     program.trim_end_matches("-stable").trim_end_matches("-browser").split('-')
@@ -343,5 +379,26 @@ category = "games"
         assert_eq!(restored.art_icon, app.art_icon);
         assert_eq!(restored.art_box, app.art_box);
         assert_eq!(restored.art_hero, app.art_hero);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only the last `--enable-features` counts: ours must not switch off what the user has on.
+    #[test]
+    fn one_page_plays_keeps_the_users_own_features() {
+        let with = |file: &str, args: &[&str]| with_one_page_plays(file, &args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+        let app = "--app=https://a.b";
+        assert_eq!(with("", &[app]).as_deref(), Some("--enable-features=AudioFocusEnforcement"));
+        let file = "# mine\n--ozone-platform=x11\n#--enable-features=Off\n--enable-features=A,B<C\n";
+        assert_eq!(with(file, &[app]).as_deref(), Some("--enable-features=A,B<C,AudioFocusEnforcement"));
+        assert_eq!(with("--x --enable-features=\"A\" '--enable-features=B'", &[app]).as_deref(), Some("--enable-features=B,AudioFocusEnforcement"));
+        assert_eq!(with(file, &["--enable-features=D"]).as_deref(), Some("--enable-features=D,AudioFocusEnforcement"), "the tile's list replaces the file's today");
+        assert_eq!(with("--enable-features=A,AudioFocusEnforcement", &[app]), None);
+        assert_eq!(with("", &["--", "https://a.b"]), None);
+        assert_eq!(one_page_plays("/usr/bin/gamescope", &[]), None);
+        assert_eq!(one_page_plays("firefox", &[]), None);
     }
 }
