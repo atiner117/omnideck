@@ -348,6 +348,7 @@ scenario("fallback swaps the chain to the CPU script; seeks never restart the GP
   W.msgs["omnideck-interp"]("ai"); advance(2)
   check(chain() == "interpolate-basic", "after mvtools status the chain is basic, got " .. chain())
   check(state().reason:find("AI unavailable", 1, true) ~= nil, "reason recorded: " .. tostring(state().reason))
+  check((W.steps or ""):find("vf remove @omniinterp; no-osd seek 0 relative+exact", 1, true) ~= nil, "out and on in one step: " .. tostring(W.steps))
   local inits = W.inits
   for _ = 1, 3 do user_seek(30); advance(2) end
   check(W.inits == inits, ("rife re-ran after a seek in fallback: %d -> %d"):format(inits, W.inits))

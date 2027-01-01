@@ -165,21 +165,11 @@ end
 
 local function osd(msg, secs) mp.osd_message(msg, secs or 1.6) end
 local function mark_rate() rate_mark = mp.get_time() end
--- A filter holds 2 to 3 s of pictures, and they are lost with it: after a removal the sound went on, and
--- the picture stood still for 3 to 6 s until it had caught up (measured). So mpv goes to where it is then,
--- and reads those pictures again.
-local lost = false
--- Remove a labeled vf entry only when it is present (a failed filter may already be gone).
-local function remove(label)
-  if label == "omniinterp" then remove("omnirate") end
-  for _, vf in ipairs(mp.get_property_native("vf", {})) do
-    if vf.label == label then mark_rate(); lost = true; mp.commandv("vf", "remove", "@" .. label); return end
-  end
-end
-
--- All filters out, and `go` in the same step: a command for mpv, or else to where the film is now. Two
--- steps were one too many: a picture that mpv took in between is 3 s ahead, and with hardware decoding
--- it stayed for these 3 s before anything else happened (about one time in three). True if it goes there.
+-- All filters out, and `go` in the same step: a command for mpv, or else to where the film is now. True if
+-- it goes there. A filter holds 2 to 3 s of pictures, and they are lost with it: the sound went on, and the
+-- picture stood still for 3 to 6 s until it had caught up (measured). So mpv reads those pictures again.
+-- Two steps were one too many: a picture that mpv took in between is 3 s ahead, and it stayed for these 3 s
+-- before anything else happened, with hardware decoding one time in three. mpv answered nobody meanwhile.
 local function take_out(go)
   local steps = {}
   for _, vf in ipairs(mp.get_property_native("vf", {})) do
@@ -187,9 +177,10 @@ local function take_out(go)
       steps[#steps + 1] = "no-osd vf remove @" .. vf.label
     end
   end
-  if #steps > 0 then mark_rate(); lost = true end
-  if not go and lost and mp.get_property_bool("seekable") then go = "no-osd seek 0 relative+exact" end
-  lost = false
+  if #steps > 0 then
+    mark_rate()
+    if not go and mp.get_property_bool("seekable") then go = "no-osd seek 0 relative+exact" end
+  end
   if go then steps[#steps + 1] = go end
   if #steps > 0 then mp.command(table.concat(steps, "; ")) end
   return go ~= nil
@@ -467,12 +458,13 @@ local rebuild_vf
 -- A failed filter is being replaced. Its own error lines may still be queued for us, and its
 -- replacement's errors must not be lost with them. mpv delivers the log in order and removing the
 -- filter waits for its last frame, so a line of our own written in between separates the two exactly.
-local function remove_failed(label, reason)
-  remove(label)
+local function remove_failed(reason)   -- for rebuild_vf: true if mpv reads the pictures again
+  local goes = take_out()
   swap_count = swap_count + 1
   swap_marker = string.format("filter replaced #%d", swap_count)
   swap_marker_until = mp.get_time() + 1.0   -- in case the line is dropped (log buffer overflow)
   mp.msg.warn(swap_marker .. ": " .. reason)
+  return goes
 end
 -- ai stops running for this file: `to` is SMOOTH (interpolate-basic.vpy) or OFF (no entry). The
 -- selection stays ai; the next file tries ai again.
@@ -487,8 +479,7 @@ local function fall_back(to, reason, msg)
   last_reason = reason
   xid_since = nil   -- the next AI run polls from its own start, not from this fault's Xid line
   set_eff(to)
-  remove_failed("omniinterp", reason)
-  rebuild_vf("fallback")
+  rebuild_vf("fallback", remove_failed(reason))
   osd(msg .. scale_warning(), 4)
 end
 
@@ -598,8 +589,8 @@ local function append_interp(ctx)
   append_interp_entry(RIFE_VPY, ud)
 end
 
-function rebuild_vf(ctx)
-  local goes = take_out()
+function rebuild_vf(ctx, goes)   -- goes: they are out already, see remove_failed
+  if goes == nil then goes = take_out() end
   mark_rate()
   -- The new ones come when the film is there. mpv reads from the last keyframe on, and in the chain already
   -- they had to work through all of that: the picture stood still for up to 10 s, by the distance (measured).
@@ -945,8 +936,7 @@ mp.register_event("log-message", function(e)
   if denoise and not gpu and INTERP[eff].file then
     recovering = true
     denoise = false
-    remove_failed("omnidn", "denoise dropped")
-    rebuild_vf("step")
+    rebuild_vf("step", remove_failed("denoise dropped"))
     osd("Denoise failed -> off. Check the player log.", 4)
     recovering = false
     return
