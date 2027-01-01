@@ -862,8 +862,9 @@ All notable changes to OmniDeck are documented here. Format follows
   check, so it needs `vapoursynth-plugin-mvtools`, and says so at the start if that is missing.
 
 ### Security
-- `zbus` 5.16 → 6.10 for RUSTSEC-2026-0724 and RUSTSEC-2026-0740: one message could cut Now Playing off from
-  D-Bus or use up its memory. zbus 6 needs Rust 1.89 or newer to build.
+- `zbus` 5.16 → 6.12 for RUSTSEC-2026-0724, RUSTSEC-2026-0740 and RUSTSEC-2026-0752: one message could cut Now
+  Playing off from D-Bus or use up its memory (the third concerns D-Bus services, which OmniDeck is not).
+  zbus 6 needs Rust 1.89 or newer to build.
 - **The Jellyfin token is no longer on mpv's command line**, where every process list and pasted
   diagnostics showed it. mpv reads it from an owner-only file in the runtime directory.
 - **The SteamGridDB key no longer reaches the webview**: `get_config` masks it like the
