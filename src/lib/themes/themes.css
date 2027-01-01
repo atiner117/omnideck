@@ -27,7 +27,7 @@
   --border: #263450;
   --text-muted: #9fb0c8;
   --text-soft: #cdd7e6;
-  --text-label: #6b7790;
+  --text-label: #78839a;
   --text-dim: #7e8aa0;
   --danger: #e0503f;
 }
@@ -41,7 +41,7 @@
   --text-muted: #5b6b82;
   --text-soft: #2a3547;
   --text-label: #55637a;
-  --text-dim: #6d7b91;
+  --text-dim: #616d81;
   --danger: #b3271a;
 }
 
@@ -66,7 +66,7 @@
   --border: #1f5c36;
   --text-muted: #55b374;
   --text-soft: #8ce6a8;
-  --text-label: #3f8f5b;
+  --text-label: #4e9868;
   --text-dim: #4aa066;
   --danger: #ff6b5b;
 }
@@ -100,7 +100,7 @@
   --border: #3d5875;
   --text-muted: #8fa3b8;
   --text-soft: #dce1e8;
-  --text-label: #708499;
+  --text-label: #8a9aab;
   --text-dim: #7d90a5;
   --danger: #d1493a;
 }
@@ -187,6 +187,13 @@
 }
 :root[data-theme="light"] .prefs .csearch {
   color: var(--text-muted);
+}
+/* Text in the accent colour is light blue on white in Light: the typed query, the special
+   on-screen keys and the layout picker's current choice take the darkened accent (FE-25). */
+:root[data-theme="light"] .prefs .csearch.active,
+:root[data-theme="light"] .prefs .oskkey.special,
+:root[data-theme="light"] .lpcur {
+  color: var(--shine);
 }
 :root[data-theme="light"] .prefs .oskkey {
   color: var(--text-soft);

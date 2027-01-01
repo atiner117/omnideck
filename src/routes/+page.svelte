@@ -885,6 +885,7 @@
   }
   function appSource(a: App): string {
     const e = a.exec;
+    if (a.id === MEDIA_TILE.id) return "Your media server"; // opens here, it has no command
     if (e[0] === "flatpak") return "Flatpak · " + (e[2] ?? "");
     if (e[0] === "BROWSER") { const u = webUrl(a); return "Web app · " + (u ? (iconDomainText(u)) : "browser"); }
     return "Command · " + e.join(" ");
@@ -1775,8 +1776,8 @@
                   <span class="xsub">{settingValue(s)}{s.type === "num" || s.type === "text" ? "  (Enter)" : ""}</span>
                 {/if}
                 {#if s.key === "layout"}<LayoutPicker value={layout} onchange={setLayout} />{/if}
-                {#if s.key === "accent"}<span class="swatch" style="background:{accent}"></span><input class="cwheel" type="color" value={accent} oninput={onAccentColor} onclick={(e) => e.stopPropagation()} />{/if}
-                {#if s.key === "bgcolor"}<span class="swatch" style="background:{cfg?.settings?.background_color ?? '#05070b'}"></span><input class="cwheel" type="color" value={cfg?.settings?.background_color ?? '#05070b'} oninput={onBgColor} onclick={(e) => e.stopPropagation()} />{/if}
+                {#if s.key === "accent"}<span class="swatch" style="background:{accent}"></span><input class="cwheel" type="color" aria-label="Accent color" value={accent} oninput={onAccentColor} onclick={(e) => e.stopPropagation()} />{/if}
+                {#if s.key === "bgcolor"}<span class="swatch" style="background:{cfg?.settings?.background_color ?? '#05070b'}"></span><input class="cwheel" type="color" aria-label="Background color" value={cfg?.settings?.background_color ?? '#05070b'} oninput={onBgColor} onclick={(e) => e.stopPropagation()} />{/if}
               </span>
             </svelte:element>
             {/if}
@@ -2069,7 +2070,7 @@
     --border: #2c3a5c;        /* default hairline border */
     --text-muted: #9fb0c8;    /* secondary text */
     --text-soft: #cdd7e6;     /* soft light text */
-    --text-label: #6b7790;    /* uppercase captions / labels */
+    --text-label: #848ea3;    /* uppercase captions / labels; 4.5:1 on a focused row (FE-25) */
     --text-dim: #7e8aa0;      /* dim state text */
     --danger: #c0392b;        /* error / destructive */
   }

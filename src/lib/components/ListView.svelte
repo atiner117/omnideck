@@ -38,9 +38,12 @@
   function tileName(t: Tile) {
     return t.kind === "app" ? t.app.name : t.game.name;
   }
+  // One formatter for every row: toLocaleDateString builds a new one per call, and with a few
+  // thousand games that alone took most of a second each time the list was drawn (FE-14).
+  const played = new Intl.DateTimeFormat([], { year: "numeric", month: "short", day: "numeric" });
   function fmtPlayed(ts?: number): string {
     if (!ts) return "never played";
-    return new Date(ts * 1000).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
+    return played.format(new Date(ts * 1000));
   }
   // Compact "where this comes from" line (mirrors the info sheet's appSource).
   function appDetail(a: App): string {
