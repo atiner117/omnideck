@@ -1260,18 +1260,31 @@ pub(crate) fn close_steam_game(appid: &str) -> bool {
 }
 
 /// SIGTERM one Steam game's launch tree (see `close_steam_games`). Steam's wrapper is left to end by
-/// itself, as it does when the game has gone. A game that hangs can be deaf to the signal (SDL makes
-/// an event of it that nobody reads). Without the wrapper it had no card any more, and no second
-/// Close could end it.
+/// itself while the game has a window. A game that hangs can be deaf to the signal (SDL makes an
+/// event of it that nobody reads), and without the wrapper it had no card any more, so no second
+/// Close could end it. Once the window has gone there is no card either: a helper that hangs (Wine's
+/// services do at times) would keep the wrapper, and with it the game's tile, busy for good.
 fn end_steam_game(appid: &str) -> bool {
-    let mut tree = steam_app_process_tree(appid);
-    if tree.is_empty() {
-        return false;
+    let windowless = |appid: &str| steam_games().iter().find(|g| g.appid == appid)
+        .is_some_and(|g| crate::switcher::steam_game_shows(g) == Some(false));
+    let tree = steam_app_process_tree(appid);
+    let (ended, spared) = without_wrapper(tree, |pid| steam_game_of(pid).is_some(), windowless(appid));
+    if ended.is_empty() { return false; }
+    tracing::info!(appid, procs = ended.len(), "watchdog: ending the Steam game's process tree");
+    if let Some(run) = spared {
+        let appid = appid.to_string();
+        end_after_grace(move || proc_start_time(run.0) == Some(run.1), move || {
+            windowless(&appid) && signal_all(&steam_app_process_tree(&appid), libc::SIGTERM)
+        });
     }
-    let wrapper = |pid: u32| steam_game_of(pid).is_some();
-    if tree.iter().any(|&(pid, _)| !wrapper(pid)) { tree.retain(|&(pid, _)| !wrapper(pid)); }
-    tracing::info!(appid, procs = tree.len(), "watchdog: ending the Steam game's process tree");
-    signal_all(&tree, libc::SIGTERM)
+    signal_all(&ended, libc::SIGTERM)
+}
+
+/// What of a game's launch `tree` gets the signal, and the wrapper, if it is spared.
+#[allow(clippy::type_complexity)]
+fn without_wrapper(tree: Vec<(u32, u64)>, wrapper: impl Fn(u32) -> bool, windowless: bool) -> (Vec<(u32, u64)>, Option<(u32, u64)>) {
+    let (kept, rest): (Vec<_>, Vec<_>) = tree.iter().copied().partition(|&(pid, _)| wrapper(pid));
+    if windowless || rest.is_empty() { (tree, None) } else { (rest, kept.last().copied()) }
 }
 
 /// Exit watchdog for a Steam launch (M2): the `steam://` URI returns immediately, so we
@@ -1554,6 +1567,17 @@ mod tests {
         assert!(wait_for(|| proc_start_time(kid) != Some(kid_start)), "the forked sleep survived SIGTERM");
         // The launch tree is gone: a second close is a no-op, not a blind kill.
         assert!(!close_steam_games());
+    }
+
+    /// A Windows game has ended, and a helper of Wine hangs below Steam's wrapper: no window and no
+    /// card, so nobody could close it a second time, and its tile stayed dead.
+    #[test]
+    fn steams_wrapper_is_spared_only_while_its_game_has_a_window() {
+        let tree = vec![(30, 3), (20, 2), (10, 1)]; // deepest first, 10 is the wrapper
+        let end = |tree: &[(u32, u64)], windowless| super::without_wrapper(tree.to_vec(), |pid| pid == 10, windowless);
+        assert_eq!(end(&tree, false), (vec![(30, 3), (20, 2)], Some((10, 1))));
+        assert_eq!(end(&tree, true), (tree.clone(), None));
+        assert_eq!(end(&tree[2..], false), (vec![(10, 1)], None), "only the wrapper is left");
     }
 
     /// A game that hangs and is deaf to SIGTERM keeps its card, and the second Close ends it.

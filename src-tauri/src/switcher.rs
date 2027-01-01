@@ -1148,6 +1148,13 @@ fn steam_game_window(conn: &RustConnection, root: Window, game: &SteamGame) -> O
     by_focus.or_else(|| conn.query_tree(root).ok()?.reply().ok()?.children.into_iter().rev().find(|&w| is_the_games(w)))
 }
 
+/// Does this Steam game have a window, and so a card? None outside the session, or when X does not
+/// answer.
+pub(crate) fn steam_game_shows(game: &SteamGame) -> Option<bool> {
+    if !session_ok() { return None; }
+    with_x11(|conn, root| steam_game_window(conn, root, game).is_some())
+}
+
 fn is_game_window(pid: Option<u32>, appid: Option<u32>, game: &SteamGame, me: u32) -> bool {
     // 769: the Steam client. A `steam://` link inside a game can start it below the game.
     if pid == Some(me) || appid == Some(769) { return false; }
