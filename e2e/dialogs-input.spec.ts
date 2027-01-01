@@ -2,7 +2,7 @@
 // Each test failed on the code before its fix.
 import { expect, test, type Page } from "@playwright/test";
 import { emit, installTauriMock, unmockedCommands } from "./mock/tauri";
-import { defaultBackend, type Backend } from "./mock/fixtures";
+import { defaultBackend, PLAYING, type Backend } from "./mock/fixtures";
 
 async function boot(page: Page, overrides: Partial<Backend> = {}): Promise<void> {
   await installTauriMock(page, overrides);
@@ -101,12 +101,13 @@ test("Help opened over the media library is drawn on top of it (FE-17)", async (
   expect(["help", "Close help"]).toContain(atMiddle);
 });
 
-test("Shift+Tab out of the Power dialog cannot reach a tile, so Space launches nothing (XF-10)", async ({ page }) => {
-  await boot(page);
+test("Tab and Shift+Tab out of the Power dialog reach no tile and no card, so Space launches and closes nothing (XF-10)", async ({ page }) => {
+  await boot(page, { nowPlaying: [PLAYING], inSession: true });
+  await expect(page.locator(".nowplaying")).toHaveCount(1);
   await page.getByRole("button", { name: "Power menu" }).click();
   await expect(page.locator("#dlg-power")).toBeVisible();
-  for (let i = 0; i < 15; i++) {
-    await page.keyboard.press("Shift+Tab");
+  for (let i = 0; i < 30; i++) {
+    await page.keyboard.press(i < 15 ? "Shift+Tab" : "Tab");
     const outside = await page.evaluate(() => {
       const a = document.activeElement;
       return !!a && a !== document.body && !a.closest('[role="dialog"]') && !a.matches(".prefs-backdrop");

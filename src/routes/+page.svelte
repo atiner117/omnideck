@@ -2082,7 +2082,7 @@
       onpreview={(p) => (overscanPreview = p)} onconfirm={overscanDone} oncancel={() => overscanDone(null)} />
   {/if}
 
-  <NowPlaying cards={nowCards} {inSession} onerror={reportError}
+  <NowPlaying cards={nowCards} {inSession} inert={covered} onerror={reportError}
     ondismiss={(id) => (nowList = nowList.filter((x) => x.id !== id))} />
 
   {#if status || launchNote}<div class="toast">{status || launchNote}</div>{/if}
