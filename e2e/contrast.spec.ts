@@ -66,7 +66,7 @@ for (const theme of ["omnidark", "oled", "light", "high-contrast", "crt", "deck"
     await page.keyboard.press("Escape");
     await page.keyboard.press("p");
     await expect(page.locator(".xitem.focused")).toBeVisible();
-    low.push(...(await lowContrast(page, ".xitem.focused, .xshead")).map((l) => `settings ${l}`));
+    for (const part of [".xitem.focused", ".xshead"]) low.push(...(await lowContrast(page, part)).map((l) => `settings ${l}`));
     expect(low).toEqual([]);
   });
 }
