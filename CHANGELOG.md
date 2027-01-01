@@ -621,6 +621,13 @@ All notable changes to OmniDeck are documented here. Format follows
 - **The background music no longer freezes the page** when the sound service (PipeWire) ends or hangs just
   after an app was opened.
 - Reading Lutris' library with little room in `/tmp` no longer fills the rest of it with pieces of the copy.
+- **A film stands still when PS is pressed on a window of Steam's** (a survey, news, a sign-in) that came up
+  over it. It played on behind Home, and an app was not paused.
+- **When memory runs out, an app ends and not the whole session.** Everything in it was equally likely to be
+  ended, Xwayland too, and then the menu and all other apps were gone with it.
+- **The cards of open apps are back on Home** after the menu's own page had crashed and was loaded again.
+- Restoring a backup over a settings file that does not parse keeps the PIN and the pairings in it, and a
+  `nan` in that file counts as not set.
 - **Home comes back when its page crashes or hangs**: WebKit draws the page in a process of its
   own. When that died, Home kept its last picture and nothing worked any more, Guide neither: who
   was in an app stayed there until the session was restarted. The page is loaded again now, at
