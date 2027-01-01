@@ -656,6 +656,9 @@ All notable changes to OmniDeck are documented here. Format follows
 - **A video with very few pictures per second no longer ends the player** when interpolation is
   switched on for it on a fast display.
 - **A media library that fails to open says why**, not just "Media library".
+- **Two controllers that wake up or go to sleep together both work afterwards.** The library that reads them
+  noticed only one of them, and from then on every change one too late: a controller that came back did nothing
+  until another one came or went. The same when Steam added or removed its virtual ones at once.
 - **Media library browsing keeps your place**: Back returns to the row you opened (it went to the
   top), a folder that answers late no longer pulls you back into it after Back or reopens over a
   library opened again, a list read while a film was being marked watched no longer brings back

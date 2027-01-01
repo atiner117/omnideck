@@ -30,6 +30,7 @@ mod gamepad;
 mod gpu;
 mod heroic;
 mod hotkey;
+mod hotplug;
 mod http;
 mod icons;
 mod keyboard;
