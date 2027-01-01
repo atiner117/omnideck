@@ -449,20 +449,6 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
-- **An app or web page that takes long to come up opens once,** also when its tile is pressed again meanwhile.
-  Each press after the first 1.5 seconds started one more copy, or one more browser window of the same page.
-- **Apps whose program name has long non-English words** can be paused and closed from the overview.
-  Linux cuts the name after 15 bytes, and OmniDeck could not read one that was cut inside a letter.
-- **A hanging helper behind a wrapper script** (a custom `mpv` or `pactl` on PATH) can no longer hold up
-  playback or the PS button past the time limit; it is ended together with the script.
-- Starting a Steam game or opening its properties no longer leaves a dead process entry behind.
-- A `flatpak` that hangs no longer leaves a blank screen at the start.
-- **Media server trouble in plain words**: the message showed the whole request address instead
-  of a reason ("can't connect", "no answer in time", the HTTP status). The address is in the log.
-  A film that the player cannot open now says so; before, Home came back without a word.
-- **An app that fails right at its start** now says so ("Heroic stopped right after its start").
-  Before, nothing at all happened on the screen, as if the press had not counted. The same for a
-  Lutris or Heroic game that its launcher cannot start, for example because its files are gone.
 - **A player frozen with its app no longer plays on** (`mpris.rs`): a hidden app without sound is
   stopped (SIGSTOP), so its player sends nothing more. If its last word was "Playing", the Now
   Playing card kept playing on Home, its bars kept moving, and the screensaver never came. A
@@ -496,6 +482,20 @@ All notable changes to OmniDeck are documented here. Format follows
 - **Each song is on the card of its own app.** With two music or video apps open, both cards showed the song
   of the one that played, and so did an app's card for a player that OmniDeck had not opened. The buttons of a
   card reach its own player, also after another one has started.
+- **An app or web page that takes long to come up opens once,** also when its tile is pressed again meanwhile.
+  Each press after the first 1.5 seconds started one more copy, or one more browser window of the same page.
+- **Apps whose program name has long non-English words** can be paused and closed from the overview.
+  Linux cuts the name after 15 bytes, and OmniDeck could not read one that was cut inside a letter.
+- **A hanging helper behind a wrapper script** (a custom `mpv` or `pactl` on PATH) can no longer hold up
+  playback or the PS button past the time limit; it is ended together with the script.
+- Starting a Steam game or opening its properties no longer leaves a dead process entry behind.
+- A `flatpak` that hangs no longer leaves a blank screen at the start.
+- **Media server trouble in plain words**: the message showed the whole request address instead
+  of a reason ("can't connect", "no answer in time", the HTTP status). The address is in the log.
+  A film that the player cannot open now says so; before, Home came back without a word.
+- **An app that fails right at its start** now says so ("Heroic stopped right after its start").
+  Before, nothing at all happened on the screen, as if the press had not counted. The same for a
+  Lutris or Heroic game that its launcher cannot start, for example because its files are gone.
 - **The buttons of the phone remote stay where they are** when the next song has a long title.
 - **Closing a game from the couch.** In the overview, Down selects the Close under a card and the
   bottom button presses it. It is part of the card and names its app ("Close ELDEN RING"), and turns
