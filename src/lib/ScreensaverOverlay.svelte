@@ -139,6 +139,13 @@
     wakingPress = stage !== "off";
     onWindowPointer();
   }
+  // The press itself too: it puts the focus on the button under it, and in the overview the focus
+  // selects. A click that woke the screen over "Close" left Close selected.
+  function onWindowMouseDown(e: MouseEvent) {
+    if (!wakingPress) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
   function onWindowClick(e: MouseEvent) {
     if (!wakingPress) return;
     wakingPress = false;
@@ -195,6 +202,7 @@
     window.addEventListener("focus", wake);
     window.addEventListener("keydown", onWindowKey, true);
     window.addEventListener("pointerdown", onWindowPress, true);
+    window.addEventListener("mousedown", onWindowMouseDown, true);
     window.addEventListener("click", onWindowClick, true);
     window.addEventListener("pointermove", onWindowPointer, true);
     window.addEventListener("wheel", onWindowWheel, true);
@@ -207,6 +215,7 @@
       window.removeEventListener("focus", wake);
       window.removeEventListener("keydown", onWindowKey, true);
       window.removeEventListener("pointerdown", onWindowPress, true);
+      window.removeEventListener("mousedown", onWindowMouseDown, true);
       window.removeEventListener("click", onWindowClick, true);
       window.removeEventListener("pointermove", onWindowPointer, true);
       window.removeEventListener("wheel", onWindowWheel, true);

@@ -548,3 +548,26 @@ test("down on an empty search, then typing, still picks a game; the picked row i
   await expect(picked).toContainText("Search the web");
   await expect(picked).toBeInViewport();
 });
+
+test("a click that wakes the screen over an app's Close in the overview does not select Close", async ({ page }) => {
+  await page.clock.install();
+  const { config } = defaultBackend();
+  Object.assign(config.screensaver, { enabled: true, idle_dim_secs: 1, ken_burns_secs: 2, blank_secs: 3 });
+  await boot(page, { config, liveApps: LIVE_APPS, inSession: true });
+  const saver = page.getByTestId("screensaver");
+  await emit(page, "guide-hold", null);
+  const close = page.locator('[data-deck-close="1"]');
+  await expect(close).toBeVisible();
+  const box = (await close.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.keyboard.press("ArrowUp"); // back to Open
+  await expect(close).not.toHaveClass(/sel/);
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 5000));
+  await page.clock.runFor(4000);
+  await expect(saver).toHaveCount(1);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(saver).toHaveCount(0);
+  await page.clock.runFor(200);
+  await expect(close).not.toHaveClass(/sel/);
+});
