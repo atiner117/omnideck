@@ -76,7 +76,7 @@
           </span>
         {/if}
         {#if hasArt}
-          <span class="gname">{tileName(t)}{#if favSet.has(t.id)} <Icon name="star" />{/if}</span>
+          <span class="gname"><span class="gtext">{tileName(t)}</span>{#if favSet.has(t.id)}<Icon name="star" />{/if}</span>
         {:else if favSet.has(t.id)}
           <span class="gfav"><Icon name="star" /></span>
         {/if}
@@ -160,6 +160,7 @@
     word-break: break-word;
   }
   .compact .gfname { font-size: calc(max(9px, min(1.11vh, .625vw)) * var(--scale, 1.6) / 1.6); -webkit-line-clamp: 2; line-clamp: 2; }
+  .gtext { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } /* only the name is cut, not the star */
   /* name strip over art: visible on focus/hover only, so the grid stays clean */
   .gname {
     position: absolute; left: 0; right: 0; bottom: 0;
@@ -167,7 +168,7 @@
     background: linear-gradient(transparent, #000d);
     color: #fff; font-weight: 700; text-align: left;
     font-size: clamp(12px, 1.1vw, 16px);
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    display: flex; align-items: baseline; gap: .3em;
     opacity: 0; transition: opacity 0.12s;
   }
   .compact .gname { font-size: clamp(10px, 0.9vw, 13px); padding: 12px 6px 5px; }

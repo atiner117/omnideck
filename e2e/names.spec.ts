@@ -2,6 +2,7 @@
 // colour pickers in Settings.
 import { expect, test } from "@playwright/test";
 import { installTauriMock, unmockedCommands } from "./mock/tauri";
+import { defaultBackend } from "./mock/fixtures";
 
 test.afterEach(async ({ page }) => {
   expect(await unmockedCommands(page)).toEqual([]);
@@ -29,4 +30,28 @@ test("the information sheet of the Media Library says where it comes from", asyn
   await page.keyboard.press("i");
   await expect(page.getByRole("dialog")).toContainText("Your media server");
   await expect(page.getByRole("dialog")).not.toContainText("Command");
+});
+
+const PICTURE = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+test("the star of a favourite with a long name is in view, in List and in Grid", async ({ page }) => {
+  for (const layout of ["list", "grid"] as const) {
+    const be = defaultBackend();
+    be.config.appearance.layout = layout;
+    const game = be.library.games[0];
+    game.art_box = "/art/box.png"; // in Grid only a tile with a picture has its star in the line of the name
+    game.name = "The Extraordinarily Long Adventures of Somebody Whose Name Never Ends, Collector's Edition, Part Two: The Return of the Very Long Name";
+    be.config.favorites = [game.id];
+    await installTauriMock(page, be);
+    await page.route(/omnideck/, (r) => (/box\.png/.test(decodeURIComponent(r.request().url())) ? r.fulfill({ contentType: "image/png", body: PICTURE }) : r.fallback()));
+    await page.goto("/");
+    const tile = page.locator(layout === "list" ? ".lrow" : ".gtile", { hasText: "Extraordinarily" }).first();
+    await expect(tile).toBeVisible();
+    await tile.hover();
+    const seen = await tile.evaluate((t) => {
+      const star = t.querySelector(".lfav, .gname svg, .gfav")!.getBoundingClientRect(), box = t.getBoundingClientRect();
+      const line = t.querySelector(".lname, .gname")!.getBoundingClientRect();
+      return star.width > 0 && star.right <= Math.min(box.right, line.right) + 1;
+    });
+    expect(seen, layout).toBe(true);
+  }
 });

@@ -81,7 +81,7 @@
         {/if}
       </span>
       <span class="lmain">
-        <span class="lname">{tileName(t)}{#if favSet.has(t.id)}<span class="lfav" aria-label="Favorite" role="img"><Icon name="star" /></span>{/if}</span>
+        <span class="lname"><span class="ltext">{tileName(t)}</span>{#if favSet.has(t.id)}<span class="lfav" aria-label="Favorite" role="img"><Icon name="star" /></span>{/if}</span>
         <span class="ldetail">{detail(t)}</span>
       </span>
       {#if t.kind === "game"}
@@ -148,10 +148,12 @@
   .lmain { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
   .lname {
     font-size: calc(max(14px, min(1.85vh, 1.04vw)) * var(--scale, 1)); font-weight: 600;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    display: flex; align-items: baseline;
   }
+  /* Only the name is cut, or a long one takes the star of a favourite with it. */
+  .ltext { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .lrow.focused .lname { font-weight: 800; }
-  .lfav { font-size: 0.8em; margin-left: 8px; color: #ffd27d; }
+  .lfav { flex: 0 0 auto; font-size: 0.8em; margin-left: 8px; color: #ffd27d; }
   .ldetail {
     color: var(--text-muted, #8a96ab); font-size: calc(max(11px, min(1.3vh, .73vw)) * var(--scale, 1));
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
