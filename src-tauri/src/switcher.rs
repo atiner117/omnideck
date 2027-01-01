@@ -2149,7 +2149,7 @@ pub(crate) fn show_film(tile: &str) -> Option<String> {
     let transition = deliberate();
     let window = with_x11(|conn, root| app_windows(conn, root, film.group).first().copied()).flatten();
     let there = match window {
-        Some(win) => show_window_locked(film.group, win, transition.gen),
+        Some(win) => bring_back(film.group, win, transition.gen),
         None => crate::watchdog::just_started(film.starttime),
     };
     there.then_some(film.id).flatten()
