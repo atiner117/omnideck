@@ -10,7 +10,7 @@
 // Steam: parses Steam's VDF/ACF files (no Steam running required):
 //   <root>/steamapps/libraryfolders.vdf   -> the set of library paths + their appids
 //   <lib>/steamapps/appmanifest_<id>.acf   -> per-game name / installdir / StateFlags
-// "installed" = StateFlags & 4. Libraries on unmounted paths (e.g. /mnt/r2d2) are
+// "installed" = StateFlags & 4. Libraries on unmounted paths (e.g. /mnt/games) are
 // reported as unavailable and their games are skipped rather than shown as launchable.
 //
 // Art uses the new per-appid hashed-dir layout:
