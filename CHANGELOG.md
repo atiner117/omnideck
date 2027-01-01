@@ -7,6 +7,12 @@ All notable changes to OmniDeck are documented here. Format follows
 ## [Unreleased] — 0.2.0
 
 ### Added
+- **Streaming apps on the TV** (`tv.rs`, `[tv]`, Settings → Launchers → *Streaming apps open*): a Linux
+  browser gets 1080p at most, so Netflix, Disney+, Max, Hulu, Prime Video, Apple TV+, Peacock and
+  Paramount+ can open as the TV's own app instead. The controller is the TV's remote while it is
+  open, and Guide switches the TV back to OmniDeck. For Android TV and Google TV, through Home
+  Assistant; off until set up. If the TV does not open the app, the tile opens in the browser.
+  `omnideck tv` tests the setup.
 - **Button hints follow the controller in use**: a PlayStation pad shows ✕ ◯ □ △, an Xbox or
   Steam pad and any unknown one A B X Y, a Nintendo pad the letter printed at that position
   (bottom is B, right is A). The names of the shoulder and middle buttons follow too. Picking up

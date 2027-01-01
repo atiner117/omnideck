@@ -97,7 +97,7 @@ fn builder() -> reqwest::ClientBuilder {
         .timeout(Duration::from_secs(15))
 }
 
-/// The shared client for everything that is NOT the user's own media server.
+/// The shared client for everything that is NOT one of the user's own servers.
 ///
 /// Built once. This deliberately does **not** fall back to `Client::default()`: that client
 /// carries neither the timeouts above nor the SSRF redirect policy below, so a silent fallback
@@ -158,6 +158,16 @@ impl std::fmt::Display for ServerError {
     }
 }
 
+/// The client for the user's own servers, which a login goes to: a redirect comes back as the answer.
+pub fn no_redirects() -> &'static reqwest::Client {
+    SERVER_CLIENT.get_or_init(|| {
+        builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("HTTP client build failed (TLS backend init)")
+    })
+}
+
 /// Send a request, login included, to the media server the user configured.
 ///
 /// Not `client()`: that one refuses redirects to private addresses, which is right for a tile's
@@ -187,12 +197,7 @@ pub async fn server_send_body(
     headers: HeaderMap,
     body: Option<Vec<u8>>,
 ) -> Result<reqwest::Response, ServerError> {
-    let client = SERVER_CLIENT.get_or_init(|| {
-        builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .expect("HTTP client build failed (TLS backend init)")
-    });
+    let client = no_redirects();
     let mut url = url.to_string();
     for _ in 0..5 {
         let mut req = client.request(method.clone(), &url).headers(headers.clone()).header(AUTHORIZATION, auth);

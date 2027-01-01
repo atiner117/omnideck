@@ -63,11 +63,28 @@ pub fn notify_activity() {
     EXTERNAL_ACTIVITY.store(true, Ordering::Relaxed);
 }
 
+/// The Guide button, from a pad, the keyboard or the test hook: back from the TV's own app if it
+/// shows one of ours, otherwise Home / last app.
+pub fn guide_tap(handle: &tauri::AppHandle) {
+    if !crate::tv::come_back() {
+        let _ = handle.emit("guide-tap", ());
+    }
+}
+
+/// Guide held: the overview, which is on our picture.
+pub fn guide_hold(handle: &tauri::AppHandle) {
+    crate::tv::come_back();
+    let _ = handle.emit("guide-hold", ());
+}
+
 /// Synthetic pad input (the phone remote, remote.rs): emit the same `gamepad-event`
 /// press/release pair a physical button produces — `code` uses gilrs debug names
 /// ("DPadUp", "South", …) so the webview's existing input handling can't tell the
 /// difference and no new frontend path is needed.
 pub fn emit_synthetic_button(handle: &tauri::AppHandle, code: &str) {
+    if crate::tv::press(code) {
+        return;
+    }
     // Remote presses bypass gilrs, so they'd never reset the screensaver's idle clock —
     // count them as external activity like DOM input.
     EXTERNAL_ACTIVITY.store(true, Ordering::Relaxed);
@@ -404,6 +421,8 @@ pub fn gamepad_loop(handle: tauri::AppHandle) {
         crate::navpad::NavPad::new()
     };
 
+    let mut tv_pad = crate::tv::TvPad::default();
+
     // Screensaver idle detection ([screensaver] in config.rs, roadmap Appendix C #1): a
     // single "idle" event after `idle_dim_secs` without user input, "active" on the next
     // input. The frontend owns the staged dim → Ken-Burns → blank presentation (and the
@@ -474,7 +493,7 @@ pub fn gamepad_loop(handle: tauri::AppHandle) {
                     saw_input = true;
                     if guide.release(&id) {
                         tracing::info!("guide: tap — Home / last app");
-                        let _ = handle.emit("guide-tap", ());
+                        self::guide_tap(&handle);
                     }
                     continue; // Guide is never forwarded to a launched app
                 }
@@ -488,6 +507,11 @@ pub fn gamepad_loop(handle: tauri::AppHandle) {
             // dashboard forwarding path would incorrectly report that gilrs never saw it.
             if let gilrs::EventType::AxisChanged(a, v, _) = &event {
                 tracing::debug!("axis {a:?} = {v:.2}");
+            }
+            // The TV shows its own app: the pad is its remote. No activity here, so the screensaver
+            // may start behind it.
+            if tv_pad.handle(&event) {
+                continue;
             }
             // App in front → the pad drives the app through the uinput bridge, and the
             // event is CONSUMED. The hidden dashboard's handler has no app-in-front gate,
@@ -561,11 +585,12 @@ pub fn gamepad_loop(handle: tauri::AppHandle) {
         // every subsequent release is a no-op.
         if guide.tick(Instant::now(), guide_hold) {
             tracing::info!("guide: hold — task overview");
-            let _ = handle.emit("guide-hold", ());
+            self::guide_hold(&handle);
         }
         // Bridge housekeeping each tick: arrow auto-repeat, right-stick pointer motion,
         // and releasing anything held if the app vanished mid-press.
         crate::keyboard::tick();
+        tv_pad.tick();
         if let Some(np) = navpad.as_mut() {
             np.tick();
         }

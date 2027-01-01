@@ -19,7 +19,7 @@ What OmniDeck guards against, where it does it, and what is left open. Looked up
 - **Programs are started without a shell**, as a list of arguments (`Command::new`), everywhere. After the
   browser token only an http(s) address may follow, so that an address cannot become an option
   (`is_safe_browser_arg`, `commands.rs`).
-- **Secrets** (media server login, SteamGridDB key, phone token, PIN hash) are in `config.toml` in plain text,
+- **Secrets** (media server login, SteamGridDB key, phone token, Home Assistant token, PIN hash) are in `config.toml` in plain text,
   readable by the owner only (0600, also if it was not before). They are masked before the config goes to the
   page (`for_ipc`), left out of a backup unless asked for, and not written to the log. mpv reads its login
   from an owner-only file, not from the command line.
@@ -33,6 +33,10 @@ What OmniDeck guards against, where it does it, and what is left open. Looked up
   (`Settings::normalize`): numbers are clamped, colours must be `#rrggbb`, the rest has to be a known word.
 - **Phone remote** (`remote.rs`): off by default. A random token of 32 bytes, compared in constant time; without
   it there is only a page without secrets. Limits for the size of a request, its time and the connections.
+- **The TV** (`tv.rs`): off by default. The Home Assistant token goes to the address in `[tv]` and follows no
+  redirect; errors on screen and in the log name neither. Home Assistant has no tokens with fewer rights than
+  the user's, so a user of its own without admin rights is the better one to make it with. With an `http://`
+  address, whoever can listen in on the home network can read it.
 - **Test control channel** (`testhook.rs`): in every build, but without `OMNIDECK_TEST_CONTROL` it does nothing.
 
 ## Open

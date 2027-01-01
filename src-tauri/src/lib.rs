@@ -8,6 +8,7 @@
 //   gpu        — NVIDIA/WebKitGTK env re-exec (session-specific workarounds)
 //   cli        — headless debug subcommands (probe/scan/config/gridart/catalog/media)
 //   mpris      — event-driven Now Playing over the session bus
+//   tv         — streaming apps on the TV itself, with the pad as its remote
 //   aside      — other windows stand aside while a Windows game comes back
 //   asset      — the omnideck:// protocol serving on-disk art
 //   apps, capability, config, http, icons, library, steamgriddb — domain modules
@@ -55,6 +56,7 @@ mod switcher;
 mod sync;
 mod testhook;
 mod tracks;
+mod tv;
 mod update;
 mod watchdog;
 mod webview;

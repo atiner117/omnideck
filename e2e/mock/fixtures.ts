@@ -299,6 +299,7 @@ export function defaultBackend(): Backend {
         locked_categories: [],
         check_updates: false,
         fetch_remote_icons: false,
+        streaming_on_tv: false,
         overscan_pct: 0,
       },
       appearance: { layout: "rail" },
@@ -319,6 +320,7 @@ export function defaultBackend(): Backend {
       screensaver: { enabled: true, idle_dim_secs: 60, ken_burns_secs: 180, blank_secs: 600, power_save: true },
       display: { vrr_games_only: true },
       remote: { enabled: false, port: 8777, token: "" },
+      tv: { url: "", token: "", entity: "", input: "", links: {} },
       apps: APPS,
       favorites: ["steam:1245620", "jellyfin", "steam:413150"],
       recent_apps: ["netflix", "spotify-web"],
@@ -326,6 +328,7 @@ export function defaultBackend(): Backend {
       config_error: null,
       has_pin: false,
       has_steamgriddb_key: false,
+      has_tv: false,
     },
     library: {
       steam_root: "/home/deck/.local/share/Steam",

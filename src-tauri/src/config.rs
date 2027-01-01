@@ -56,6 +56,7 @@ pub struct Settings {
     // README "Privacy" section). A config file that predates a field gets the default here.
     pub check_updates: bool, // opt-in for an automatic GitHub release check (update.rs). Nothing calls the check yet — this records the choice
     pub fetch_remote_icons: bool, // fetch web-tile favicons (icons.rs: DuckDuckGo, then the site's own /favicon.ico)
+    pub streaming_on_tv: bool, // open streaming apps on the TV instead of in the browser; needs `[tv]` (tv.rs)
     pub overscan_pct: f64, // TV safe-area inset per edge, percent of the screen (0–10; 0 = off)
 }
 
@@ -95,6 +96,7 @@ impl Default for Settings {
             // for. A config.toml that already says `check_updates = true` keeps it.
             check_updates: false,
             fetch_remote_icons: false,
+            streaming_on_tv: false,
             overscan_pct: 0.0,
         }
     }
@@ -298,6 +300,7 @@ impl Config {
         self.media_server.normalize();
         self.screensaver.normalize();
         self.remote.normalize();
+        self.tv.normalize();
         for ov in self.launch_overrides.values_mut() {
             ov.normalize();
         }
@@ -392,6 +395,10 @@ pub struct Config {
     /// token is generated on first enable and masked over IPC like media_server.token.
     #[serde(default)]
     pub remote: crate::remote::RemoteConfig,
+    /// `[tv]` — the TV's own streaming apps through Home Assistant (tv.rs). Empty = not set up;
+    /// the token is masked over IPC like the others.
+    #[serde(default)]
+    pub tv: crate::tv::TvConfig,
     pub apps: Vec<apps::App>,
     /// Favorited tile ids (shown on the Home category).
     pub favorites: Vec<String>,
@@ -419,6 +426,10 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional = nullable))]
     pub has_steamgriddb_key: Option<bool>,
+    /// Whether `[tv]` is complete. IPC-only: the settings row for it shows only then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub has_tv: Option<bool>,
 }
 
 /// Manual impl (not derived): the container-level `#[serde(default)]` fills missing fields
@@ -433,6 +444,7 @@ impl Default for Config {
             screensaver: Default::default(),
             display: Default::default(),
             remote: Default::default(),
+            tv: Default::default(),
             launch_overrides: Default::default(),
             input: Default::default(),
             apps: Vec::new(),
@@ -442,6 +454,7 @@ impl Default for Config {
             config_error: None,
             has_pin: None,
             has_steamgriddb_key: None,
+            has_tv: None,
         }
     }
 }
@@ -471,6 +484,7 @@ fn defaults() -> Config {
         screensaver: Default::default(),
         display: Default::default(),
         remote: Default::default(),
+        tv: Default::default(),
         launch_overrides: Default::default(),
         input: Default::default(),
         apps: apps::list(),
@@ -480,6 +494,7 @@ fn defaults() -> Config {
         config_error: None,
         has_pin: None,
         has_steamgriddb_key: None,
+        has_tv: None,
     }
 }
 
@@ -883,6 +898,7 @@ fn sanitize_for_backup(mut cfg: Config, include_credentials: bool) -> Config {
         cfg.media_server.token = String::new();
         cfg.settings.steamgriddb_key = String::new();
         cfg.remote.token = String::new();
+        cfg.tv.token = String::new();
         // Only a hash, but of a few digits: whoever has the file can try them all.
         cfg.settings.pin_hash = String::new();
     }
@@ -896,6 +912,7 @@ fn keep_credentials(cfg: &mut Config, current: Config) {
     keep(&mut cfg.media_server.token, current.media_server.token);
     keep(&mut cfg.settings.steamgriddb_key, current.settings.steamgriddb_key);
     keep(&mut cfg.remote.token, current.remote.token);
+    keep(&mut cfg.tv.token, current.tv.token);
     keep(&mut cfg.settings.pin_hash, current.settings.pin_hash);
 }
 
@@ -1381,6 +1398,7 @@ args = ["--verbose"]
         cfg.settings.steamgriddb_key = "sgdb-secret".into();
         cfg.media_server.token = "jf-secret".into();
         cfg.remote.token = "remotesecret".into();
+        cfg.tv.token = "tvsecret".into();
         cfg.settings.pin_hash = "$argon2id$hash".into();
         cfg.config_path = "/home/x/.config/omnideck/config.toml".into();
         cfg.config_error = Some("boom".into());
@@ -1389,6 +1407,7 @@ args = ["--verbose"]
         assert_eq!(clean.settings.steamgriddb_key, "");
         assert_eq!(clean.media_server.token, "");
         assert_eq!(clean.remote.token, "");
+        assert_eq!(clean.tv.token, "");
         assert_eq!(clean.settings.pin_hash, "");
         assert_eq!(clean.config_path, "");
         assert!(clean.config_error.is_none());
@@ -1397,6 +1416,7 @@ args = ["--verbose"]
         assert_eq!(keep.settings.steamgriddb_key, "sgdb-secret");
         assert_eq!(keep.media_server.token, "jf-secret");
         assert_eq!(keep.remote.token, "remotesecret");
+        assert_eq!(keep.tv.token, "tvsecret");
         assert_eq!(keep.settings.pin_hash, "$argon2id$hash");
         assert_eq!(keep.config_path, ""); // IPC-only fields always stripped
     }
@@ -1409,9 +1429,10 @@ args = ["--verbose"]
             cfg.settings.pin_hash = format!("{s} pin");
             cfg.media_server.token = format!("{s} server");
             cfg.remote.token = format!("{s} remote");
+            cfg.tv.token = format!("{s} tv");
             cfg
         };
-        let secrets = |c: &Config| [&c.settings.steamgriddb_key, &c.settings.pin_hash, &c.media_server.token, &c.remote.token].map(String::clone);
+        let secrets = |c: &Config| [&c.settings.steamgriddb_key, &c.settings.pin_hash, &c.media_server.token, &c.remote.token, &c.tv.token].map(String::clone);
         for (include, from) in [(false, "this"), (true, "backup")] {
             let mut restored = sanitize_for_backup(with("backup"), include);
             super::keep_credentials(&mut restored, with("this"));

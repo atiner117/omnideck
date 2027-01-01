@@ -33,7 +33,7 @@ function settings(over: Partial<Settings> = {}): Settings {
     background_default: "color", background_color: "#05070b", background_image: "",
     game_backgrounds: true, app_backgrounds: true, live_wallpaper: "waves",
     ambient: false, ambient_volume: 0.35, pin_hash: "", locked_categories: [],
-    check_updates: false, fetch_remote_icons: false, overscan_pct: 0, ...over,
+    check_updates: false, fetch_remote_icons: false, streaming_on_tv: false, overscan_pct: 0, ...over,
   };
 }
 const appearance = (layout: string): Appearance => ({ layout });
@@ -427,6 +427,16 @@ describe("Privacy settings rows", () => {
 
   it("have no switch for the update check, which nothing runs yet", () => {
     expect(SETTING_DEFS.some((d) => /update/i.test(d.key + d.label))).toBe(false);
+  });
+
+  it("streaming apps: a choice only with a TV, and the browser unless chosen", () => {
+    const d = CYCLES.find((x) => x.key === "streaming")!;
+    expect(vis(d, settings())).toBe(false);
+    expect(d.visible?.(settings(), undefined, true)).toBe(true);
+    expect(d.value(settings())).toBe("in the browser");
+    expect(d.cycle(settings())).toEqual({ streaming_on_tv: true });
+    expect(d.value(settings({ streaming_on_tv: true }))).toBe("on the TV");
+    expect(d.cycle(settings({ streaming_on_tv: true }))).toEqual({ streaming_on_tv: false });
   });
 
   it("toggle fetch_remote_icons", () => {

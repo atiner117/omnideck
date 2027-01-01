@@ -8,6 +8,7 @@ import type { MediaServerConfig } from "./MediaServerConfig";
 import type { RemoteConfig } from "./RemoteConfig";
 import type { ScreensaverConfig } from "./ScreensaverConfig";
 import type { Settings } from "./Settings";
+import type { TvConfig } from "./TvConfig";
 
 export type Config = { 
 /**
@@ -47,7 +48,12 @@ display: DisplayConfig,
  * `[remote]` — phone-as-remote LAN HTTP server (remote.rs). Off by default; the
  * token is generated on first enable and masked over IPC like media_server.token.
  */
-remote: RemoteConfig, apps: Array<App>, 
+remote: RemoteConfig, 
+/**
+ * `[tv]` — the TV's own streaming apps through Home Assistant (tv.rs). Empty = not set up;
+ * the token is masked over IPC like the others.
+ */
+tv: TvConfig, apps: Array<App>, 
 /**
  * Favorited tile ids (shown on the Home category).
  */
@@ -77,4 +83,8 @@ has_pin?: boolean | null,
  * masked over IPC (only the backend calls SteamGridDB), and `save_settings` keeps the
  * stored key when the webview sends its masked copy back.
  */
-has_steamgriddb_key?: boolean | null, };
+has_steamgriddb_key?: boolean | null, 
+/**
+ * Whether `[tv]` is complete. IPC-only: the settings row for it shows only then.
+ */
+has_tv?: boolean | null, };

@@ -102,10 +102,10 @@ fn run(app: tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         let Event::KeyPress(e) = grabs.conn.wait_for_event()? else { continue };
         if grabs.home_keycodes.contains(&e.detail) {
             tracing::info!("hotkey: Ctrl+Alt+Home — Home / last app");
-            let _ = app.emit("guide-tap", ());
+            crate::gamepad::guide_tap(&app);
         } else if grabs.overview_keycodes.contains(&e.detail) {
             tracing::info!("hotkey: Ctrl+Alt+Insert — task overview");
-            let _ = app.emit("guide-hold", ());
+            crate::gamepad::guide_hold(&app);
         } else if grabs.end_keycodes.contains(&e.detail) {
             let closed = crate::watchdog::return_home();
             tracing::info!("hotkey: Ctrl+Alt+End — {}", if closed { "closed the current app" } else { "no app to close" });

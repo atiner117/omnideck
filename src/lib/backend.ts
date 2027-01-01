@@ -171,6 +171,8 @@ export const onPadStyle = (cb: EventCallback<PadStyle>): Promise<UnlistenFn> => 
 /** MPRIS state changed (track/status/player) — pushed by the backend watcher, no polling. */
 export const onMediaChanged = (cb: EventCallback<MediaInfo[]>): Promise<UnlistenFn> =>
   listen<MediaInfo[]>("media-changed", cb);
+/** A streaming app is open on the TV itself (true), so nobody sees this page, or no longer. */
+export const onTvMode = (cb: EventCallback<boolean>): Promise<UnlistenFn> => listen<boolean>("tv-mode", cb);
 /** Guide button tapped (or Ctrl+Alt+Home) — toggle Home / last owned app. */
 export const onGuideTap = (cb: EventCallback<null>): Promise<UnlistenFn> => listen<null>("guide-tap", cb);
 /** Guide held past threshold (or overview shortcut) — open the task overview. */

@@ -358,6 +358,9 @@ fn for_ipc(mut cfg: config::Config) -> config::Config {
     // webview needs presence, not the key.
     cfg.has_steamgriddb_key = Some(!cfg.settings.steamgriddb_key.is_empty());
     cfg.settings.steamgriddb_key.clear();
+    // And Home Assistant's: with it one can open more than a streaming app.
+    cfg.has_tv = Some(cfg.tv.is_set_up());
+    cfg.tv.token.clear();
     cfg
 }
 
@@ -833,6 +836,19 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
         end_repeat_card(app, id);
         return Ok(());
     }
+    // On the TV's own app instead, if the user wants that. If it does not work, here as usual.
+    if let Some((cfg, tile, what)) = cfg.as_ref().zip(tile_id).and_then(|(c, t)| Some((c, t, crate::tv::for_tile(c, t, &exec)?))) {
+        match tauri::async_runtime::block_on(crate::tv::open(&app, &cfg.tv, what)) {
+            Ok(()) => {
+                end_repeat_card(app, id); // nothing runs here
+                return Ok(());
+            }
+            Err(e) => {
+                tracing::warn!("tv: '{tile}' opens here: {e}");
+                let _ = tauri::Emitter::emit(&app, "launch-note", format!("Opened here and not on the TV: {e}"));
+            }
+        }
+    }
     if let Some(ov) = &overrides {
         exec.extend(ov.args.iter().cloned());
         if !ov.args.is_empty() || !ov.env.is_empty() {
@@ -1279,11 +1295,13 @@ mod tests {
         cfg.settings.pin_hash = "$argon2id$hash".into();
         cfg.media_server.token = "jf-secret".into();
         cfg.remote.token = "remote-secret".into();
+        cfg.tv.token = "tv-secret".into();
         let out = for_ipc(cfg);
         assert_eq!(out.settings.steamgriddb_key, "");
         assert_eq!(out.settings.pin_hash, "");
         assert_eq!(out.media_server.token, "");
         assert_eq!(out.remote.token, "");
+        assert_eq!((out.tv.token.as_str(), out.has_tv), ("", Some(false)));
         assert_eq!((out.has_steamgriddb_key, out.has_pin), (Some(true), Some(true)));
         let json = serde_json::to_string(&out).unwrap();
         assert!(!json.contains("secret") && !json.contains("argon2"), "{json}");
