@@ -58,6 +58,41 @@ pub struct LiveApp {
 /// Steam games use a separate path (gamescope refocuses us when the game exits).
 static LIVE_GROUPS: Mutex<Vec<LiveApp>> = Mutex::new(Vec::new());
 
+/// What the page shows a card for on Home: launch id and name, from the start to the exit that it is
+/// told. More than `LIVE_GROUPS`: also a Steam game that still loads, and one that an open Lutris runs.
+static CARDS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// A launch begins (or came late after all): tell the page.
+pub(crate) fn tell_launched(app: &tauri::AppHandle, id: Option<&str>, name: &str) {
+    if let Some(id) = id { note_card(id, name); }
+    let _ = app.emit("app-launched", name);
+}
+
+fn note_card(id: &str, name: &str) {
+    let mut cards = crate::sync::lock_or_recover(&CARDS, "watchdog.CARDS");
+    cards.retain(|(i, _)| i != id);
+    cards.push((id.to_string(), name.to_string()));
+}
+
+/// Launch `id` is over: its card goes.
+pub(crate) fn tell_exited(app: &tauri::AppHandle, id: &str) {
+    crate::sync::lock_or_recover(&CARDS, "watchdog.CARDS").retain(|(i, _)| i != id);
+    let _ = app.emit("app-exited", id);
+}
+
+/// The cards, newest first, for a page that is loaded again: its process had died, and what is open
+/// goes on meanwhile.
+pub fn cards() -> Vec<LiveApp> {
+    crate::sync::lock_or_recover(&CARDS, "watchdog.CARDS").iter().rev().map(|(id, name)| card(id, name)).collect()
+}
+
+fn card(id: &str, name: &str) -> LiveApp {
+    LiveApp {
+        group: 0, name: name.to_string(), id: Some(id.to_string()), starttime: 0, game: false, exec: Vec::new(),
+        survivors: Vec::new(), closing: false, had_window: false, window: None,
+    }
+}
+
 /// Process-group ids of the launched apps still alive (switcher window-ownership matching).
 pub fn live_groups() -> Vec<u32> {
     crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS")
@@ -624,10 +659,11 @@ pub fn watch_child(
     });
     // The frontend correlates Now Playing entries by this launch id (the tile id), falling back
     // to the name for any legacy caller, so two same-named launchables don't clobber on exit.
+    let card_id = id.clone();
     let exit_key = id.unwrap_or_else(|| name.clone());
     let shown_name = name.clone();
     if let Some(imported) = &imported { note_imported(&imported.marker, &exit_key); }
-    let _ = app.emit("app-launched", name);
+    tell_launched(&app, card_id.as_deref(), &name);
     std::thread::spawn(move || {
         // Windows only tell us something where OmniDeck manages them.
         let watch_windows = crate::switcher::session_ok();
@@ -641,7 +677,7 @@ pub fn watch_child(
             crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS").retain(|a| a.group != pid);
             crate::switcher::forget_recent(pid);
             if !rescue() {
-                let _ = app.emit("app-exited", exit_key);
+                tell_exited(&app, &exit_key);
             }
             return;
         }
@@ -679,17 +715,15 @@ pub fn watch_child(
         }
         // A web tile that a running browser opened: its window is what ends it.
         if crate::switcher::web_tile_followed(&exit_key) { return; }
-        let _ = app.emit("app-exited", exit_key.clone());
+        tell_exited(&app, &exit_key);
         // An open launcher can need longer than that: an update first, or a slow disk. Its game then
         // had no card, was not paused behind Home, and closing everything left it running.
         let Some(late) = game.filter(|g| g.handed_over && !there && !closed_by_us) else { return };
         if !handed_game_comes(&late.marker, &exit_key, LATE, std::time::Duration::from_secs(3)) { return; }
-        let _ = app.emit("app-came-late", LiveApp {
-            group: 0, name: shown_name, id: Some(exit_key.clone()), starttime: 0, game: true, exec: Vec::new(),
-            survivors: Vec::new(), closing: false, had_window: false, window: None,
-        });
+        note_card(&exit_key, &shown_name);
+        let _ = app.emit("app-came-late", card(&exit_key, &shown_name));
         follow_marked(&late.marker, &exit_key);
-        let _ = app.emit("app-exited", exit_key);
+        tell_exited(&app, &exit_key);
     });
 }
 
@@ -1401,11 +1435,14 @@ pub fn watch_steam_game(app: tauri::AppHandle, appid: String, name: String, id: 
         }
         if !started {
             tracing::warn!("watchdog: '{name}' never reported running; its tile can start it again");
-            let _ = app.emit("app-exited", exit_key.clone());
+            tell_exited(&app, &exit_key);
             drop(guard.take());
             guard = came_late(&appid, &name, launch_id.as_deref(), LATE, std::time::Duration::from_secs(3));
             if guard.is_none() { return; }
-            if let Some(game) = steam_games().iter().find(|g| g.appid == appid) { let _ = app.emit("app-came-late", steam_card(game)); }
+            if let Some(id) = &launch_id {
+                note_card(id, &name);
+                let _ = app.emit("app-came-late", card(id, &name));
+            }
             running();
         }
         tracing::info!("watchdog: '{name}' is running");
@@ -1429,7 +1466,7 @@ pub fn watch_steam_game(app: tauri::AppHandle, appid: String, name: String, id: 
             std::thread::sleep(std::time::Duration::from_millis(1000));
         }
         tracing::info!("watchdog: '{name}' exited — refocusing OmniDeck");
-        let _ = app.emit("app-exited", exit_key);
+        tell_exited(&app, &exit_key);
         // Best-effort focus recovery in a gamescope session.
         if crate::session::in_session() {
             stamp_steam_atom_once();
@@ -2033,6 +2070,17 @@ mod tests {
             unsafe { libc::kill(-(c.id() as i32), libc::SIGKILL) };
             let _ = c.wait();
         }
+    }
+
+    /// A page that is loaded again gets them newest first, as it had them, and a launch that carries on
+    /// under its id (without the enhancement, or late after all) only once.
+    #[test]
+    fn the_cards_are_kept_for_a_new_page() {
+        super::note_card("steam:70#1", "Half-Life");
+        super::note_card("tray#2", "Tray");
+        super::note_card("steam:70#1", "Half-Life");
+        let cards: Vec<_> = super::cards().into_iter().filter_map(|c| Some((c.id?, c.name))).collect();
+        assert_eq!(cards, [("steam:70#1".into(), "Half-Life".into()), ("tray#2".to_string(), "Tray".to_string())]);
     }
 
     /// An open launcher may need longer than we wait. Its game is waited for by its last launch only.

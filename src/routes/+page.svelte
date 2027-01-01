@@ -864,7 +864,7 @@
   }
   /** The page can start while apps are open: it is loaded again when its process has died. */
   async function showWhatIsOpen() {
-    const live = await api.deckList().catch(() => []);
+    const live = await api.openCards().catch(() => []);
     noteLaunchIds(live.flatMap((a) => a.id ?? []));
     const open = stillOpen(live, (id) => { const a = apps.find((x) => x.id === id); return a && { category: catOf(a) }; });
     nowList = [...nowList, ...open.filter((c) => !exitedEarly.delete(c.id) && !nowList.some((x) => x.id === c.id))];

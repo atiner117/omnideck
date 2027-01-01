@@ -153,6 +153,7 @@ pub fn run() {
             commands::bg_image,
             commands::deck_open,
             commands::deck_list,
+            commands::open_cards,
             commands::deck_show,
             commands::deck_close,
             commands::deck_cancel,

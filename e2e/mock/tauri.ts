@@ -123,6 +123,7 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       // --- deck switcher ---
       deck_open: () => (be.deckOpenMs ? new Promise((r) => setTimeout(() => r(be.liveApps), be.deckOpenMs)) : be.liveApps),
       deck_list: () => { const now = be.liveApps; return be.deckListMs ? new Promise((r) => setTimeout(() => r(now), be.deckListMs)) : now; },
+      open_cards: () => be.openCards,
       deck_show: accept,
       deck_home: accept,
       deck_close: accept,

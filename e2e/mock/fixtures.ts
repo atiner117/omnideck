@@ -44,6 +44,8 @@ export type Backend = {
   mediaBrowse: Record<string, Wire<MediaItem>[]>;
   nowPlaying: Wire<MediaInfo>[];
   liveApps: Wire<LiveApp>[];
+  /** What had a card on Home before the page was loaded (again). */
+  openCards: Wire<LiveApp>[];
   /** `quit` and `power_action`: how long they take (ms), and what they fail with. */
   sessionEnd: { after: number; error: string | null };
   /** What a Guide tap did (`switch_app`). */
@@ -344,6 +346,7 @@ export function defaultBackend(): Backend {
     mediaBrowse: MEDIA_BROWSE,
     nowPlaying: [],
     liveApps: [],
+    openCards: [],
     sessionEnd: { after: 0, error: null },
     switchResult: "app",
     enhancementBlocker: null,

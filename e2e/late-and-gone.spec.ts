@@ -33,7 +33,7 @@ test("a late overview refresh does not put exited apps on a reopened overview (X
 
 test("a page that is loaded again shows the cards of what is still open, and takes no id twice", async ({ page }) => {
   const live = [{ group: 4907, name: "Spotify", id: "spotify-web#3" }, { group: 4821, name: "ELDEN RING", id: "steam:1245620#2" }];
-  await boot(page, { liveApps: live, inSession: true });
+  await boot(page, { openCards: live, inSession: true });
   const cards = page.locator(".nowplaying");
   await expect(cards).toHaveText([/Running.*Spotify/, /Game running.*ELDEN RING/]);
   await page.evaluate(() => { const m = window.__omnideckMock as unknown as { ids: string[] }; m.ids = []; const t = (window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a: { id?: string }) => unknown } }).__TAURI_INTERNALS__;

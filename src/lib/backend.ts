@@ -114,6 +114,8 @@ export const checkUpdate = (force = false) => invoke<UpdateInfo>("check_update",
 export const deckOpen = () => invoke<LiveApp[]>("deck_open");
 /** Re-fetch the live-app cards without changing window state. */
 export const deckList = () => invoke<LiveApp[]>("deck_list");
+/** What has a card on Home: started and not over, also a game that still loads. For a page that is loaded again. */
+export const openCards = () => invoke<LiveApp[]>("open_cards");
 /** What a card stands for: an app, or one window of a browser that several web tiles share. */
 export const cardKey = (a: LiveApp) => `${a.group}:${a.window ?? ""}`;
 /** Bring a card's app to the front. */
