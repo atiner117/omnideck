@@ -3,9 +3,10 @@
 // transport overlay (+page.svelte). The switchApp(c.id) fix once had to land in both files;
 // building the list here makes that class of silent drift impossible.
 import * as api from "./backend";
-import type { MediaInfo } from "./backend";
+import type { LiveApp, MediaInfo } from "./backend";
 import type { IconName } from "./icons";
 import { pad } from "./pad.svelte";
+import { baseId } from "./launchId";
 
 /** One Now Playing entry: a launch-tracked app/game/media instance, enriched with live
  * MPRIS metadata when it's a media app (or the standalone unlaunched-media card). */
@@ -49,6 +50,16 @@ export function overlayCard(cards: NowCard[], players: MediaInfo[], opened: NowC
   const card = cards.find((c) => c.id === opened.id);
   return card ? { ...card, media: card.media ?? stopped } : null;
 }
+
+/** The cards of what was open already when the page started: it is loaded again when its process has
+ * died, and the apps go on meanwhile. `live` as the backend lists it, `tileOf` the user's own tiles. */
+export const stillOpen = (live: LiveApp[], tileOf: (id: string) => { category: string } | undefined): Omit<NowCard, "media">[] =>
+  live.flatMap(({ id, name }) => {
+    if (!id) return []; // nothing that a tile started
+    const own = tileOf(baseId(id));
+    if (own) return [{ id, kind: "app", name, category: own.category }];
+    return baseId(id).startsWith("media-") ? [{ id, kind: "app", name, category: "video" }] : [{ id, kind: "game", name, category: "games" }];
+  });
 
 export type NpAction = {
   /** media = transport group; app = switch/close; dismiss = hide the card (styled apart on it) */

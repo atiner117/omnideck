@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, type Mock } from "vitest";
-import { cardActions, launched, nowPlayingCards, overlayCard, type NowCard, type NpAction } from "./npActions";
+import { cardActions, launched, nowPlayingCards, overlayCard, stillOpen, type NowCard, type NpAction } from "./npActions";
 import type { MediaInfo } from "./bindings/MediaInfo";
 
 // npActions is the ONE definition of the Now Playing control set, consumed by both the card
@@ -276,5 +276,16 @@ describe("overlayCard — what the pad overlay controls", () => {
   });
   it("is null once the app has exited, even with other cards open", () => {
     expect(overlayCard([card({ id: "other" })], [info()], app)).toBeNull();
+  });
+});
+
+describe("stillOpen", () => {
+  it("gives every open app its card back, and nothing for what no tile started", () => {
+    const live = [{ group: 9, name: "Spotify", id: "spotify-web#4" }, { group: 8, name: "Hades", id: "steam:1145360#2" }, { group: 7, name: "A film", id: "media-abc#1" }, { group: 6, name: "Steam game", id: null }];
+    expect(stillOpen(live, (id) => (id === "spotify-web" ? { category: "music" } : undefined))).toEqual([
+      { id: "spotify-web#4", kind: "app", name: "Spotify", category: "music" },
+      { id: "steam:1145360#2", kind: "game", name: "Hades", category: "games" },
+      { id: "media-abc#1", kind: "app", name: "A film", category: "video" },
+    ]);
   });
 });
