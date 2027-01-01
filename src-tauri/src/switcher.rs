@@ -3168,7 +3168,7 @@ mod tests {
         super::forget_recent(film.id());
         let waits = *paused.lock().unwrap();
         crate::film::go_on(film.id());
-        let went_on = !*paused.lock().unwrap();
+        let went_on = crate::film::tests::until(&paused, false);
         unsafe { libc::kill(-(film.id() as i32), libc::SIGKILL) };
         let _ = film.wait();
         assert!(waits && went_on, "waits: {waits}, went on: {went_on}");

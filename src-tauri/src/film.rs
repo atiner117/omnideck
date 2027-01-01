@@ -32,7 +32,8 @@ pub fn wait(group: u32) {
     }
 }
 
-/// `group` is in front again.
+/// `group` is in front again. The switcher holds its X connection while it calls this, and the gamepad
+/// needs that too, so nobody waits for a busy mpv: it has the command, and a later one comes after it.
 pub fn go_on(group: u32) {
     {
         let mut waiting = lock_or_recover(&WAITING, "film.WAITING");
@@ -40,9 +41,12 @@ pub fn go_on(group: u32) {
         waiting.retain(|&g| g != group);
         if waiting.len() == before { return; }
     }
-    if !Mpv::of(group).is_some_and(|mut mpv| mpv.pause(false)) {
-        tracing::warn!("film: player {group} does not answer; it may still be paused");
-    }
+    let told = Mpv::of(group).and_then(|mut mpv| mpv.send(json!(["set_property", "pause", false])).map(|()| mpv));
+    std::thread::spawn(move || {
+        if told.and_then(|mut mpv| mpv.answer()).is_none() {
+            tracing::warn!("film: player {group} does not answer; it may still be paused");
+        }
+    });
 }
 
 fn players() -> Vec<u32> {
@@ -108,16 +112,26 @@ impl Mpv {
         Some(Self(BufReader::new(stream)))
     }
 
-    /// mpv also sends events over the socket: only the line with our number is the answer.
+    /// Every command of ours has the same number: one at a time.
+    const NUMBER: u64 = 117;
+
     fn ask(&mut self, command: Value) -> Option<Value> {
-        const NUMBER: u64 = 117;
-        writeln!(self.0.get_mut(), "{}", json!({ "command": command, "request_id": NUMBER })).ok()?;
+        self.send(command)?;
+        self.answer()
+    }
+
+    fn send(&mut self, command: Value) -> Option<()> {
+        writeln!(self.0.get_mut(), "{}", json!({ "command": command, "request_id": Self::NUMBER })).ok()
+    }
+
+    /// mpv also sends events over the socket: only the line with our number is the answer.
+    fn answer(&mut self) -> Option<Value> {
         let until = Instant::now() + ANSWER_WITHIN;
         while Instant::now() < until {
             let mut line = String::new();
             if self.0.read_line(&mut line).ok()? == 0 { return None; }
             let Ok(answer) = serde_json::from_str::<Value>(&line) else { continue };
-            if answer["request_id"] == NUMBER {
+            if answer["request_id"] == Self::NUMBER {
                 return (answer["error"] == "success").then_some(answer);
             }
         }
@@ -206,21 +220,25 @@ pub(crate) mod tests {
         (child, state)
     }
 
+    /// Nobody waits until a film goes on, so a test has to.
+    pub(crate) fn until(s: &Mutex<bool>, paused: bool) -> bool {
+        let end = Instant::now() + Duration::from_secs(5);
+        while *s.lock().unwrap() != paused && Instant::now() < end { std::thread::sleep(Duration::from_millis(5)); }
+        *s.lock().unwrap() == paused
+    }
+
     /// F4, then Home and back at once: mpv is putting the filter in and answers late.
     #[test]
     fn a_film_that_is_busy_waits_and_goes_on_too() {
-        let until = |s: &Arc<Mutex<bool>>, paused| {
-            let end = Instant::now() + Duration::from_secs(5);
-            while *s.lock().unwrap() != paused && Instant::now() < end { std::thread::sleep(Duration::from_millis(5)); }
-            *s.lock().unwrap() == paused
-        };
         // For every answer, and only for the pause itself (longer than anybody waits).
         let (mut slow, state) = busy_player("slow", json!(false), false, |_| 250);
         let (mut late, state2) = busy_player("late", json!(false), false, |c| if c == "set_property" { 900 } else { 0 });
         for (film, state) in [(&slow, &state), (&late, &state2)] {
             wait(film.id());
             assert!(until(state, true), "it plays on behind Home");
+            let asked = Instant::now();
             go_on(film.id());
+            assert!(asked.elapsed() < Duration::from_millis(200), "the switcher waits for it: {:?}", asked.elapsed());
             assert!(until(state, false), "it stays paused in front");
         }
         for film in [&mut slow, &mut late] {
@@ -237,7 +255,7 @@ pub(crate) mod tests {
         assert!(is_paused(&state));
         wait(film.id()); // the overview on top of Home
         go_on(film.id());
-        assert!(!is_paused(&state));
+        assert!(until(&state, false));
 
         let (mut by_hand, state) = player("hand", json!(false), true);
         wait(by_hand.id());
