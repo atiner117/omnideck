@@ -1631,6 +1631,10 @@
         if (i < 0) deckOnClose = false; // the selected app is gone: never on to the next one's Close
       }).catch(() => {});
     }));
+    off.push(api.onAppCameLate((e) => {
+      exitedEarly.delete(e.payload.id ?? ""); // its card had ended
+      stillOpen([e.payload], () => undefined).forEach(addNowCard);
+    }));
     off.push(api.onLaunchNote((e) => { launchNote = e.payload; noteCount++; noteSeen = false; }));
     // A tap dismisses an open overview, otherwise toggles Home / last owned app.
     off.push(api.onGuideTap(() => {

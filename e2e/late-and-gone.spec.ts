@@ -48,6 +48,15 @@ test("a page that is loaded again shows the cards of what is still open, and tak
   await expect(cards.filter({ hasText: "ELDEN RING" })).toHaveCount(0);
 });
 
+test("a game that starts long after its launch was given up has its card again", async ({ page }) => {
+  await boot(page, { inSession: true });
+  await emit(page, "app-exited", "steam:1245620#1"); // given up
+  await emit(page, "app-came-late", { group: 4821, name: "ELDEN RING", id: "steam:1245620#1" });
+  await expect(page.locator(".nowplaying")).toHaveText([/Game running.*ELDEN RING/]);
+  await emit(page, "app-exited", "steam:1245620#1");
+  await expect(page.locator(".nowplaying")).toHaveCount(0);
+});
+
 test("clearing the background image while it is prepared keeps it cleared (XF-20)", async ({ page }) => {
   const be = defaultBackend();
   Object.assign(be.config.settings, { background_default: "image", background_image: "/pics/a.jpg" });
