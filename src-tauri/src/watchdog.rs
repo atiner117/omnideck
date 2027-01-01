@@ -1014,8 +1014,12 @@ fn steam_registry_path() -> Option<std::path::PathBuf> {
 /// Some(true)=running, Some(false)=present-and-stopped, None=unknown/not found.
 /// The quoted appid anchors the match so "570" can't hit inside "12570".
 fn steam_app_running(text: &str, appid: &str) -> Option<bool> {
-    let start = text.find(&format!("\"{appid}\""))?;
-    let window = &text[start..(start + 400).min(text.len())];
+    // Only its own block: many have no "running", and the next game's would be taken for it.
+    let key = format!("\"{appid}\"");
+    let window = text.match_indices(&key).find_map(|(at, _)| {
+        let block = text[at + key.len()..].trim_start().strip_prefix('{')?;
+        Some(&block[..block.find('}').unwrap_or(block.len())])
+    })?;
     // Steam has used both "running" and "Running" across versions.
     let (k, klen) = window
         .find("\"running\"")
@@ -1458,6 +1462,16 @@ mod tests {
     fn quoted_appid_does_not_match_substring() {
         // "57" must NOT match the "570"/"12570" blocks (quote-anchored).
         assert_eq!(steam_app_running(SAMPLE, "57"), None);
+    }
+
+    /// A game without "running" took the next one's, and its tile did nothing while that one ran.
+    #[test]
+    fn the_next_games_entry_is_not_its_own() {
+        let text = r#""apps" { "570" { "installed" "1" } "620" { "name" "Spiel™" "Running" "1" } }"#;
+        assert_eq!(steam_app_running(text, "570"), None);
+        assert_eq!(steam_app_running(text, "620"), Some(true));
+        let long = format!("\"apps\" {{ \"570\" {{ \"name\" \"{}\" }} }}", "é".repeat(300));
+        assert_eq!(steam_app_running(&long, "570"), None, "a long name with accents");
     }
 
     // A real /proc/<pid>/cmdline of Steam's launch wrapper (2026-09-13).
