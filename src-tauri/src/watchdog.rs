@@ -662,17 +662,19 @@ pub fn watch_child(
         // desktop nobody knows about its windows, so only what ends at once is meant there.
         let closed_by_us = told(pid);
         let unseen = if watch_windows { quick && !had_window && !carried_on } else { ran < std::time::Duration::from_secs(2) };
-        if let Some(status) = status.filter(|&s| !media && unseen && !closed_by_us && !copy_open && failed(s)) {
+        let game = imported.filter(|_| quick && !carried_on);
+        // An open launcher took the game over: then the game counts, not how the messenger ended.
+        // It can end with an error although the game comes.
+        let handed_over = game.as_ref().is_some_and(|g| g.handed_over);
+        let there = game.is_none_or(|g| if g.handed_over { follow_handoff(&g.marker, &exit_key) } else { !unseen });
+        if let Some(status) = status.filter(|&s| !handed_over && !media && unseen && !closed_by_us && !copy_open && failed(s)) {
             tracing::warn!("watchdog: '{shown_name}' ended right after its start ({status})");
             let _ = app.emit("start-failed", format!("{shown_name} stopped right after its start"));
-        } else if let Some(game) = imported.filter(|_| quick && !carried_on) {
+        } else if !there && !closed_by_us {
             // A launcher that cannot start its game (the files are gone) ends without an error, or
             // says so in a window of its own that is behind Home.
-            let there = if game.handed_over { follow_handoff(&game.marker, &exit_key) } else { !unseen };
-            if !there && !closed_by_us {
-                tracing::warn!("watchdog: the launcher of '{shown_name}' did not start it");
-                let _ = app.emit("start-failed", format!("{shown_name} did not start. Its launcher may show why"));
-            }
+            tracing::warn!("watchdog: the launcher of '{shown_name}' did not start it");
+            let _ = app.emit("start-failed", format!("{shown_name} did not start. Its launcher may show why"));
         }
         // A web tile that a running browser opened: its window is what ends it.
         if crate::switcher::web_tile_followed(&exit_key) { return; }
@@ -743,6 +745,7 @@ fn follow_survivors(
             .find(|a| a.group == group)
         {
             app.survivors = survivors;
+            app.had_window |= had_window;
         }
         if has_window(group) {
             if !carried_on {

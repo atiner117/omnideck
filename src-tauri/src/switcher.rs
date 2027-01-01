@@ -2194,7 +2194,9 @@ fn comes_up<'a>(apps: &'a [crate::watchdog::LiveApp], id: Option<&str>, has_wind
     let tile_id = id.and_then(tile)?;
     apps.iter().find(|a| {
         a.id.as_deref().and_then(tile).as_deref() == Some(&*tile_id)
-            && a.survivors.is_empty()
+            // A starter that ended at once has left its program behind, which is still coming up. After a
+            // window, what is left are helpers: then it is over.
+            && (a.survivors.is_empty() || !a.had_window)
             && !a.closing
             && crate::watchdog::just_started(a.starttime)
             && !has_window(a.group)
@@ -2559,11 +2561,11 @@ fn sound_streams() -> Option<String> {
     }
     let mut cmd = std::process::Command::new("pactl");
     cmd.args(["list", "sink-inputs"]).env("LC_ALL", "C");
+    let asked = std::time::Instant::now();
     let answer = crate::proc::output_with_timeout(cmd, std::time::Duration::from_secs(3));
-    *not_before = match answer {
-        None => Some(std::time::Instant::now() + std::time::Duration::from_secs(60)),
-        Some(_) => None,
-    };
+    // An error that comes at once costs nothing, so the next press may ask again.
+    let costly = answer.as_ref().is_none_or(|o| !o.status.success() && asked.elapsed() > std::time::Duration::from_millis(500));
+    *not_before = costly.then(|| std::time::Instant::now() + std::time::Duration::from_secs(60));
     answer.filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
@@ -3040,6 +3042,9 @@ mod tests {
         assert!(!starting(&app("notes#1", now), "other#2", false));
         assert!(!starting(&app("notes#1", long_ago), "notes#2", false), "it hangs, or never has a window");
         assert!(!starting(&crate::watchdog::LiveApp { closing: true, ..app("notes#1", now) }, "notes#2", false));
+        let forked = crate::watchdog::LiveApp { survivors: vec![(8, 1)], ..app("notes#1", now) };
+        assert!(starting(&forked, "notes#2", false), "its starter has ended, the program still comes up");
+        assert!(!starting(&crate::watchdog::LiveApp { had_window: true, ..forked }, "notes#2", false), "only helpers are left");
 
         let up: f64 = std::fs::read_to_string("/proc/uptime").unwrap().split_whitespace().next().unwrap().parse().unwrap();
         let half_a_minute_ago = ((up - 30.0).max(0.0) * unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as f64) as u64;
