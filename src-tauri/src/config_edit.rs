@@ -20,6 +20,7 @@ pub fn apply(text: &str, before: &Config, after: &Config) -> Result<String, Stri
     };
     edit_table(doc.as_table_mut(), &plain(before)?, &plain(after)?)?;
     edit_apps(&mut doc, &before.apps, &after.apps)?;
+    keep_ids(&mut doc, &after.apps)?;
     let out = doc.to_string();
     // The load path refuses to replace a file it cannot read, so writing one would block every
     // later save until the user repairs it by hand.
@@ -135,12 +136,7 @@ fn edit_apps(doc: &mut Document, before: &[App], after: &[App]) -> Result<(), St
         .filter(|&(i, now)| now != &before[i])
         .collect();
     for (i, now) in changed {
-        let tile: &mut dyn TableLike = match doc.get_mut("apps") {
-            Some(Item::ArrayOfTables(tables)) => tables.get_mut(i).map(|t| t as _),
-            Some(Item::Value(Value::Array(inline))) => inline.get_mut(i).and_then(|v| v.as_inline_table_mut()).map(|t| t as _),
-            _ => None,
-        }
-        .ok_or("config.toml: apps is no list of tables")?;
+        let tile = tile_at(doc, i).ok_or("config.toml: apps is no list of tables")?;
         let plain = |a: &App| Plain::try_from(a).map_err(|e| e.to_string());
         edit_table(tile, &plain(&before[i])?, &plain(now)?)?;
     }
@@ -184,6 +180,41 @@ fn edit_apps(doc: &mut Document, before: &[App], after: &[App]) -> Result<(), St
         doc.set_trailing(orphaned + doc.trailing().as_str().unwrap_or(""));
     }
     Ok(())
+}
+
+/// A tile without an `id`, or with one that another has too, gets its id from its name and the tiles
+/// above it. When one of those goes, that would be a different id at the next start, and its star
+/// and its place in the recent apps would be lost. So such a tile gets the id it has written down.
+fn keep_ids(doc: &mut Document, apps: &[App]) -> Result<(), String> {
+    // Writing one down can free an id that a tile above would take then, so look again after it.
+    for _ in 0..=apps.len() {
+        let mut read = toml::from_str::<Config>(&doc.to_string()).map_err(|e| format!("not saved, config.toml would break: {e}"))?;
+        crate::apps::normalize(&mut read.apps);
+        let mut same = true;
+        for (i, app) in apps.iter().enumerate() {
+            if read.apps.get(i).is_none_or(|r| r.id == app.id) {
+                continue;
+            }
+            let Some(tile) = tile_at(doc, i) else { continue };
+            let mut id = Value::from(app.id.as_str());
+            if let Some(old) = tile.get("id").and_then(Item::as_value) {
+                *id.decor_mut() = old.decor().clone(); // the comment behind it
+            }
+            tile.insert("id", Item::Value(id));
+            same = false;
+        }
+        if same { break; }
+    }
+    Ok(())
+}
+
+/// Tile number `i` of the file, written as `[[apps]]` or as `apps = [{ ... }]`.
+fn tile_at(doc: &mut Document, i: usize) -> Option<&mut dyn TableLike> {
+    match doc.get_mut("apps")? {
+        Item::ArrayOfTables(tables) => tables.get_mut(i).map(|t| t as _),
+        Item::Value(Value::Array(inline)) => inline.get_mut(i)?.as_inline_table_mut().map(|t| t as _),
+        _ => None,
+    }
 }
 
 fn heading_above(table: &Table) -> Option<String> {
@@ -266,6 +297,51 @@ mod tests {
         assert!(out.contains("# --- streaming ---") && !out.contains("# mine"), "{out}");
         let none: Config = toml::from_str(&edit(TILES, |c| c.apps.clear())).unwrap();
         assert!(none.apps.is_empty());
+    }
+
+    /// Its id comes from its name and the tiles above it. The star and the recent apps know it by that.
+    #[test]
+    fn a_tile_keeps_its_id_when_another_of_its_name_goes() {
+        let loaded = |text: &str| {
+            let mut c: Config = toml::from_str(text).unwrap();
+            crate::apps::normalize(&mut c.apps);
+            c
+        };
+        let tile = |line: &str, exec: &str| format!("[[apps]]\n{line}name = \"Kodi\" # mine\nexec = [\"{exec}\"]\n");
+        let ids = |c: &Config| c.apps.iter().map(|a| format!("{} {}", a.id, a.exec[0])).collect::<Vec<_>>();
+        for id in ["", "id = \"kodi\"\n"] {
+            let text = format!("favorites = [\"kodi-2\"]\n{}{}{}", tile(id, "a"), tile(id, "b"), tile(id, "c"));
+            let before = loaded(&text);
+            assert_eq!(ids(&before), ["kodi a", "kodi-2 b", "kodi-3 c"]);
+            let mut after = before.clone();
+            after.apps.retain(|a| a.id != "kodi");
+            let out = apply(&text, &before, &after).unwrap();
+            assert_eq!(ids(&loaded(&out)), ["kodi-2 b", "kodi-3 c"], "{out}");
+            assert_eq!(out.matches("# mine").count(), 2, "{out}");
+            // Nothing is written for tiles that keep their id anyway.
+            let mut last_gone = before.clone();
+            last_gone.apps.pop();
+            assert!(!apply(&text, &before, &last_gone).unwrap().contains("kodi-2\"\n"), "{text}");
+        }
+    }
+
+    /// The last "kodi" gets its id written down, and that frees the one the first would take then.
+    #[test]
+    fn a_tile_keeps_its_id_when_one_below_gets_its_own() {
+        let loaded = |text: &str| {
+            let mut c: Config = toml::from_str(text).unwrap();
+            crate::apps::normalize(&mut c.apps);
+            c
+        };
+        let ids = |c: &Config| c.apps.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
+        let tile = |line: &str| format!("[[apps]]\n{line}name = \"Kodi\"\nexec = [\"a\"]\n");
+        let text = tile("") + &tile("id = \"kodi\"\n") + &tile("id = \"kodi\"\n");
+        let before = loaded(&text);
+        assert_eq!(ids(&before), ["kodi-2", "kodi", "kodi-3"]);
+        let mut after = before.clone();
+        after.apps.remove(1);
+        let out = apply(&text, &before, &after).unwrap();
+        assert_eq!(ids(&loaded(&out)), ["kodi-2", "kodi-3"], "{out}");
     }
 
     #[test]

@@ -10,19 +10,22 @@
   let {
     cards,
     inSession,
+    inert,
     ondismiss,
     onerror,
   }: {
     cards: NowCard[];
     /** gamescope session? gates the ⇄ switch button (desktop WMs manage their own windows) */
     inSession: boolean;
+    /** a dialog is open: Tab went from its last button to the cards behind it, Close among theirs */
+    inert: boolean;
     ondismiss: (id: string) => void;
     onerror: (ctx: string, e: unknown) => void;
   } = $props();
 </script>
 
 {#if cards.length}
-  <div class="nowstack">
+  <div class="nowstack" {inert}>
     {#each cards as c (c.id)}
       {@const actions = cardActions(c, { inSession, onerror, ondismiss })}
       <div class="nowplaying">

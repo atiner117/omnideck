@@ -149,8 +149,8 @@ fn valid_backup_path(p: &std::path::Path) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn get_capability() -> capability::Capability {
-    capability::probe()
+pub async fn get_capability() -> Result<capability::Capability, String> {
+    blocking(capability::probe).await
 }
 
 #[tauri::command]
@@ -214,19 +214,13 @@ fn launch_library_game_now(
                 end_repeat_card(app, launch_id);
                 return Ok(());
             }
-            // Only a launch that will be HANDED OFF needs following; a cold launcher stays the
-            // game's parent inside our process group, which the watchdog already owns.
-            let handoff = marker.filter(|m| m.launcher_running());
-            if handoff.is_some() {
-                tracing::info!("launch_library_game: '{name}' — launcher already running, following the handoff");
-            }
             // Overrides are keyed by the TILE id; the launch id carries a `#<seq>` suffix.
             let overrides = config::load_or_create().launch_overrides.get(&game.id).cloned();
             let mut exec = argv;
             if let Some(ov) = &overrides {
                 exec.extend(ov.args.iter().cloned());
             }
-            spawn_tracked(app, exec, overrides.as_ref(), name, launch_id, handoff, true)
+            spawn_tracked(app, exec, overrides.as_ref(), name, launch_id, marker, true)
         }
     }
 }
@@ -331,20 +325,20 @@ fn launch_game_now(app: tauri::AppHandle, appid: String, name: Option<String>, i
     // When Steam isn't open yet, this very process becomes Steam.
     let mut steam = std::process::Command::new("steam");
     steam.arg(format!("steam://rungameid/{appid}"));
-    crate::proc::spawn_lasting(steam).map_err(|e| spawn_error("steam", &e))?;
+    crate::proc::spawn_and_forget(steam).map_err(|e| spawn_error("steam", &e))?;
     let _ = app.emit("app-launched", label.clone());
     watchdog::watch_steam_game(app, appid, label, id, guard);
     Ok(())
 }
 
 #[tauri::command]
-pub fn get_apps() -> Vec<apps::App> {
-    apps::list()
+pub async fn get_apps() -> Result<Vec<apps::App>, String> {
+    blocking(apps::list).await
 }
 
 #[tauri::command]
-pub fn get_config() -> config::Config {
-    for_ipc(config::load_or_create())
+pub async fn get_config() -> Result<config::Config, String> {
+    blocking(|| for_ipc(config::load_or_create())).await
 }
 
 /// The config as the webview may see it — every credential masked, presence flags set.
@@ -368,8 +362,8 @@ fn for_ipc(mut cfg: config::Config) -> config::Config {
 }
 
 /// Back up config.toml to `dest` as a sanitized TOML snapshot (roadmap #5). Credentials
-/// (media-server token, SteamGridDB key) are excluded unless `include_credentials` — the
-/// backup is meant to travel (email, cloud drive), the secrets are not. Returns the path
+/// (media-server and phone-remote token, SteamGridDB key, PIN hash) are excluded unless
+/// `include_credentials` — the backup is meant to travel (email, cloud drive), the secrets are not. Returns the path
 /// written so the UI can toast it.
 #[tauri::command]
 pub async fn backup_config(dest: String, include_credentials: bool) -> Result<String, String> {
@@ -756,11 +750,11 @@ fn spawn_tracked(
     overrides: Option<&config::LaunchOverride>,
     name: String,
     id: Option<String>,
-    handoff: Option<watchdog::GameMarker>,
+    marker: Option<watchdog::GameMarker>,
     game: bool,
 ) -> Result<(), String> {
     if let crate::switcher::Open::Start(thawed) = crate::switcher::show_if_open(id.as_deref(), &exec, true) {
-        let group = spawn_new(app, exec, overrides, name, id, handoff, game)?;
+        let group = spawn_new(app, exec, overrides, name, id, marker, game)?;
         crate::switcher::freeze_again(thawed, group);
         return Ok(());
     }
@@ -833,6 +827,12 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
         return launch_game_now(app, appid, name, id);
     }
     let name = name.unwrap_or_default();
+    // Pressed again because it takes long to come up. The page lets a second press through after 1.5 s.
+    if crate::switcher::app_is_starting(id.as_deref()) {
+        tracing::info!("launch: '{name}' is starting already");
+        end_repeat_card(app, id);
+        return Ok(());
+    }
     if let Some(ov) = &overrides {
         exec.extend(ov.args.iter().cloned());
         if !ov.args.is_empty() || !ov.env.is_empty() {
@@ -890,8 +890,7 @@ fn launch_command_now(app: tauri::AppHandle, exec: Vec<String>, name: Option<Str
             }
         }
     }
-    let handoff = marker.filter(|m| m.launcher_running());
-    spawn_tracked(app, exec, overrides.as_ref(), name, id, handoff, game)
+    spawn_tracked(app, exec, overrides.as_ref(), name, id, marker, game)
 }
 
 /// A normal launch, kept to fall back on.
@@ -1019,12 +1018,17 @@ fn spawn_new(
     overrides: Option<&config::LaunchOverride>,
     name: String,
     id: Option<String>,
-    handoff: Option<watchdog::GameMarker>,
+    marker: Option<watchdog::GameMarker>,
     game: bool,
 ) -> Result<u32, String> {
     let command = build_command(&exec, overrides)?;
     let cmd = &exec[0]; // build_command refuses an empty argv
     let name = if name.is_empty() { cmd.clone() } else { name };
+    // Looked at before the start: afterwards the new one is running too.
+    let imported = marker.map(|marker| watchdog::Imported { handed_over: marker.launcher_running(), marker });
+    if imported.as_ref().is_some_and(|i| i.handed_over) {
+        tracing::info!("launch: '{name}' goes to a launcher that is already running, following the handoff");
+    }
     // Before the start: it can hand over to a running browser and exit at once.
     let web = crate::switcher::note_web_tile(id.as_deref(), &name, &exec);
     let child = crate::proc::spawn_lasting(command).map_err(|e| {
@@ -1033,7 +1037,7 @@ fn spawn_new(
     })?;
     let group = child.id();
     let followed = web.then(|| (app.clone(), id.clone(), exec.clone()));
-    watchdog::watch_child(app, child, exec, name, id, handoff, game, None);
+    watchdog::watch_child(app, child, exec, name, id, imported, game, None);
     if let Some((app, id, exec)) = followed {
         crate::switcher::follow_web_tile(id.clone(), group, exec, move || {
             if let Some(id) = id { let _ = tauri::Emitter::emit(&app, "app-exited", id); }
@@ -1067,6 +1071,8 @@ fn build_command(
         if std::env::var_os("QT_QPA_PLATFORMTHEME").is_none() {
             command.env("QT_QPA_PLATFORMTHEME", "kde");
         }
+        // Not on a desktop: there it is also the browser for everything else.
+        command.args(apps::one_page_plays(cmd, args));
     }
     if let Some(real) = crate::gpu::vsscript_for(cmd) {
         command.env("VSSCRIPT_PATH", real);
@@ -1082,8 +1088,8 @@ fn build_command(
 }
 
 #[tauri::command]
-pub fn get_catalog() -> Vec<apps::App> {
-    apps::catalog()
+pub async fn get_catalog() -> Result<Vec<apps::App>, String> {
+    blocking(apps::catalog).await
 }
 
 #[tauri::command]
@@ -1117,9 +1123,9 @@ pub fn game_properties(appid: String) -> Result<(), String> {
     if !valid_appid(&appid) {
         return Err("invalid appid".into());
     }
-    std::process::Command::new("steam")
-        .arg(format!("steam://gameproperties/{appid}"))
-        .spawn()
+    let mut steam = std::process::Command::new("steam");
+    steam.arg(format!("steam://gameproperties/{appid}"));
+    crate::proc::spawn_and_forget(steam)
         .map(|_| ())
         .map_err(|e| spawn_error("steam", &e))
 }

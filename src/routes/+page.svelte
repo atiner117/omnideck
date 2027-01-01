@@ -9,6 +9,7 @@
   import { mintLaunchId, baseId } from "$lib/launchId";
   import { HeldKeys, waited } from "$lib/heldKeys";
   import { artUrl } from "$lib/art";
+  import { pointerMoved, pointerRests } from "$lib/pointer";
   import { cardActions, launched, nowPlayingCards, overlayCard, type NowCard, type NpAction } from "$lib/npActions";
   import Modal from "$lib/Modal.svelte";
   import NowPlaying from "$lib/NowPlaying.svelte";
@@ -110,6 +111,7 @@
     holdStop();
     npOpened = npCard;
     npSel = npActions[0]?.label ?? "";
+    pointerRests();
     npOpen = true;
   }
   function npMove(d: number) { if (npActions.length) npSel = npActions[clamp(npFocus + d, 0, npActions.length - 1)].label; }
@@ -303,9 +305,13 @@
     if (a.id === "jellyfin") return "video";
     return "apps";
   }
-  let gameTiles = $derived<Tile[]>(games.map((g) => ({ kind: "game", id: g.id, cat: "games", game: g })));
-  let appTiles = $derived<Tile[]>(apps.map((a) => ({ kind: "app", id: a.id, cat: catOf(a), app: a })));
-  let allTiles = $derived<Tile[]>([...gameTiles, ...appTiles]);
+  // One tile per id: a list that holds an id twice draws nothing at all (Svelte's keyed each
+  // throws), so a hand-edited config or a library with a game twice left a whole rail empty (FE-19).
+  const oncePerId = <T extends { id: string }>(xs: T[]): T[] => { const seen = new Set<string>(); return xs.filter((x) => !seen.has(x.id) && !!seen.add(x.id)); };
+  let gameTiles = $derived<Tile[]>(oncePerId(games).map((g) => ({ kind: "game", id: g.id, cat: "games", game: g })));
+  // The Media Library puts its own tile in (MEDIA_TILE): one of the user's with that id would be the same key twice.
+  let appTiles = $derived<Tile[]>(oncePerId(apps).filter((a) => !(mediaAvail && a.id === "media-library")).map((a) => ({ kind: "app", id: a.id, cat: catOf(a), app: a })));
+  let allTiles = $derived<Tile[]>(oncePerId([...gameTiles, ...appTiles]));
   let catId = $derived(CATEGORIES[catSel].id);
   // Home = pinned favorites first, then recents (games by last-played, apps by launch order),
   // filtered by the recents_show setting (games | apps | both), not already pinned.
@@ -611,13 +617,21 @@
     else if (key === "power") openPower();
   }
   // numeric settings: also typeable via a real <input> while editing
+  // Escape (and the pad's East) leave a settings field without saving it: the blur that ends
+  // the edit fires `change`, which would otherwise save the very text being thrown away (FE-21).
+  let discardingEdit = false;
+  function discardEdit() {
+    discardingEdit = true;
+    try { (document.activeElement as HTMLElement | null)?.blur?.(); } finally { discardingEdit = false; }
+    settingsEditing = false;
+  }
   function setNum(d: NumDef, raw: number) {
-    if (!cfg || Number.isNaN(raw)) return;
+    if (!cfg || discardingEdit || Number.isNaN(raw)) return;
     patchSettings(d.set(normalizeNum(d, raw)));
   }
   // text settings (background image path, search URL)
   function setText(d: TextDef, raw: string) {
-    if (!cfg) return;
+    if (!cfg || discardingEdit) return;
     patchSettings(d.set(raw.trim()));
   }
   function onBgColor(e: Event) {
@@ -675,7 +689,7 @@
     // item id let a replay of the same item share a key, and the first instance's exit
     // then cleared the card of the one still playing.
     api.mediaPlay(id, name, startSecs)
-      .then((key) => { nowList = launched({ id: key, kind: "app", name, category: "video" }, nowList); })
+      .then((key) => addNowCard({ id: key, kind: "app", name, category: "video" }))
       .catch((e) => reportError("Playback failed", e));
     later(() => (status = ""), 3500);
   }
@@ -698,6 +712,7 @@
   let deckFocus = $state(0);
   let deckOnClose = $state(false); // Down from a card: its Close is selected
   let deckBusy = false;
+  let deckGen = 0; // which overview a deck_list reply belongs to (XF-18)
   // An app's launcher icon/emoji for its card, matched by launch id then name (games show 🎮).
   function deckIcon(a: LiveApp): string {
     // Launch ids are `tileId#seq` ($lib/launchId) — match the tile id, then fall back to name.
@@ -717,6 +732,7 @@
     holdStop();
     npOpen = false;
     deckBusy = true;
+    deckGen++; // a refresh still out for an earlier overview is not for this one
     try {
       deckApps = await api.deckOpen(); // backend owns MRU ordering; do not sort by card index
       deckFocus = deckApps.length ? 1 : 0;
@@ -787,6 +803,19 @@
   // One launch at a time: a held/bounced button (or two input paths reacting to the same
   // press) fired launchTile several times per press on the couch box, and every repeat was
   // a fresh steam:// / spawn. The backend dedupes Steam games too; this keeps commands honest.
+  // Launch ids whose exit came before their launch had answered: a command that ends at once, or
+  // a single-instance app's helper. Its card was added after its only exit event and stayed for
+  // good (XF-19). Ids are unique per launch, so a kept id never matches a later one.
+  const exitedEarly = new Set<string>();
+  function exitedBeforeCard(id: string) {
+    exitedEarly.add(id);
+    if (exitedEarly.size > 50) exitedEarly.delete(exitedEarly.values().next().value as string);
+  }
+  /** Put a launch's card up front, unless it has already exited. */
+  function addNowCard(card: NowEntry) {
+    if (exitedEarly.delete(card.id)) return;
+    nowList = launched(card, nowList);
+  }
   let launchBusy = false;
   async function launchTile(t: Tile) {
     if (t.kind === "app" && t.app.id === "media-library") { mediaNav.openLibrary(); return; }
@@ -810,7 +839,7 @@
         await api.launchCommand(t.app.exec, name, id);
         recordRecentApp(t.app.id);
       }
-      nowList = launched({ id, kind: t.kind, name, category }, nowList);
+      addNowCard({ id, kind: t.kind, name, category });
     } catch (e) {
       // A toast that goes away, in the error colour: the status line kept "launch error: ..." on
       // screen until something replaced it (FE-10). The backend's reason is part of it.
@@ -1357,6 +1386,9 @@
     },
   ];
   const topOverlay = () => OVERLAYS.find((o) => o.open());
+  // Behind an open dialog the page is inert: Tab and Shift+Tab cannot reach a tile, so Space
+  // cannot launch one while the dialog stays up (XF-10). Keys still reach the window's handler.
+  const covered = $derived(!!topOverlay());
 
   // Whether the key event under way repeats a held key (not `e.repeat`: see $lib/heldKeys). Noted
   // while capturing, so a press that the screensaver swallows to wake up is known here too.
@@ -1384,10 +1416,10 @@
     // A real <input>/<select> is focused (settings number field, custom-launcher form):
     // let it handle typing/arrows natively; only Enter/Escape blur out of it.
     if (isTyping()) {
-      if (e.key === "Enter" || e.key === "Escape") {
+      if (e.key === "Escape") { discardEdit(); formOpen = false; }
+      else if (e.key === "Enter") {
         (document.activeElement as HTMLElement)?.blur();
         settingsEditing = false;
-        if (e.key === "Escape") formOpen = false;
       }
       return;
     }
@@ -1446,6 +1478,9 @@
       setBootError("config", `Couldn't load settings: ${e}`);
       return; // no cfg — don't load the library into a half-initialized state
     }
+    await loadLibrary();
+  }
+  async function loadLibrary() {
     // Art loads lazily per windowed row (see the winItems $effect), not per game here.
     try {
       const lib = await api.getLibrary();
@@ -1480,11 +1515,15 @@
       await rescanLibrary();
     }
   }
-  /** Re-run the boot loaders that are currently in an error state (the panel's Retry). */
+  /** Re-run the boot loaders that are currently in an error state (the panel's Retry). A library
+   *  error retries the library only: reading the config again put the file's copy over the
+   *  settings on screen, a change still being saved included (XF-9). A config retry reads it
+   *  only after the writes already sent have landed. */
   function retryBoot() {
     if (bootErrors.capability) loadCapability();
     if (bootErrors.catalog) loadCatalog();
-    if (bootErrors.config || bootErrors.library) loadConfigAndLibrary();
+    if (bootErrors.config) api.writesSettled().then(loadConfigAndLibrary);
+    else if (bootErrors.library) loadLibrary();
   }
 
   $effect(() => {
@@ -1522,6 +1561,14 @@
     };
   });
 
+  onMount(() => { // what failed after the press was done
+    const told = [
+      api.onStartFailed((e) => { status = ""; reportError(e.payload, e.payload); }),
+      api.onPlayFailed((e) => { status = ""; reportError(`Couldn't play ${e.payload}`, e.payload); }),
+    ];
+    return () => { for (const u of told) u.then((stop) => stop()).catch(() => {}); };
+  });
+
   onMount(() => {
     window.addEventListener("keydown", noteKeyDown, true);
     window.addEventListener("keyup", noteKeyUp, true);
@@ -1544,26 +1591,33 @@
     loadCatalog();
     loadConfigAndLibrary();
 
-    const off: Array<() => void> = [];
+    // The registrations themselves are kept, not only the ones that have answered: a page that
+    // goes away first still removes a listener whose answer comes later (XF-22).
+    const off: Array<Promise<() => void>> = [];
     // We add to nowList when we launch (we know game vs app there); the backend tells us when
     // the process/game exits — correlate by the launch id (the tile id), not the display name.
-    api.onAppExited((e) => {
+    off.push(api.onAppExited((e) => {
       const id = String(e.payload ?? "");
+      if (!nowList.some((x) => x.id === id)) exitedBeforeCard(id);
       nowList = nowList.filter((x) => x.id !== id);
       // Keep the overview honest if an app dies. Even with no cards left, keep Home visible;
       // dismissal remains explicit and can restore a leaderless stopped survivor if needed.
       // The selection stays on the same app (FE-5), not on whatever card took its slot.
+      // Only the newest refresh of this same overview may write: a reply that arrives after the
+      // overview was dismissed and opened again put exited apps back on the new one (XF-18).
+      const gen = ++deckGen;
       if (deckOpen) api.deckList().then((a) => {
+        if (!deckOpen || gen !== deckGen) return;
         const sel = deckFocus > 0 && deckApps[deckFocus - 1] ? cardKey(deckApps[deckFocus - 1]) : undefined;
         const i = sel === undefined ? -1 : a.findIndex((x) => cardKey(x) === sel);
         deckApps = a;
         deckFocus = i >= 0 ? i + 1 : clamp(deckFocus, 0, a.length);
         if (i < 0) deckOnClose = false; // the selected app is gone: never on to the next one's Close
       }).catch(() => {});
-    }).then((u) => off.push(u));
-    api.onLaunchNote((e) => { launchNote = e.payload; noteCount++; noteSeen = false; }).then((u) => off.push(u));
+    }));
+    off.push(api.onLaunchNote((e) => { launchNote = e.payload; noteCount++; noteSeen = false; }));
     // A tap dismisses an open overview, otherwise toggles Home / last owned app.
-    api.onGuideTap(() => {
+    off.push(api.onGuideTap(() => {
       if (overviewCovered()) deckOpen = false;
       if (deckOpen) closeDeck();
       else if (!deckBusy) api.switchApp().then((target) => {
@@ -1573,14 +1627,14 @@
         else if (target === "nothing") { if (!status) { status = "No app is open"; later(() => (status = ""), 2500); } }
         else if (target === "unchanged") reportError("Couldn't switch app", "No supported app could be brought to the foreground.");
       }).catch((e) => reportError("Couldn't switch app", e));
-    }).then((u) => off.push(u));
-    api.onGuideHold(() => { if (overviewCovered()) deckOpen = false; openDeck(); }).then((u) => off.push(u));
+    }));
+    off.push(api.onGuideHold(() => { if (overviewCovered()) deckOpen = false; openDeck(); }));
     // The on-screen keyboard over an app: only its pictures come from here (keyboard.rs).
-    api.onKeyboardDraw((e) => {
+    off.push(api.onKeyboardDraw((e) => {
       const look = { accent, font: getComputedStyle(document.querySelector("main")!).fontFamily };
       const draw = (lit: boolean) => drawKeyboard(e.payload, lit, look, pad.hints);
       api.keyboardPictures(e.payload.layer, draw(false), draw(true)).catch((err) => console.warn("[omnideck] keyboard", err));
-    }).then((u) => off.push(u));
+    }));
     // MPRIS Now Playing is event-driven (backend zbus watcher). One initial fetch covers the
     // window between mount and the listener attaching; after that, `media-changed` pushes
     // every track/status change in ms (works for native players + browser PWAs).
@@ -1589,16 +1643,32 @@
       const media = players.find((p) => p.bus === npOpened?.media?.bus);
       if (npOpened && media) npOpened = { ...npOpened, media }; // its last known song
     };
-    api.mediaNowPlaying().then(applyMedia).catch((e) => console.debug("[omnideck] media fetch failed", e));
-    api.onMediaChanged((e) => applyMedia(e.payload)).then((u) => off.push(u));
+    // Listen first, then ask for the state once: the answer is taken only if no event came in
+    // meanwhile, or a slow first answer replaced a newer "Playing" with an old "nothing" (XF-17).
+    let mediaEvents = 0;
+    const onMedia = api.onMediaChanged((e) => { mediaEvents++; applyMedia(e.payload); });
+    off.push(onMedia);
+    onMedia.then(() => {
+      const seen = mediaEvents;
+      api.mediaNowPlaying().then((all) => { if (mediaEvents === seen) applyMedia(all); })
+        .catch((e) => console.debug("[omnideck] media fetch failed", e));
+    });
     // Not over something the user opened meanwhile, nor behind something they started.
-    api.onMediaNext((e) => { if (!topOverlay() && starts === lastFilm) { holdStop(); nextUp = e.payload; } }).then((u) => off.push(u));
-    followPad().then((u) => off.push(u));
-    api.onGamepad((e) => {
+    off.push(api.onMediaNext((e) => { if (!topOverlay() && starts === lastFilm) { holdStop(); nextUp = e.payload; } }));
+    off.push(followPad());
+    off.push(api.onGamepad((e) => {
       const p = e.payload;
+      // A pad that goes away sends no release, so a held direction would repeat forever. This
+      // comes before the wake below: it is no press of a user, and with the screen dimmed the
+      // wake swallowed it and the cursor kept moving after the pad was gone (XF-21).
+      if (p.kind === "disconnected") { holdStop(); return; }
       // A press on a blanked screen only wakes it; it must not launch the tile underneath.
       if (padWake() && p.kind !== "button_released") {
-        if (p.kind === "axis_changed") stickWoke.set(p.code, { last: Math.abs(p.value), at: performance.now() });
+        if (p.kind === "axis_changed") {
+          stickWoke.set(p.code, { last: Math.abs(p.value), at: performance.now() });
+          // A stick let go while dimmed: whatever it was repeating stops, like on a lit screen.
+          if (Math.abs(p.value) < 0.25) holdStop();
+        }
         return;
       }
       // A stick push sends a run of axis events: only the first one woke the screen, and the next
@@ -1611,7 +1681,6 @@
         if (woke.last < 0.25 && now - woke.at >= 150) stickWoke.delete(p.code);
         else { woke.last = Math.abs(p.value); woke.at = now; return; }
       }
-      if (p.kind === "disconnected") { holdStop(); return; } // no release follows: a held direction would repeat forever
       if (p.kind === "button_pressed") {
         seeNote();
         const ov = topOverlay();
@@ -1624,7 +1693,7 @@
         if (p.code === "West") { favCurrent(); return; }
         if (p.code === "RightTrigger") { showInfo(); return; }
         if (p.code === "LeftTrigger" && npCard) { openNowPlaying(); return; } // L1 → Now Playing transport
-        if (p.code === "East") { settingsEditing = false; return; }
+        if (p.code === "East") { if (settingsEditing) discardEdit(); return; }
         if (p.code === "DPadLeft") holdStart(p.code, () => horiz(-1));
         else if (p.code === "DPadRight") holdStart(p.code, () => horiz(1));
         else if (p.code === "DPadUp") holdStart(p.code, () => moveItem(-1));
@@ -1651,7 +1720,7 @@
         if (!fn) { holdStop(); return; }
         if (heldCode !== code) holdStart(code, () => fn(dir));
       }
-    }).then((u) => off.push(u));
+    }));
 
     return () => {
       window.removeEventListener("keydown", noteKeyDown, true);
@@ -1669,7 +1738,7 @@
       pendingTimers.forEach(clearTimeout);
       holdStop();
       ambientStop();
-      off.forEach((u) => u());
+      for (const u of off) u.then((f) => f()).catch(() => {});
     };
   });
 
@@ -1692,7 +1761,12 @@
         .then((p) => p ? artUrl(p) : api.getArt(path))
         .then((d) => { if (seq === bgSeq) bgImageUrl = d ?? ""; })
         .catch((e) => { if (seq === bgSeq) bgImageUrl = ""; console.debug("[omnideck] bg image load failed", e); });
-    } else { bgImageUrl = ""; }
+    } else {
+      // A request still out for the previous path loses its say too: clearing the path while
+      // it was being prepared brought the old wallpaper back when it returned (XF-20).
+      ++bgSeq;
+      bgImageUrl = "";
+    }
   });
   // Ambient pad follows its settings; idempotent, so this is safe to run on every change. It is
   // music for the menu only: it played on under every game and film (FE-15), so it also needs
@@ -1726,7 +1800,7 @@
   {#if liveWallpaper === "waves" || liveWallpaper === "waves-plain"}<Waves {accent} concealed={wavesConcealed(liveWallpaper, { art: overlay?.kind === "art", imagery: hasImagery })} software={cap?.software_paint} />{/if}
   <div class="xbg-fade" class:dim={!hasImagery}></div>
 
-  <header>
+  <header inert={covered}>
     <div class="brand"><Icon name="mark" size="1.55em" />OMNIDECK</div>
     <div class="meta">
       <button class="badge gear" onclick={openSearch} title="Search (/)" aria-label="Search"><Icon name="search" /></button>
@@ -1738,7 +1812,7 @@
   </header>
 
   <!-- XMB cross -->
-  <div class="xmb">
+  <div class="xmb" inert={covered}>
     <div class="xcats" use:slide={catSel} style="transform: translate3d(calc(var(--axis) - {catSel + .5} * var(--cw)), 0, 0)">
       {#each CATEGORIES as c, i}
         <button class="xcat" class:sel={i === catSel} aria-current={i === catSel ? "true" : undefined} onclick={() => selectCategory(i)}>
@@ -1860,10 +1934,6 @@
     />
   {/if}
 
-  {#if helpOpen}
-    <HelpModal {inSession} onclose={() => (helpOpen = false)} />
-  {/if}
-
   {#if mediaNav.open}
     <MediaModal
       title={mediaNav.view?.title ?? "Media"}
@@ -1896,7 +1966,7 @@
       <div class="np-t-row">
         {#each npActions as a, i (a.label)}
           <button class="np-t-btn" class:sel={i === npFocus} title={a.label} aria-label={a.label}
-            onclick={() => { npSel = a.label; a.run(); }} onmouseenter={() => (npSel = a.label)}><Icon name={a.icon} /></button>
+            onclick={() => { npSel = a.label; a.run(); }} onmousemove={(e) => { if (pointerMoved(e)) npSel = a.label; }}><Icon name={a.icon} /></button>
         {/each}
       </div>
       <p class="np-t-hint">{#if npActions.length}{npActions[npFocus]?.label ?? ""} · {pad.hints.south} activate{" · "}{/if}{#if nowCards.length > 1}↑↓ other card{" · "}{/if}{pad.hints.east} close</p>
@@ -1920,9 +1990,9 @@
           <dt>Status</dt><dd>{infoTile.game.installed ? "Installed" : "Not installed"}</dd>
         </dl>
         <div class="confirm-btns">
-          <button class="cbtn danger" class:padfocus={infoFocus === 0} onmouseenter={() => (infoFocus = 0)} onclick={infoLaunch}>▶ Launch</button>
+          <button class="cbtn danger" class:padfocus={infoFocus === 0} onmousemove={(e) => { if (pointerMoved(e)) infoFocus = 0; }} onclick={infoLaunch}>▶ Launch</button>
           {#if steam}
-            <button class="cbtn" class:padfocus={infoFocus === 1} onmouseenter={() => (infoFocus = 1)} onclick={infoProperties}>Steam properties</button>
+            <button class="cbtn" class:padfocus={infoFocus === 1} onmousemove={(e) => { if (pointerMoved(e)) infoFocus = 1; }} onclick={infoProperties}>Steam properties</button>
           {/if}
         </div>
         {#if steam}
@@ -1937,12 +2007,12 @@
           <dt>Source</dt><dd>{appSource(infoTile.app)}</dd>
         </dl>
         <div class="confirm-btns">
-          <button class="cbtn danger" class:padfocus={infoFocus === 0} onmouseenter={() => (infoFocus = 0)} onclick={infoLaunch}>▶ Launch</button>
+          <button class="cbtn danger" class:padfocus={infoFocus === 0} onmousemove={(e) => { if (pointerMoved(e)) infoFocus = 0; }} onclick={infoLaunch}>▶ Launch</button>
           {#if infoCanEnhance}
-            <button class="cbtn" class:padfocus={infoFocus === 1} onmouseenter={() => (infoFocus = 1)} onclick={cycleEnhancement}>Enhancement: {enhancementLabel(infoEnhancement)}</button>
+            <button class="cbtn" class:padfocus={infoFocus === 1} onmousemove={(e) => { if (pointerMoved(e)) infoFocus = 1; }} onclick={cycleEnhancement}>Enhancement: {enhancementLabel(infoEnhancement)}</button>
           {/if}
           {#if infoCanRemove}
-            <button class="cbtn" class:padfocus={infoFocus === infoButtons - 1} onmouseenter={() => (infoFocus = infoButtons - 1)} onclick={infoRemove}>Remove</button>
+            <button class="cbtn" class:padfocus={infoFocus === infoButtons - 1} onmousemove={(e) => { if (pointerMoved(e)) infoFocus = infoButtons - 1; }} onclick={infoRemove}>Remove</button>
           {/if}
         </div>
         {#if infoCanEnhance}
@@ -1962,7 +2032,7 @@
       <h2 id="dlg-power">Power</h2>
       <div class="catlist">
         {#each POWER as p, i}
-          <button type="button" class="crow" class:focused={i === powerFocus} onmouseenter={() => (powerFocus = i)} onclick={() => { powerFocus = i; powerActivate(); }}>
+          <button type="button" class="crow" class:focused={i === powerFocus} onmousemove={(e) => { if (pointerMoved(e)) powerFocus = i; }} onclick={() => { powerFocus = i; powerActivate(); }}>
             <span class="cicon" style="background:#22304a"><Icon name={p.icon} /></span>
             <span class="cname">{powerLabel(p)}</span>
           </button>
@@ -2015,12 +2085,16 @@
       accents={ACCENTS} accent={cfg.settings.accent ?? "#4cc2ff"} />
   {/if}
 
+  <!-- Help last: "?" opens it over the list dialogs, so it must be drawn above them (FE-17). -->
+  {#if helpOpen}
+    <HelpModal {inSession} onclose={() => (helpOpen = false)} />
+  {/if}
   {#if overscanOpen}
     <OverscanCalibration bind:this={overscanCal} pct={cfg?.settings?.overscan_pct ?? 0}
       onpreview={(p) => (overscanPreview = p)} onconfirm={overscanDone} oncancel={() => overscanDone(null)} />
   {/if}
 
-  <NowPlaying cards={nowCards} {inSession} onerror={reportError}
+  <NowPlaying cards={nowCards} {inSession} inert={covered} onerror={reportError}
     ondismiss={(id) => (nowList = nowList.filter((x) => x.id !== id))} />
 
   {#if status || launchNote}<div class="toast">{status || launchNote}</div>{/if}
@@ -2039,7 +2113,7 @@
     </div>
   {/if}
 
-  <footer>
+  <footer inert={covered}>
     {#if diagnostics}
       <button class="fpsbtn" title="Webview frames · click to reset" onclick={resetFpsStats}>{fps} fps · avg {fpsAvg} · lo {fpsLo > 999 ? "—" : fpsLo} · hi {fpsHi} · {cap?.tier ?? "?"}</button>
     {:else if catId !== "settings" && itemCount}

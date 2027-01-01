@@ -157,7 +157,7 @@ fn cmdline(pid: u32) -> Option<Vec<String>> {
 }
 
 fn parent_pid(pid: u32) -> Option<u32> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let stat = crate::proc::read_proc(pid, "stat")?;
     // `pid (comm) state ppid …` — comm may contain spaces/parens, so split after the last ')'.
     stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok()
 }
