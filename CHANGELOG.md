@@ -577,6 +577,16 @@ All notable changes to OmniDeck are documented here. Format follows
   401. It now sends `Authorization: MediaBrowser Token="…"`, which 10.x accepts too.
 - **A Jellyfin API key works**: a key belongs to no user, so `[media_server]` has a new `user_id`
   for it. Without one, the error now says so instead of a bare HTTP 400.
+- **Pictures that could not be fetched come back by themselves.** A poster, cover or site icon that was asked
+  for while the network or the media server was away stayed blank until OmniDeck was started again. A disk that
+  was full for a moment left half an icon behind for good.
+- **The Media Library works at the first press after sleep.** The server had closed the kept connections
+  meanwhile, and the first request on each of them failed: a folder, a film, a watched mark.
+- **The session bus can end without OmniDeck.** When D-Bus crashed or was restarted, OmniDeck ended too, in the
+  console session with the open app and gamescope.
+- **The background music no longer freezes the page** when the sound service (PipeWire) ends or hangs just
+  after an app was opened.
+- Reading Lutris' library with little room in `/tmp` no longer fills the rest of it with pieces of the copy.
 - **Home comes back when its page crashes or hangs**: WebKit draws the page in a process of its
   own. When that died, Home kept its last picture and nothing worked any more, Guide neither: who
   was in an app stayed there until the session was restarted. The page is loaded again now, at
