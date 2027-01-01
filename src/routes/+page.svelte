@@ -1642,7 +1642,7 @@
     off.push(api.onGuideTap(() => {
       // The page stood still for a moment and somebody pressed again: both presses come at once, and the
       // second would take back what the first did. No thumb is that fast, so together they are one.
-      const atOnce = performance.now() - lastTap < 100;
+      const atOnce = performance.now() - lastTap < 50;
       lastTap = performance.now();
       if (atOnce) return;
       if (overviewCovered()) deckOpen = false;
