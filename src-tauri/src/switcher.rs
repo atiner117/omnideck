@@ -180,7 +180,11 @@ fn page_that_plays(pages: &[(Window, &str)], song: &str, playing: bool, front: O
     let only = match (named.next(), named.next()) { (Some((window, _)), None) => Some(*window), _ => None };
     // Paused, it keeps the song (see above), and the other title may have the word in it by chance. But
     // while it plays, one page alone naming it is the one: the same song was started over there.
-    if same.as_ref().is_some_and(|b| b.sure) && !(playing && only.is_some()) { return same; }
+    if let Some(b) = same.clone().filter(|b| b.sure && !(playing && only.is_some())) {
+        // Playing without its name in the title: it may have gone over already, and that title is late.
+        let named = pages.iter().any(|(w, title)| *w == b.window && names(title, song));
+        return Some(PlayingPage { sure: named || !playing, ..b });
+    }
     if let Some(window) = only { return Some(page(window, true)); }
     let front = front.filter(|f| playing && pages.iter().any(|(w, _)| w == f)).map(|w| page(w, false));
     same.or(front).or(before.map(|b| page(b.window, false)))
@@ -2966,6 +2970,9 @@ mod tests {
         assert_eq!(rests(["Music", "Blue planet"], "Blue", Some(video), on(music, "Blue", true)), on(music, "Blue", true));
         // The same song on the other page, after it: that page names it now.
         assert_eq!(plays(["Music", "Blue - Video"], "Blue", Some(video), on(music, "Blue", true)), on(video, "Blue", true));
+        // That page's title comes a moment later: not sure until then, so it is looked at again.
+        assert_eq!(plays(["Music", "Video"], "Blue", Some(video), on(music, "Blue", true)), on(music, "Blue", false));
+        assert_eq!(rests(["Music", "Video"], "Blue", Some(video), on(music, "Blue", true)), on(music, "Blue", true));
         // A page that never names its song: it was in front when it started, and keeps it when it is not any more.
         assert_eq!(plays(["Blue • Band", "Video"], "A film", Some(video), on(music, "Blue", true)), on(video, "A film", false));
         assert_eq!(plays(["Music", "Video"], "A film", Some(music), on(video, "A film", false)), on(video, "A film", false));
