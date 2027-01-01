@@ -1294,6 +1294,22 @@ fn without_wrapper(tree: Vec<(u32, u64)>, wrapper: impl Fn(u32) -> bool, windowl
     if windowless || rest.is_empty() { (tree, None) } else { (rest, kept.last().copied()) }
 }
 
+/// How long a game that did not start in time may still come.
+const LATE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+/// Steam can need far longer than we wait for a game: an update first, or its shaders on a slow
+/// machine. The game then came up with no card, and closing everything left it running. None if it
+/// does not come, or its tile was pressed again: then that launch has it.
+fn came_late(appid: &str, name: &str, id: Option<&str>, within: std::time::Duration, tick: std::time::Duration) -> Option<SteamWatchGuard> {
+    let start = std::time::Instant::now();
+    while start.elapsed() < within {
+        std::thread::sleep(tick);
+        if STEAM_WATCHED.lock().unwrap_or_else(|e| e.into_inner()).contains_key(appid) { return None; }
+        if steam_app_process_running(appid) { return SteamWatchGuard::claim(appid, name, id); }
+    }
+    None
+}
+
 /// Exit watchdog for a Steam launch (M2): the `steam://` URI returns immediately, so we
 /// poll for the game's `reaper SteamLaunch AppId=` process (registry.vdf's "Running" flag
 /// as a fallback for older clients) — wait for it to appear (cold start can be slow), then
@@ -1312,9 +1328,10 @@ fn without_wrapper(tree: Vec<(u32, u64)>, wrapper: impl Fn(u32) -> bool, windowl
 /// `steam://rungameid` only makes Steam pop "already running" and re-raise the game
 /// mid-load, which wedged KH3 on a black frame on the couch box, 2026-09-13).
 pub fn watch_steam_game(app: tauri::AppHandle, appid: String, name: String, id: Option<String>, guard: SteamWatchGuard) {
+    let launch_id = id.clone();
     let exit_key = id.unwrap_or_else(|| name.clone());
     std::thread::spawn(move || {
-        let _guard = guard; // released when this thread returns, on every path below
+        let mut guard = Some(guard); // released when this thread returns, on every path below
         let reg = steam_registry_path();
         // Once the process has been seen, its absence is a confirmed exit — no registry
         // needed. Before that, fall back to the registry (None = unknown).
@@ -1349,9 +1366,13 @@ pub fn watch_steam_game(app: tauri::AppHandle, appid: String, name: String, id: 
             }
         }
         if !started {
-            tracing::warn!("watchdog: '{name}' never reported running; giving up");
-            let _ = app.emit("app-exited", exit_key);
-            return;
+            tracing::warn!("watchdog: '{name}' never reported running; its tile can start it again");
+            let _ = app.emit("app-exited", exit_key.clone());
+            drop(guard.take());
+            guard = came_late(&appid, &name, launch_id.as_deref(), LATE, std::time::Duration::from_secs(3));
+            if guard.is_none() { return; }
+            if let Some(game) = steam_games().iter().find(|g| g.appid == appid) { let _ = app.emit("app-came-late", steam_card(game)); }
+            running();
         }
         tracing::info!("watchdog: '{name}' is running");
         // Phase 2: wait for exit. running()==None means "unknown" (registry momentarily
@@ -1553,6 +1574,26 @@ mod tests {
         assert!((350..2000).contains(&waited()), "until its watcher is done");
         watcher.join().unwrap();
         assert!(SteamWatchGuard::claim(&appid, "Game", None).is_some(), "and then it can start");
+    }
+
+    /// An update can take longer than we wait for a game. It is ours when it comes after all, unless
+    /// its tile was pressed again meanwhile.
+    #[test]
+    fn a_game_that_comes_late_is_watched_again() {
+        use std::time::Duration;
+        let appid = format!("5{}", std::process::id());
+        let late = |within| super::came_late(&appid, "Game", Some("steam:5#1"), Duration::from_millis(within), Duration::from_millis(20));
+        assert!(late(100).is_none(), "it never came");
+        let pressed_again = SteamWatchGuard::claim(&appid, "Game", None).expect("not watched yet");
+        assert!(late(5000).is_none(), "the new launch has it");
+        drop(pressed_again);
+        let mut sh = std::process::Command::new("sh")
+            .args(["-c", "sleep 30; :", "SteamLaunch", &format!("AppId={appid}")]).spawn().expect("spawn sh");
+        let guard = late(5000);
+        let again = SteamWatchGuard::claim(&appid, "Game", None).is_none();
+        let _ = sh.kill();
+        let _ = sh.wait();
+        assert!(guard.is_some() && again, "it is watched");
     }
 
     /// Explicit close-all must reach a Steam game OmniDeck launched (couch box 2026-09-15: the

@@ -161,6 +161,8 @@ export const onAppExited = (cb: EventCallback<string>): Promise<UnlistenFn> => l
 export const onStartFailed = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("start-failed", cb);
 /** A film the player could not open; the payload is its name. */
 export const onPlayFailed = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("play-failed", cb);
+/** A Steam game that comes up long after its launch was given up: an update came first. */
+export const onAppCameLate = (cb: EventCallback<LiveApp>): Promise<UnlistenFn> => listen<LiveApp>("app-came-late", cb);
 /** Something about a launch the user should know (an enhanced tile that opened normally). */
 export const onLaunchNote = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("launch-note", cb);
 export const onGamepad = (cb: EventCallback<GamepadEvent>): Promise<UnlistenFn> =>
