@@ -757,6 +757,13 @@ scenario("in a paused film interpolation waits until it goes on", function()
   check(labels() == "" and state().interp == "off", "and stays off")
 end)
 
+scenario("Escape and a double click leave full screen on a desktop only", function()
+  start({ env = { GAMESCOPE_WAYLAND_DISPLAY = "gamescope-0" } })
+  check(W.keys.ESC and W.keys.MBTN_LEFT_DBL, "in the session both are taken")
+  start({ env = { GAMESCOPE_WAYLAND_DISPLAY = false } })
+  check(not W.keys.ESC and not W.keys.MBTN_LEFT_DBL, "on a desktop they are mpv's own")
+end)
+
 scenario("a film that starts in the middle gets interpolation once it runs", function()
   local opts = { ["omnideck-interp"] = "smooth", ["omnideck-denoise"] = "yes" }
   start({ props = { start = "47", ["script-opts"] = opts } })
