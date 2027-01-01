@@ -2297,11 +2297,8 @@ fn is_slow_start(app: &crate::watchdog::LiveApp) -> bool {
     !app.had_window
         && (web_tile(None, "", &app.exec).is_some()
             || crate::watchdog::younger_than(app.starttime, crate::watchdog::APP_STARTING)
-            || (crate::watchdog::younger_than(app.starttime, LOADING) && is_working(app.group)))
+            || (crate::watchdog::just_started(app.starttime) && is_working(app.group)))
 }
-
-/// The longest a program loads before its first window.
-const LOADING: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// Do the processes of `group` compute (a tenth of a core or more) or wait for a disk? Takes up to 0.3 s.
 fn is_working(group: u32) -> bool {
