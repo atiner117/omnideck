@@ -11,15 +11,18 @@ one controller. Easy enough for anyone in the house, deep enough to make tinkere
 
 [![CI](https://github.com/atiner117/omnideck/actions/workflows/ci.yml/badge.svg)](https://github.com/atiner117/omnideck/actions/workflows/ci.yml)
 
-> **v0.2.0** — session-validated on hardware: gamescope session boot, app switcher,
-> global hotkeys, Jellyfin media library with mpv direct-play, AUR packaging built in CI.
+> This page describes the current `main` branch. For a release, read the README at its tag.
+> What changed: [CHANGELOG.md](CHANGELOG.md).
 
 </div>
 
 <p align="center">
-  <img src="docs/img/rail.png" width="49%" alt="XMB rail — Games category" />
-  <img src="docs/img/media-library.png" width="49%" alt="Jellyfin media library — Continue Watching" />
+  <img src="docs/img/rail.webp" width="49%" alt="The Games category: a row of category icons above a list of games" />
+  <img src="docs/img/grid.webp" width="49%" alt="The same games as a poster grid" />
+  <img src="docs/img/media-library.webp" width="49%" alt="The Jellyfin media library: Continue Watching, Next Episodes and Latest" />
+  <img src="docs/img/overview.webp" width="49%" alt="The overview of open apps: Home, a game and Spotify, each app with its own Close" />
 </p>
+<p align="center"><sub>Sample data, without box art. Your own library shows its covers.</sub></p>
 
 ---
 
@@ -35,7 +38,53 @@ The design goal: **a beginner can use it in 30 seconds, and an expert says "woah
 e.g. routing your owned media through mpv with VapourSynth upscaling/interpolation
 profiles when the hardware can handle it.
 
-## What works today
+## Highlights
+
+- **All your games in one place:** Steam, Lutris and Heroic (Epic, GOG, Amazon).
+- **Streaming and music:** Netflix, Disney+, YouTube, Spotify and more, each as its own tile.
+- **Your own films and shows:** browse Jellyfin and play in mpv. It resumes where you stopped and
+  offers the next episode.
+- **One controller for everything:** in a gamescope session the pad also works as a mouse in web
+  pages and apps, and **L3** opens an on-screen keyboard there for logins and search fields.
+- **Switch like on a console:** tap **Guide** for Home and back, hold it for everything that is open.
+  A game is paused while you are away.
+- **Your phone as a remote:** playback, volume and navigation from a web page on your own network.
+  It is off by default; see [Phone remote](#phone-remote).
+- **Made for a TV:** six themes, rail, grid and list layouts, overscan calibration, and a
+  screensaver against OLED burn-in.
+- **Private:** no account, no telemetry. See [Privacy](#privacy).
+
+## Install
+
+OmniDeck is not in the AUR or on Flathub yet, so for now you build it yourself. On Arch or CachyOS:
+
+```bash
+sudo pacman -S --needed git base-devel rust bun webkit2gtk-4.1 gst-plugins-good
+git clone https://github.com/atiner117/omnideck && cd omnideck
+bun install
+bun run tauri build --no-bundle
+./src-tauri/target/release/omnideck
+```
+
+On other distributions, install what [Requirements](#requirements) lists and run the same commands
+from `git clone` on.
+
+For the console mode, add the session and the controller's access to launched apps:
+
+```bash
+sudo pacman -S --needed gamescope xorg-xprop mpv
+sudo ./packaging/install-session.sh
+sudo cp packaging/60-omnideck-uinput.rules /etc/udev/rules.d/
+```
+
+Reboot, then pick **OmniDeck** on the login screen. To undo it, remove the files that
+`install-session.sh` names in its `To remove:` line, and the udev rule.
+
+**Coming from 0.1.0?** Your settings carry over. Keep a copy of `~/.config/omnideck/config.toml` if
+you might go back: 0.1.0 removes every setting it does not know the first time it saves, including
+the media server and its login.
+
+## Features in detail
 
 - 🎮 **Steam library** — scans `libraryfolders.vdf` + appmanifests (incl. network-mounted
   libraries), launches games, sorts by name/recent.
@@ -51,7 +100,9 @@ profiles when the hardware can handle it.
   cascade), focus states, hold-to-repeat, plus mouse/wheel.
 - 🍿 **Jellyfin media library** — browse Continue Watching / Latest / your libraries
   (series → seasons → episodes) inside OmniDeck and **direct-play through mpv** with
-  hardware decode; an existing `jellyfin-mpv-shim` pairing is adopted automatically
+  hardware decode. A film resumes where you stopped, `□`/`X` marks it watched, and when an episode
+  ends the next one is offered (it never starts by itself).
+  An existing `jellyfin-mpv-shim` pairing is adopted automatically
   (zero setup), and `[media_server] mpv_args` can reuse your mpv/VapourSynth profiles.
 - 🎞️ **Auto-tuned playback profiles** — when mpv is built with VapourSynth, OmniDeck
   generates a display-aware profile set (`~/.config/omnideck/mpv-profiles/`) and uses it
@@ -194,6 +245,9 @@ bun run tauri build --no-bundle    # release binary -> src-tauri/target/release/
 | Favorite (pin to Dashboard) | `F` | □ / X (West) |
 | Search | `/` | Select |
 | Add apps | `A` | △ / Y (North) |
+| Item info | `I` | R1 |
+| Now Playing controls | `N` | L1 |
+| Help | `?` or `F1` | Settings → Controls & help |
 | Home | `H` | Start / Options |
 | Settings | `P` | Navigate to Settings |
 | Toggle frame diagnostics | `F3` | — |
@@ -201,6 +255,7 @@ bun run tauri build --no-bundle    # release binary -> src-tauri/target/release/
 | Home ⇄ last OmniDeck-launched app (session) | `Ctrl+Alt+Home` | Guide (tap) |
 | Open recent-app task overview (session) | `Ctrl+Alt+Insert` | Guide (hold ≥ 0.8 s) |
 | Close all OmniDeck-launched apps (explicit emergency chord) | `Ctrl+Alt+End` | — |
+| On-screen keyboard over an app, not in games (session) | — | L3 (R3 moves it) |
 
 The hints on screen use the button names of the controller you last used.
 
@@ -325,7 +380,7 @@ session_hotkeys = true                  # Ctrl+Alt+Home / Insert / End in the se
 art_cache_mb = 0                        # poster cache size on disk; 0 = 200 MB
 mpv_args = []                           # your own mpv flags; set, they replace the generated profiles
 
-[remote]                                # phone remote, off by default; see the 0.2.0 notes
+[remote]                                # phone remote, off by default; see "Phone remote"
 enabled = false                         # on the next start a token is written here, then open
 port = 8765                             # http://<this machine>:8765/#<token> on the phone
 
@@ -334,7 +389,20 @@ env = { MANGOHUD = "1" }
 args = ["--verbose"]
 ```
 
-Debug helpers (headless, no window): `omnideck probe`, `scan`, `config`,
+### Phone remote
+
+OmniDeck has no screen for this yet, so it takes one edit by hand:
+
+1. Set `enabled = true` under `[remote]` in `config.toml` and restart OmniDeck. It writes a `token`
+   into the same section.
+2. On your phone, in the same network, open `http://<this machine>:8765/#<token>`.
+
+It controls playback, volume and OmniDeck's own screens, not the app in front. Anyone with the token
+can use it, and the connection is plain HTTP, so keep it to a network you trust.
+
+### Debug helpers
+
+Headless, no window: `omnideck probe`, `scan`, `config`,
 `catalog`, `gridart <appid>`, `media`, `mediasrv`, `watched <id> [--un]`, `mpvprofiles`,
 `bgprep <image>`, `logs`, `doctor` (and `omnideck --help` / `--version`).
 
@@ -426,7 +494,9 @@ Good to know:
   in `packaging/M2-RESULTS.md`)
 - App/streaming **icons** (favicons + bundled icon set) for non-game tiles
 - Native/flatpak catalog expansion (verified Flathub IDs)
-- **Packaging** (AUR, Flatpak, AppImage)
+- **Packaging**: AUR first (the `PKGBUILD` is built in CI), then Flatpak and AppImage
+- Screens for what is built but not reachable yet: sleep timer, audio output, PIN, config backup,
+  pairing the phone remote
 - Emulator game sources (Lutris and Heroic are imported); auto display-resolution scaling
 - Eventually a cut-down **Windows** build (windowed launcher; no gamescope session)
 
