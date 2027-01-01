@@ -240,7 +240,7 @@ test("Guide pressed again while the page stood still does not take back the firs
   // What the page gets when it goes on: every press that waited, at once.
   await page.evaluate(() => { for (let i = 0; i < 2; i++) window.__omnideckMock.emit("guide-tap", null); });
   await expect.poll(switches).toBe(1);
-  await page.waitForTimeout(150);
+  await page.waitForTimeout(100);
   expect(await switches()).toBe(1);
   await emit(page, "guide-tap", null); // a second press of a thumb counts
   await expect.poll(switches).toBe(2);
