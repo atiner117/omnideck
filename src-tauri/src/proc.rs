@@ -20,7 +20,7 @@ pub fn spawn_lasting(cmd: Command) -> std::io::Result<Child> {
         let (tx, rx) = channel::<SpawnJob>();
         std::thread::spawn(move || {
             for (mut cmd, reply) in rx {
-                let _ = reply.send(cmd.spawn());
+                let _ = reply.send(cmd.spawn().inspect(|child| give_way(child.id())));
             }
         });
         tx
@@ -29,6 +29,19 @@ pub fn spawn_lasting(cmd: Command) -> std::io::Result<Child> {
     let gone = || std::io::Error::other("the launch thread has ended");
     SPAWNER.send((cmd, reply)).map_err(|_| gone())?;
     child.recv().map_err(|_| gone())?
+}
+
+/// When memory runs out, the kernel ends the process with the highest score: its size, plus its
+/// `oom_score_adj`. Everything in the session starts with the same one, so once the big app was gone
+/// the next could be Xwayland, and then all of it ends: the menu and every other app. What the user
+/// starts goes first. Its children inherit it, Steam's games too. Chromium's pages have 300 by
+/// themselves, so a page still goes before its browser.
+pub fn give_way(pid: u32) {
+    const SOONER: i32 = 200;
+    let own = read_proc(std::process::id(), "oom_score_adj").and_then(|s| s.trim().parse::<i32>().ok()).unwrap_or(0);
+    if let Err(e) = std::fs::write(format!("/proc/{pid}/oom_score_adj"), (own + SOONER).min(1000).to_string()) {
+        tracing::debug!("launch: {pid} keeps its place when memory runs out: {e}"); // it may have ended already
+    }
 }
 
 /// `Command::output()` with a deadline: spawn, drain stdout on a reader thread, poll
@@ -205,6 +218,16 @@ mod tests {
         let _ = lasting.kill();
         let _ = lasting.wait();
         assert!(alive, "killed when the calling thread ended");
+    }
+
+    #[test]
+    fn when_memory_runs_out_an_app_goes_before_omnideck() {
+        let score = |pid: u32| super::read_proc(pid, "oom_score_adj").unwrap().trim().parse::<i32>().unwrap();
+        let mut app = spawn_lasting({ let mut c = Command::new("sleep"); c.arg("30"); c }).unwrap();
+        let (own, its) = (score(std::process::id()), score(app.id()));
+        let _ = app.kill();
+        let _ = app.wait();
+        assert_eq!(its, (own + 200).min(1000));
     }
 
     #[test]

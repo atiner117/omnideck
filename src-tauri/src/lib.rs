@@ -70,6 +70,7 @@ fn warm_steam_if_session() {
     std::thread::spawn(
         || match std::process::Command::new("steam").arg("-silent").spawn() {
             Ok(mut child) => {
+                proc::give_way(child.id());
                 tracing::info!(
                     pid = child.id(),
                     "started Steam silently for session input readiness"
