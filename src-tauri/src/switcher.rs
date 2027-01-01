@@ -1325,19 +1325,41 @@ fn home_from_foreign(gen: u64, under_overview: bool) -> bool {
     }).flatten();
     if raise_deck(gen, Over::AnyWindow) != Reclaim::Done(true) { return false; }
     deck_home();
+    if left.is_none() { hide_covered(gen); }
     if let Some(win) = left {
         let (pid, appid) = with_x11(|conn, _| (window_pid(conn, win), steam_appid(conn, win, steam_game_atom(conn))))
             .unwrap_or_default();
         // A Steam game has a card, which belongs in front of the apps used before it.
         let game = crate::watchdog::steam_games().into_iter()
             .find(|g| is_game_window(pid, appid, g, std::process::id())).map(|g| g.reaper);
+        // Not the launcher a handed-off game came from: that one looks after its game.
+        let handed_off = if game.is_none() { pid.and_then(crate::watchdog::pause_handed_off_game) } else { None };
+        if handed_off.is_none() { hide_covered(gen); }
         if let Some(reaper) = game { remember_group(reaper); }
-        let game = game.or_else(|| crate::watchdog::pause_handed_off_game(pid?));
+        let game = game.or(handed_off);
         *crate::sync::lock_or_recover(&FOREIGN, "switcher.FOREIGN") = Some(Foreign { win, newest: true, under_overview, game });
     }
     pause_covered_steam_games();
     guard_from_steam(gen, None);
     true
+}
+
+/// Home came in front of a window that is not ours (a question of Steam's, Big Picture). An app that
+/// was open under that window waits like any other behind Home: hidden, paused if it is silent, and a
+/// film stands still. Left as it was, the film would play on there with nobody watching.
+fn hide_covered(gen: u64) {
+    let hidden = if_current(gen, || with_x11(|conn, root| {
+        let visible = visible_owned(conn, root, &crate::watchdog::live_groups());
+        if visible.is_empty() { return Vec::new(); }
+        match unmap_all(conn, visible, None) {
+            HideUnmap::Unmapped { visible, .. } => visible,
+            HideUnmap::Partial(wins) => { XHide.keep_hidden(&wins); Vec::new() }
+            _ => Vec::new(),
+        }
+    })).flatten().unwrap_or_default();
+    if hidden.is_empty() { return; }
+    for &(_, group) in &hidden { remember_group(group); } // its card comes before older ones
+    let _ = XHide.record_and_freeze(&hidden, None);
 }
 
 /// Home is in front: pause the Steam games behind it. Not one that has no window yet, it is
