@@ -22,8 +22,5 @@
 - Text is always interpolated, never `{@html}`.
 
 ## Open
-1. **No Tab trap in dialogs** — `medium`. `aria-modal` alone does not make the page behind inert:
-   Shift+Tab from a dialog reaches a tile, and Space launches it. A hard trap would fight the catalog,
-   which uses Tab for its sort order; `inert` on everything behind the dialog does not.
-2. **Arrow keys never move the native focus** — `low`, on purpose: `onKey` prevents their default
+1. **Arrow keys never move the native focus** — `low`, on purpose: `onKey` prevents their default
    for the launcher's own cursor. Whoever uses a screen reader has to use Tab.
