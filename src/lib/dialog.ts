@@ -1,7 +1,7 @@
 // a11y: move focus into a dialog when it opens (so screen readers announce it), and restore
 // focus to the opener when it closes. No Tab-trap on purpose — nav is controller-first via
 // arrow keys, and the catalog binds Tab to its sort toggle; a hard trap would fight both.
-// Used by <Modal> and the first-run wizard (which has its own full-screen shell).
+// Used by <Modal>, the overview and the first-run wizard (which have shells of their own).
 import { tick } from "svelte";
 
 /** The opener of a dialog that has just closed, until the focus is back on it. */
@@ -14,7 +14,7 @@ function onlyTheTop() {
   for (const d of open) {
     d.inert = d !== open.at(-1);
     const backdrop = d.previousElementSibling;
-    if (backdrop instanceof HTMLElement && backdrop.matches(".prefs-backdrop")) backdrop.inert = d.inert;
+    if (backdrop instanceof HTMLElement && backdrop.matches(".prefs-backdrop, .deck-scrim")) backdrop.inert = d.inert;
   }
 }
 

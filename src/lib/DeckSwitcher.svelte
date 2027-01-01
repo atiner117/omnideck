@@ -1,6 +1,7 @@
 <!-- Controller task overview: Home is always first; app cards preserve the backend's MRU order.
      The page owns keyboard/gamepad routing and all IPC. -->
 <script lang="ts">
+  import { dialogFocus } from "./dialog";
   import { cardKey, type LiveApp } from "./backend";
   import { pad } from "./pad.svelte";
 
@@ -43,7 +44,7 @@
      onclick={onclose} onkeydown={(e) => { if (e.key === "Escape") onclose(); }}></div>
 <!-- ARIA in HTML allows role=dialog on <section>; kept a section so `section.deck` selectors stay. -->
 <!-- svelte-ignore a11y_no_noninteractive_element_to_interactive_role -->
-<section class="deck" role="dialog" aria-modal="true" aria-label="Task overview">
+<section class="deck" role="dialog" aria-modal="true" aria-label="Task overview" use:dialogFocus>
   <h2>Recent apps</h2>
   <div class="deck-row">
     <div class="deck-card" class:sel={focus === 0}>
