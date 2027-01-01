@@ -226,7 +226,7 @@ On a controller, **Select** opens search with an **on-screen keyboard** (D-pad t
 grid_columns = 6
 sort = "alpha"                          # alpha | recent
 show_runtimes = false                   # show Proton / Steam runtimes
-accent = "#b14cff"
+accent = "#4cc2ff"
 ui_scale = "medium"                     # small | medium | large | huge | custom
 ui_scale_custom = 1.6                   # multiplier used when ui_scale = "custom"
 bg_blur = 0.0                           # background cover-art blur, px (0 = sharp)

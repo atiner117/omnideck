@@ -26,7 +26,8 @@
   const sessionRows: Array<[string, string, string]> = $derived([
     ["Home ⇄ last app", "Ctrl+Alt+Home", `${pad.hints.guide} tap`],
     ["Recent apps / task overview", "Ctrl+Alt+Insert", `${pad.hints.guide} hold`],
-    ["Close apps (explicit shortcut)", "Ctrl+Alt+End", `Overview: ↓ ${pad.hints.south}, or ${pad.hints.select}`],
+    ["Close one app", "Overview: ↓ Enter", `Overview: ↓ ${pad.hints.south}, or ${pad.hints.select}`],
+    ["Close all apps", "Ctrl+Alt+End", "—"],
     ["On-screen keyboard", "—", `${pad.hints.l3} (${pad.hints.r3} moves it)`],
   ]);
 </script>
