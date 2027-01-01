@@ -1,7 +1,7 @@
 # couchlab — the agent's couch
 
 `packaging/couchlab/couchlab.sh` drives the **real** OmniDeck session on the couch box
-(r2d2: NVIDIA + Sony A8F over HDMI, gamescope, SDDM autologin) from any machine with SSH
+(NVIDIA, an OLED TV over HDMI, gamescope, SDDM autologin; its SSH name goes in `COUCHLAB_HOST`) from any machine with SSH
 to it, and brings back evidence an agent can read: gamescope's composited frame, the DRM
 plane/CRTC/atom state, every omnideck log line written during the run, and a verdict from
 the local vision model. Nothing here touches the app; it is the couch test made scriptable.
@@ -11,7 +11,7 @@ couchlab.sh state                    # ground truth + risk flags (read-only)
 couchlab.sh shot [label]             # composited frame → /tmp/couchlab/<ts>-<label>/
 couchlab.sh scenario deck-toggle     # Guide, wait, Guide — with a frame mid-sequence
 couchlab.sh seq <label> "<steps>" [shot-offsets]   # any virtual-pad `seq` grammar
-couchlab.sh judge <png> [question]   # local VLM (llama-swap on r2d2), never cloud
+couchlab.sh judge <png> [question]   # local VLM (`COUCHLAB_VLM_URL`, `COUCHLAB_VLM_MODEL`), never cloud
 couchlab.sh watch 120                # poll state; print when a risk flag changes
 couchlab.sh report [run-dir]
 ```
@@ -33,13 +33,13 @@ couchlab.sh report [run-dir]
 
 The TV panel. The composited frame is pre-scanout. The last gap needs a sensor on the
 far side of the HDMI link: a camera aimed at the TV, or a USB HDMI capture stick behind a
-splitter. None of the household cameras faces the TV wall (checked 2026-09-27).
+splitter.
 
 ## Sibling lanes
 
-* `packaging/test-session.sh` — nested gamescope on a desktop (ares): switcher/hotkey/pad
+* `packaging/test-session.sh` — nested gamescope on a desktop: switcher/hotkey/pad
   paths with a deterministic stub app; no real display path.
-* r2d2 host tools (HomeLab `hosts/r2d2/`, outside this repo on purpose): `omnideck-debug`
+* Host tools on the couch box (outside this repo on purpose): `omnideck-debug`
   (snap/record on the box), `omnideck-couchlog` (log shipping), `omnideck-display`
   (mode switch / restart), `omnideck-composite-keeper` (re-asserts the atom).
 
