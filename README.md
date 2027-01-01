@@ -291,6 +291,7 @@ dashboard_recents = 8                   # recently-played games on Dashboard (0 
 search_provider = "https://duckduckgo.com/?q="   # web-search prefix (e.g. a SearXNG URL)
 steamgriddb_key = ""                    # optional: free key from steamgriddb.com fills in box art
 fetch_remote_icons = false              # optional: fetch web-tile icons (DuckDuckGo + the site); see Privacy
+check_updates = false                   # does nothing yet: OmniDeck does not look for updates of itself
 theme = "omnidark"                      # omnidark | oled | light | high-contrast | crt | deck
 search_mode = "duckduckgo"              # duckduckgo | google | brave | bing | searxng | custom
                                         # (searxng and custom use search_provider)
