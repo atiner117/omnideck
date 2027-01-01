@@ -131,7 +131,10 @@ export function ambientStop() {
     setTimeout(() => {
       os.forEach((o) => { try { o.stop(); } catch { /* already stopped */ } });
       ls.forEach((o) => { try { o.stop(); } catch { /* already stopped */ } });
-      c.close().catch(() => {});
+      // When the sound service has ended, WebKit still says "running", but the clock stands still, and
+      // close() (or suspend()) then never returns: the page was frozen. Such a one is left alone.
+      const t = c.currentTime;
+      setTimeout(() => { if (c.state !== "running" || c.currentTime !== t) c.close().catch(() => {}); }, 300);
     }, 1800);
   }
   ctx = null;
