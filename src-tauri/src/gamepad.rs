@@ -427,7 +427,7 @@ pub fn gamepad_loop(handle: tauri::AppHandle) {
     // gilrs can miss a controller that comes or goes together with another one (hotplug.rs). It is
     // started anew then: the old one's controllers go, and after that the new one's come.
     use gilrs::LinuxGamepadExt as _;
-    let paths = |gilrs: &gilrs::Gilrs| gilrs.gamepads().map(|(_, pad)| pad.devpath().to_path_buf()).collect::<Vec<_>>();
+    let paths = |gilrs: &gilrs::Gilrs| gilrs.gamepads().map(|(id, pad)| (id.into(), pad.devpath().to_path_buf())).collect::<Vec<_>>();
     let mut hotplug = crate::hotplug::Hotplug::new(std::path::Path::new("/sys/class/input"));
     hotplug.started(&paths(&gilrs), Instant::now());
     let mut fresh: Option<gilrs::Gilrs> = None;
@@ -456,8 +456,8 @@ pub fn gamepad_loop(handle: tauri::AppHandle) {
             told.pop_front().or_else(|| {
                 let told = gilrs.next_event()?;
                 match told.event {
-                    gilrs::EventType::Connected => hotplug.came(gilrs.gamepad(told.id).devpath(), Instant::now()),
-                    gilrs::EventType::Disconnected => hotplug.went(gilrs.gamepad(told.id).devpath(), Instant::now()),
+                    gilrs::EventType::Connected => hotplug.came(told.id.into(), gilrs.gamepad(told.id).devpath(), Instant::now()),
+                    gilrs::EventType::Disconnected => hotplug.went(told.id.into(), Instant::now()),
                     _ => {}
                 }
                 Some(told)

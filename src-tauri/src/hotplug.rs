@@ -24,8 +24,9 @@ const MAX_STARTS: u32 = 2;
 pub struct Hotplug {
     /// /sys/class/input
     class: PathBuf,
-    /// The device behind each of gilrs's controllers, as it was when gilrs took it.
-    known: Devices,
+    /// gilrs's controllers by its number for them, with the device behind each as it was when gilrs
+    /// took it. (gilrs itself forgets the path of one that goes.)
+    known: HashMap<usize, (String, PathBuf)>,
     /// What looks like a controller, and gilrs does not take it even when it starts.
     refused: HashSet<PathBuf>,
     look_at: Option<Instant>,
@@ -37,29 +38,28 @@ pub struct Hotplug {
 
 impl Hotplug {
     pub fn new(class: &Path) -> Self {
-        Self { class: class.into(), known: Devices::new(), refused: HashSet::new(), look_at: None, differed: false, starts: 0 }
+        Self { class: class.into(), known: HashMap::new(), refused: HashSet::new(), look_at: None, differed: false, starts: 0 }
     }
 
     /// gilrs has just started with the controllers at these paths ("/dev/input/event7").
-    pub fn started(&mut self, paths: &[PathBuf], now: Instant) {
-        self.known = paths.iter().map(|path| self.device(path)).collect();
+    pub fn started(&mut self, paths: &[(usize, PathBuf)], now: Instant) {
+        self.known = paths.iter().map(|(id, path)| (*id, self.device(path))).collect();
         self.starts += 1;
         let (_, pads) = devices(&self.class);
-        self.refused = pads.into_iter().filter(|(name, _)| !self.known.contains_key(name)).map(|(_, device)| device).collect();
+        self.refused = pads.into_iter().filter(|(name, _)| !self.knows(name)).map(|(_, device)| device).collect();
         // One that came while gilrs was starting is missed too.
         self.look_at = Some(now + SETTLED);
     }
 
     /// gilrs says that a controller came.
-    pub fn came(&mut self, path: &Path, now: Instant) {
-        let (name, device) = self.device(path);
-        self.known.insert(name, device);
+    pub fn came(&mut self, id: usize, path: &Path, now: Instant) {
+        self.known.insert(id, self.device(path));
         self.changed(now);
     }
 
     /// gilrs says that a controller went.
-    pub fn went(&mut self, path: &Path, now: Instant) {
-        self.known.remove(&self.device(path).0);
+    pub fn went(&mut self, id: usize, now: Instant) {
+        self.known.remove(&id);
         self.changed(now);
     }
 
@@ -67,6 +67,10 @@ impl Hotplug {
         self.look_at = Some(now + SETTLED);
         self.differed = false;
         self.starts = 0;
+    }
+
+    fn knows(&self, name: &str) -> bool {
+        self.known.values().any(|(known, _)| known == name)
     }
 
     /// Its name and the device behind it. Gone already: an empty path is no device, so the next look
@@ -83,8 +87,8 @@ impl Hotplug {
         // Starting it anew does not help, or /sys cannot be compared with its list.
         if self.starts > MAX_STARTS { self.look_at = None; return false; }
         let (all, pads) = devices(&self.class);
-        let differs = self.known.iter().any(|(name, device)| all.get(name) != Some(device))
-            || pads.iter().any(|(name, device)| !self.known.contains_key(name) && !self.refused.contains(device));
+        let differs = self.known.values().any(|(name, device)| all.get(name) != Some(device))
+            || pads.iter().any(|(name, device)| !self.knows(name) && !self.refused.contains(device));
         let lost = differs && self.differed;
         self.look_at = (differs && !lost).then(|| now + SETTLED);
         self.differed = differs && !lost;
@@ -151,6 +155,8 @@ mod tests {
 
     fn dev(event: u32) -> PathBuf { format!("/dev/input/event{event}").into() }
 
+    fn pad(event: u32) -> (usize, PathBuf) { (event as usize, dev(event)) }
+
     /// Looks for five seconds, as the pad thread does.
     fn lost(h: &mut Hotplug, from: Instant) -> bool {
         (0..625).any(|tick| h.lost_track(from + Duration::from_millis(tick * 8)))
@@ -172,20 +178,20 @@ mod tests {
         let later = |s: u64| t + Duration::from_secs(s);
         sys.plug(5, 50, PAD);
         let mut h = Hotplug::new(&sys.class());
-        h.started(&[dev(5)], t);
+        h.started(&[pad(5)], t);
         assert!(!lost(&mut h, t));
         // Two come, gilrs tells of one.
         sys.plug(6, 51, PAD);
         sys.plug(7, 52, PAD);
-        h.came(&dev(6), later(10));
+        h.came(6, &dev(6), later(10));
         assert!(lost(&mut h, later(10)));
-        h.started(&[dev(5), dev(6), dev(7)], later(20));
+        h.started(&[pad(5), pad(6), pad(7)], later(20));
         assert!(!lost(&mut h, later(20)));
         // Two go, and the one gilrs does not tell of is back under the same name.
         sys.unplug(6);
         sys.unplug(7);
         sys.plug(7, 53, PAD);
-        h.went(&dev(6), later(30));
+        h.went(6, later(30));
         assert!(lost(&mut h, later(30)));
     }
 
@@ -196,15 +202,15 @@ mod tests {
         sys.plug(3, 30, PAD); // one that gilrs refuses, a device it may not open
         sys.plug(5, 50, PAD);
         let mut h = Hotplug::new(&sys.class());
-        h.started(&[dev(5)], t);
+        h.started(&[pad(5)], t);
         assert!(!lost(&mut h, t));
         // Its touchpad and sensors, and another controller of which gilrs hears a moment later.
         sys.plug(6, 51, ("2420 10000 0 0 0 0", "260800000000003"));
         sys.unplug(5);
-        h.went(&dev(5), later(10_000));
+        h.went(5, later(10_000));
         sys.plug(7, 52, PAD);
         assert!(!(0..100).any(|tick| h.lost_track(later(10_000 + tick * 8))));
-        h.came(&dev(7), later(10_800));
+        h.came(7, &dev(7), later(10_800));
         assert!(!lost(&mut h, later(10_800)));
     }
 
@@ -213,11 +219,11 @@ mod tests {
         let (sys, t) = (Sys::new("blind"), Instant::now());
         let mut h = Hotplug::new(&sys.class()); // a /sys that does not have gilrs's controller
         let starts = (0..20).filter(|&s| {
-            h.started(&[dev(5)], t + Duration::from_secs(s * 10));
+            h.started(&[pad(5)], t + Duration::from_secs(s * 10));
             lost(&mut h, t + Duration::from_secs(s * 10))
         });
         assert_eq!(starts.count(), 2);
-        h.came(&dev(6), t + Duration::from_secs(900)); // a change: worth another try
+        h.came(6, &dev(6), t + Duration::from_secs(900)); // a change: worth another try
         assert!(lost(&mut h, t + Duration::from_secs(900)));
     }
 }
