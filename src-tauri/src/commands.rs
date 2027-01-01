@@ -1128,8 +1128,8 @@ pub fn game_properties(appid: String) -> Result<(), String> {
 /// once at mount — before its `media-changed` listener attaches — then relies on events.
 /// Not on the main thread: which app a player belongs to can take a question to X11.
 #[tauri::command(async)]
-pub fn media_now_playing() -> Option<mpris::MediaInfo> {
-    mpris::now_playing()
+pub fn media_now_playing() -> Vec<mpris::MediaInfo> {
+    mpris::players()
 }
 
 /// Control the MPRIS player `bus` (play-pause / next / previous) over the session bus.

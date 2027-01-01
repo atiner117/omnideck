@@ -474,6 +474,11 @@ All notable changes to OmniDeck are documented here. Format follows
   which stays in the background.
 - **Music that plays always has a card.** With three apps opened after it the card was gone, and L1 could not
   reach pause or next. Song and artist have a space between them again.
+- **One music app plays at a time.** When an app that OmniDeck opened starts to play, the others that it
+  opened are paused; before, two played over each other. Every open music app keeps its card, with its own
+  song and its own Play, also with more than three things open, so Play on a paused card changes over. A
+  paused card says "Paused". A film from the Media Library that starts or goes on pauses the music too.
+  Players that OmniDeck did not open are left alone.
 - **Each song is on the card of its own app.** With two music or video apps open, both cards showed the song
   of the one that played, and so did an app's card for a player that OmniDeck had not opened. The buttons of a
   card reach its own player, also after another one has started.

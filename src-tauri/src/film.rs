@@ -84,6 +84,11 @@ fn pause_these(players: Vec<u32>) -> usize {
     players.into_iter().filter_map(Mpv::of).filter_map(|mut mpv| (mpv.get("pause")? == json!(false) && mpv.pause(true)).then_some(())).count()
 }
 
+/// Is launched app `group` a film of the Media Library?
+pub fn is_film(group: u32) -> bool {
+    Mpv::of(group).is_some()
+}
+
 struct Mpv(BufReader<UnixStream>);
 
 impl Mpv {

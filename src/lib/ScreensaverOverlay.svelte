@@ -149,7 +149,7 @@
 
     api
       .mediaNowPlaying()
-      .then((m) => (playing = m?.status === "Playing"))
+      .then((all) => (playing = all.some((p) => p.status === "Playing")))
       .catch(() => {});
 
     const unsubs: Array<Promise<() => void>> = [
@@ -167,7 +167,7 @@
       api.onGuideHold(() => void wake()),
       // Never dim over a movie: MPRIS pushes state changes, no polling.
       api.onMediaChanged((e) => {
-        playing = e.payload?.status === "Playing";
+        playing = e.payload.some((p) => p.status === "Playing");
         if (playing) wake();
       }),
     ];
