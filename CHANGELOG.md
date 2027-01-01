@@ -513,6 +513,11 @@ All notable changes to OmniDeck are documented here. Format follows
   longer leaves arrow presses, a mouse button or the pointer running; and a press on the phone
   remote no longer starts the tile on the dashboard hidden behind the app. The phone says why
   instead.
+- **Films fill the screen by themselves in a gamescope session.** mpv's window had the size of the film, and
+  gamescope stretched it: on a 4K screen OmniDeck's upscaling (`F5`) had nothing to do for a 1080p film, and
+  subtitles were as coarse as the film.
+- **A film ends at its end, whatever your own `mpv.conf` says.** With `keep-open` or `idle` in it the last
+  picture stayed, and no next episode was offered. In `mpv_args` they still work.
 - **A film goes on after the media server restarted.** With mpv 0.42 a server that was gone for a
   second or two ended the film, and OmniDeck was back on Home. mpv now waits up to a minute and
   goes on at the same place.

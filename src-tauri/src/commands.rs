@@ -490,6 +490,18 @@ pub async fn get_artwork(url: String) -> Option<String> {
     Some(path.to_string_lossy().into_owned())
 }
 
+/// What a film from the Media Library needs whatever the user's own mpv.conf says. They come before
+/// `mpv_args`, which can say otherwise.
+fn film_flags(in_session: bool) -> &'static [&'static str] {
+    // At its end Home comes back and the next episode is offered. With keep-open or idle, handy on a
+    // desktop, the last picture stayed instead.
+    //
+    // gamescope leaves a window at the size it asks for and stretches it to the screen, and mpv asks for
+    // the size of the film: its own scaling had nothing to do, and subtitles were as coarse as the film.
+    let flags = &["--keep-open=no", "--idle=no", "--fullscreen"];
+    if in_session { flags } else { &flags[..2] }
+}
+
 /// The mpv flag for a resume position, or None when playback should start from the top.
 /// Rejects non-finite and sub-second values: a NaN would render as `--start=NaN` and abort
 /// the launch, and a NEGATIVE `--start` is end-relative in mpv — passing one through would
@@ -552,6 +564,7 @@ fn media_play_blocking(
     let mut film = None;
     let exec: Vec<String> = if use_mpv {
         let mut exec = vec!["mpv".to_string()];
+        exec.extend(film_flags(crate::session::in_session()).iter().map(|f| f.to_string()));
         // Resolve the session's real refresh rate once and reuse it for both the CLI
         // override and the auto-profile tier (avoids a second X11/RandR round-trip).
         let display = crate::gpu::session_display_mode();
@@ -1342,6 +1355,14 @@ mod tests {
         assert!(valid_backup_path(&ok_link.join("backup.toml")).is_ok());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// On a 4K screen a 720p film had a window of 1280x720, and gamescope stretched it. And with
+    /// keep-open in the user's mpv.conf the last picture stayed: no Home, no next episode.
+    #[test]
+    fn a_film_fills_the_screen_and_ends() {
+        assert_eq!(super::film_flags(true), ["--keep-open=no", "--idle=no", "--fullscreen"]);
+        assert_eq!(super::film_flags(false), ["--keep-open=no", "--idle=no"], "a window on the desktop");
     }
 
     #[test]
