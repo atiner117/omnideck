@@ -105,7 +105,7 @@ impl Mpv {
         let cmdline = std::fs::read(format!("/proc/{group}/cmdline")).ok()?;
         // The last one counts, for mpv too: `mpv_args` can have one of the user's own.
         let socket = cmdline.split(|&b| b == 0).filter_map(|a| std::str::from_utf8(a).ok())
-            .filter_map(|a| a.strip_prefix("--input-ipc-server=")).last()
+            .filter_map(|a| a.strip_prefix("--input-ipc-server=")).next_back()
             .filter(|s| s.rsplit('/').next().is_some_and(|name| name.starts_with("omnideck-mpv-")))?;
         let stream = UnixStream::connect(socket).ok()?;
         stream.set_read_timeout(Some(ANSWER_WITHIN)).ok()?;
