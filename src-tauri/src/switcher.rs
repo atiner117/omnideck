@@ -131,16 +131,69 @@ fn cards_of(app: crate::watchdog::LiveApp) -> Vec<crate::watchdog::LiveApp> {
     split_by_window(app, &wins, &tiles)
 }
 
-/// The launch ids that process `pid` belongs to: its app's, or those of all tiles that are open in
-/// that browser. Not knowing the process, it can be any.
-pub(crate) fn launch_ids_of(pid: Option<u32>) -> Vec<String> {
-    let mut live = crate::watchdog::live_apps();
-    if let Some(pid) = pid {
-        let groups: Vec<u32> = live.iter().map(|a| a.group).collect();
-        let Some(group) = owning_group(pid, &groups) else { return Vec::new() };
-        live = live.into_iter().find(|a| a.group == group).map(cards_of).unwrap_or_default();
-    }
-    live.into_iter().filter_map(|a| a.id).collect()
+/// The launch ids that the player of process `pid` belongs to, and whether that is sure: its app's. To
+/// the system a browser is one player, so if several tiles are open in it, the one that plays `song`
+/// (see `page_that_plays`), or all of them if nothing tells. Not knowing the process, it can be any.
+pub(crate) fn launch_ids_of(pid: Option<u32>, song: &str, playing: bool) -> (Vec<String>, bool) {
+    let ids = |cards: Vec<crate::watchdog::LiveApp>| cards.into_iter().filter_map(|a| a.id).collect::<Vec<_>>();
+    let live = crate::watchdog::live_apps();
+    let Some(pid) = pid else { return (ids(live), true) };
+    let groups: Vec<u32> = live.iter().map(|a| a.group).collect();
+    let Some(group) = owning_group(pid, &groups) else { return (Vec::new(), true) };
+    let mut cards = live.into_iter().find(|a| a.group == group).map(cards_of).unwrap_or_default();
+    if cards.len() < 2 { return (ids(cards), true); }
+    let (titles, front) = with_x11(|conn, root| {
+        let titles = cards.iter().map(|c| c.window.and_then(|w| title_of(conn, w)).unwrap_or_default()).collect::<Vec<_>>();
+        (titles, gamescope_focused_window(conn, root))
+    }).unwrap_or_default();
+    let pages: Vec<(Window, &str)> = cards.iter().zip(&titles).map(|(c, t)| (c.window.unwrap_or(0), t.as_str())).collect();
+    let mut playing_pages = crate::sync::lock_or_recover(&PLAYING_PAGES, "switcher.PLAYING_PAGES");
+    playing_pages.retain(|(g, _)| groups.contains(g));
+    let before = playing_pages.iter().position(|(g, _)| *g == group).map(|i| playing_pages.remove(i).1);
+    let Some(page) = page_that_plays(&pages, song, playing, front, before) else { return (ids(cards), false) };
+    let (win, sure) = (page.window, page.sure);
+    playing_pages.push((group, page));
+    cards.retain(|c| c.window == Some(win));
+    (ids(cards), sure)
+}
+
+/// The window whose page a browser's player means.
+#[derive(Clone, Debug, PartialEq)]
+struct PlayingPage {
+    window: Window,
+    song: String,
+    /// Its title named the song. Only the window in front, otherwise.
+    sure: bool,
+}
+
+/// By the browser's process group.
+static PLAYING_PAGES: Mutex<Vec<(u32, PlayingPage)>> = Mutex::new(Vec::new());
+
+/// Which of `pages` (window, title) plays `song`: the one that names it in its title, as nearly all do
+/// while they play. Without that, a page that starts to play is in front. It keeps the song then: many
+/// take it out of the title when they are paused, and another page comes in front without playing.
+fn page_that_plays(pages: &[(Window, &str)], song: &str, playing: bool, front: Option<Window>, before: Option<PlayingPage>) -> Option<PlayingPage> {
+    let before = before.filter(|b| pages.iter().any(|(w, _)| *w == b.window));
+    let same = before.clone().filter(|b| b.song == song);
+    if same.as_ref().is_some_and(|b| b.sure) { return same; }
+    let page = |window, sure| PlayingPage { window, song: song.to_string(), sure };
+    let mut named = pages.iter().filter(|(_, title)| names(title, song));
+    if let (Some((window, _)), None) = (named.next(), named.next()) { return Some(page(*window, true)); }
+    let front = front.filter(|f| playing && pages.iter().any(|(w, _)| w == f)).map(|w| page(w, false));
+    same.or(front).or(before.map(|b| page(b.window, false)))
+}
+
+/// Does `title` have `song` in it, as whole words?
+fn names(title: &str, song: &str) -> bool {
+    !song.is_empty() && title.match_indices(song).any(|(at, _)| {
+        !title[..at].ends_with(char::is_alphanumeric) && !title[at + song.len()..].starts_with(char::is_alphanumeric)
+    })
+}
+
+fn title_of(conn: &RustConnection, win: Window) -> Option<String> {
+    let atom = conn.intern_atom(false, b"_NET_WM_NAME").ok()?.reply().ok()?.atom;
+    let prop = conn.get_property(false, win, atom, AtomEnum::ANY, 0, 1024).ok()?.reply().ok()?;
+    Some(String::from_utf8_lossy(&prop.value).into_owned())
 }
 
 /// `wins`: the browser's windows with their names, the one in front last first.
@@ -1909,6 +1962,19 @@ pub(crate) fn cloud_game_in_front() -> bool {
     name.is_some_and(|n| is_games_page(&crate::config::load_or_create().apps, &n))
 }
 
+/// The player of process `pid` was paused just now. Was it a cloud game in the same browser, whose
+/// stream has started? The browser takes that for one more page that plays (see
+/// `apps::one_page_plays`), but music behind a game plays on. True once per game page: after that it
+/// was somebody's wish.
+pub(crate) fn cloud_game_paused_it(pid: u32) -> bool {
+    static KNOWN: Mutex<Vec<Window>> = Mutex::new(Vec::new());
+    let groups = crate::watchdog::live_groups();
+    let Some(group) = owning_group(pid, &groups).filter(|_| cloud_game_in_front()) else { return false };
+    let game = with_x11(|conn, root| gamescope_focused_window(conn, root).filter(|w| windows_of_group(conn, root, group).contains(w))).flatten();
+    let mut known = crate::sync::lock_or_recover(&KNOWN, "switcher.cloud_game_paused_it");
+    game.is_some_and(|w| !known.contains(&w) && { known.push(w); true })
+}
+
 fn is_games_page(apps: &[crate::apps::App], window: &str) -> bool {
     apps.iter()
         .filter(|a| crate::apps::is_game_tile(a, crate::apps::catalog))
@@ -2874,6 +2940,32 @@ mod tests {
         assert_eq!(order(&[Group(20), Group(10), Window(2), Window(1)]), ["game", "jellyfin", "hulu", "new"]);
     }
 
+    /// Two web tiles in one browser, which is one player to the system: both cards had the same song.
+    #[test]
+    fn a_song_belongs_to_the_page_that_plays_it() {
+        use super::{page_that_plays, PlayingPage};
+        let (music, video) = (1, 2);
+        let on = |window, song: &str, sure| Some(PlayingPage { window, song: song.into(), sure });
+        let plays = |titles: [&str; 2], song, front, before| page_that_plays(&[(music, titles[0]), (video, titles[1])], song, true, front, before);
+        let rests = |titles: [&str; 2], song, front, before| page_that_plays(&[(music, titles[0]), (video, titles[1])], song, false, front, before);
+
+        // The title says it, whatever is in front.
+        assert_eq!(plays(["Blue • Band", "Video"], "Blue", Some(video), None), on(music, "Blue", true));
+        assert_eq!(plays(["Blue • Band", "A film - Video"], "A film", Some(video), on(music, "Blue", true)), on(video, "A film", true));
+        // Paused, the music app takes the song out of its title, and one of the other page's has the word in it.
+        assert_eq!(rests(["Music", "Blue planet"], "Blue", Some(video), on(music, "Blue", true)), on(music, "Blue", true));
+        // A page that never names its song: it was in front when it started, and keeps it when it is not any more.
+        assert_eq!(plays(["Blue • Band", "Video"], "A film", Some(video), on(music, "Blue", true)), on(video, "A film", false));
+        assert_eq!(plays(["Music", "Video"], "A film", Some(music), on(video, "A film", false)), on(video, "A film", false));
+        assert_eq!(plays(["Music", "Video"], "Next film", None, on(video, "A film", false)), on(video, "Next film", false));
+        // The title comes a moment after the song: looked at again, it is the other page.
+        assert_eq!(plays(["Green • Band", "Video"], "Green", Some(video), on(video, "Green", false)), on(music, "Green", true));
+        // Nothing tells: both titles name it and OmniDeck is in front, or the page that played is closed.
+        assert_eq!(plays(["Home • Band", "Home - Video"], "Home", None, None), None);
+        assert_eq!(rests(["Music", "Video"], "Blue", Some(music), on(7, "Blue", true)), None);
+        assert!(super::names("(3) Blue - Video", "Blue") && !super::names("Bluebird - Video", "Blue") && !super::names("Video", ""));
+    }
+
     #[test]
     fn a_plain_browser_tile_is_looked_for_in_what_a_web_tile_started() {
         let app = |id: &str, exec: &[&str]| crate::watchdog::LiveApp {
@@ -2973,9 +3065,9 @@ mod tests {
             crate::watchdog::track_launch_for_test(child.id(), &[exec]);
             crate::watchdog::set_launch_id_for_test(child.id(), exec);
         }
-        assert_eq!(super::launch_ids_of(Some(player)), ["music"]);
-        assert_eq!(super::launch_ids_of(Some(film.id())), ["film"]);
-        assert!(super::launch_ids_of(Some(std::process::id())).is_empty()); // not one of ours
+        assert_eq!(super::launch_ids_of(Some(player), "", true).0, ["music"]);
+        assert_eq!(super::launch_ids_of(Some(film.id()), "", true).0, ["film"]);
+        assert!(super::launch_ids_of(Some(std::process::id()), "", true).0.is_empty()); // not one of ours
         for child in [&mut music, &mut film] {
             crate::watchdog::forget_group_for_test(child.id());
             unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };

@@ -1067,6 +1067,8 @@ fn build_command(
         if std::env::var_os("QT_QPA_PLATFORMTHEME").is_none() {
             command.env("QT_QPA_PLATFORMTHEME", "kde");
         }
+        // Not on a desktop: there it is also the browser for everything else.
+        command.args(apps::one_page_plays(cmd, args));
     }
     if let Some(real) = crate::gpu::vsscript_for(cmd) {
         command.env("VSSCRIPT_PATH", real);

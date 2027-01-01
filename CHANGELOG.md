@@ -479,6 +479,10 @@ All notable changes to OmniDeck are documented here. Format follows
   song and its own Play, also with more than three things open, so Play on a paused card changes over. A
   paused card says "Paused". A film from the Media Library that starts or goes on pauses the music too.
   Players that OmniDeck did not open are left alone.
+- **That holds for two web apps too**, such as Spotify and YouTube in one browser: the page that starts last
+  plays, the other one is paused. The browser does this itself; OmniDeck starts it with an option, in the
+  gamescope session only, and keeps a feature list of your own in the browser's flags file. The song and its
+  buttons are only on the card of the page that plays. Web music behind a cloud game plays on.
 - **Each song is on the card of its own app.** With two music or video apps open, both cards showed the song
   of the one that played, and so did an app's card for a player that OmniDeck had not opened. The buttons of a
   card reach its own player, also after another one has started.

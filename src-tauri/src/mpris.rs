@@ -94,6 +94,7 @@ fn is_player(name: &str) -> bool {
     default_path = "/org/mpris/MediaPlayer2"
 )]
 trait Player {
+    fn play(&self) -> zbus::Result<()>;
     fn play_pause(&self) -> zbus::Result<()>;
     fn pause(&self) -> zbus::Result<()>;
     fn next(&self) -> zbus::Result<()>;
@@ -177,14 +178,25 @@ fn info_of(bus: &str, p: &PlayerState) -> MediaInfo {
 /// Every player with something to show, the one that `best_info` means first, each with the app it
 /// belongs to: every open music app has its own song and its own Play on its card.
 pub fn players() -> Vec<MediaInfo> {
+    players_now().0
+}
+
+/// The same, and whether it is sure which app each belongs to.
+fn players_now() -> (Vec<MediaInfo>, bool) {
     let mut all: Vec<_> = crate::sync::lock_or_recover(state(), "mpris.players")
         .iter()
         .filter(|(_, p)| p.shown())
         .map(|(bus, p)| (rank(p), info_of(bus, p), p.pid))
         .collect();
     all.sort_by_key(|(rank, ..)| std::cmp::Reverse(*rank));
+    let mut all_sure = true;
     // Asks X11, so not under the lock.
-    all.into_iter().map(|(_, info, pid)| MediaInfo { apps: crate::switcher::launch_ids_of(pid), ..info }).collect()
+    let players = all.into_iter().map(|(_, info, pid)| {
+        let (apps, sure) = crate::switcher::launch_ids_of(pid, &info.title, info.status == "Playing");
+        all_sure &= sure;
+        MediaInfo { apps, ..info }
+    }).collect();
+    (players, all_sure)
 }
 
 /// A player that plays, of an app that OmniDeck opened.
@@ -229,6 +241,27 @@ pub fn film_plays() {
     pause_all_of(&conn, playing_here().iter().filter(|p| !crate::film::is_film(p.app)));
 }
 
+/// When OmniDeck last asked a player for something (a card, the phone, one at a time).
+static ASKED: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn note_asked() {
+    *crate::sync::lock_or_recover(&ASKED, "mpris.asked") = Some(Instant::now());
+}
+
+/// `name` paused, and nobody asked it to: if a cloud game in the same browser did that, it plays on.
+fn play_on_behind_a_game(conn: &zbus::Connection, name: String, pid: u32) {
+    let asked = crate::sync::lock_or_recover(&ASKED, "mpris.asked").is_some_and(|at| at.elapsed() < Duration::from_secs(3));
+    if asked || !crate::switcher::cloud_game_paused_it(pid) { return; }
+    tracing::info!("mpris: {name} plays on behind the game");
+    let conn = conn.clone();
+    tauri::async_runtime::spawn(async move {
+        let call = async { PlayerProxy::builder(&conn).destination(name).build().await?.play().await };
+        if !matches!(tokio::time::timeout(Duration::from_secs(2), call).await, Ok(Ok(()))) {
+            tracing::warn!("mpris: the music behind the game stays paused");
+        }
+    });
+}
+
 fn pause_all_of<'a>(conn: &zbus::Connection, players: impl Iterator<Item = &'a Playing>) {
     for p in players {
         tracing::info!("mpris: pausing {}, something else has started", p.name);
@@ -240,6 +273,7 @@ fn pause_all_of<'a>(conn: &zbus::Connection, players: impl Iterator<Item = &'a P
 /// Pause player `name`; false if it cannot, or does not answer (one that is frozen with its app is
 /// silent anyway).
 async fn pause(conn: &zbus::Connection, name: &str) -> bool {
+    note_asked();
     let call = async { PlayerProxy::builder(conn).destination(name.to_string()).build().await?.pause().await };
     match tokio::time::timeout(Duration::from_secs(2), call).await {
         Ok(Ok(())) => return true,
@@ -265,7 +299,15 @@ pub fn now_playing() -> Option<MediaInfo> {
 }
 
 fn emit_current(app: &tauri::AppHandle) {
-    let _ = app.emit("media-changed", players());
+    let (players, sure) = players_now();
+    let _ = app.emit("media-changed", players);
+    if sure { return; }
+    // A page's window gets the song's name a moment after the player.
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let _ = app.emit("media-changed", self::players());
+    });
 }
 
 /// Control the player with the bus name `bus`, or the tracked one. Errs when no session bus / no
@@ -301,6 +343,7 @@ pub async fn control(action: &str, bus: Option<&str>) -> Result<(), String> {
     if wake(&conn, &owner).await && playing && matches!(verb, Verb::PlayPause) {
         return Ok(());
     }
+    note_asked();
     let player = PlayerProxy::builder(&conn)
         .destination(name)
         .build()
@@ -659,6 +702,7 @@ async fn run_session(conn: zbus::Connection, tell: Tell) -> zbus::Result<()> {
         // Apply the delta under the lock; remember whether a re-fetch is needed. One program can
         // have two names.
         let mut refetch: Vec<String> = Vec::new(); // well-known names
+        let mut paused = Vec::new();
         {
             let mut players = crate::sync::lock_or_recover(state(), "mpris.players");
             present(|p| p.values_mut().filter(|(o, _)| *o == sender).for_each(|(_, n)| *n += 1));
@@ -668,6 +712,7 @@ async fn run_session(conn: zbus::Connection, tell: Tell) -> zbus::Result<()> {
                     // music behind a film, and the buttons would then jump to that one.
                     if p.status != s {
                         p.last_change = Instant::now();
+                        if let ("Playing", "Paused", Some(pid)) = (p.status.as_str(), s, p.pid) { paused.push((name.clone(), pid)); }
                     }
                     p.status = s.to_string();
                 }
@@ -683,6 +728,9 @@ async fn run_session(conn: zbus::Connection, tell: Tell) -> zbus::Result<()> {
         }
         for name in refetch {
             ask(&conn, name, sender.clone(), my_gen, &tell);
+        }
+        for (name, pid) in paused {
+            play_on_behind_a_game(&conn, name, pid);
         }
         one_at_a_time(&conn);
         tell();
