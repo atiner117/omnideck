@@ -456,6 +456,12 @@ All notable changes to OmniDeck are documented here. Format follows
 - Starting a Steam game or opening its properties no longer leaves a dead process entry behind.
 - Suspend, restart and shut down can no longer freeze OmniDeck: started from a text console, `systemctl`
   waited for a password behind the picture. A `flatpak` that hangs no longer leaves a blank screen.
+- **Media server trouble in plain words**: the message showed the whole request address instead
+  of a reason ("can't connect", "no answer in time", the HTTP status). The address is in the log.
+  A film that the player cannot open now says so; before, Home came back without a word.
+- **An app that fails right at its start** now says so ("Heroic stopped right after its start").
+  Before, nothing at all happened on the screen, as if the press had not counted. The same for a
+  Lutris or Heroic game that its launcher cannot start, for example because its files are gone.
 - **A player frozen with its app no longer plays on** (`mpris.rs`): a hidden app without sound is
   stopped (SIGSTOP), so its player sends nothing more. If its last word was "Playing", the Now
   Playing card kept playing on Home, its bars kept moving, and the screensaver never came. A

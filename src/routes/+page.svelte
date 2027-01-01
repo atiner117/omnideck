@@ -1560,6 +1560,8 @@
         if (i < 0) deckOnClose = false; // the selected app is gone: never on to the next one's Close
       }).catch(() => {});
     }).then((u) => off.push(u));
+    api.onStartFailed((e) => { status = ""; reportError(e.payload, e.payload); }).then((u) => off.push(u));
+    api.onPlayFailed((e) => { status = ""; reportError(`Couldn't play ${e.payload}`, e.payload); }).then((u) => off.push(u));
     api.onLaunchNote((e) => { launchNote = e.payload; noteCount++; noteSeen = false; }).then((u) => off.push(u));
     // A tap dismisses an open overview, otherwise toggles Home / last owned app.
     api.onGuideTap(() => {

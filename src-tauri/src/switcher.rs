@@ -1873,6 +1873,12 @@ fn same_program(exec: &[String]) -> Vec<crate::watchdog::LiveApp> {
     apps
 }
 
+/// Is a copy of the program that `exec` starts open, besides app `group`? Many programs run only
+/// once: a second start hands its work to that one and ends, some of them with an error code.
+pub(crate) fn other_copy_open(group: u32, exec: &[String]) -> bool {
+    same_program(exec).iter().any(|a| a.group != group)
+}
+
 /// The web tiles' pages opened so far, as (window name, URL). The name has no query, so two
 /// pages can share one, and then nothing says which window shows which.
 static PAGES: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
