@@ -1920,9 +1920,11 @@ fn is_popup(conn: &RustConnection, win: Window) -> bool {
     conn.get_window_attributes(win).ok().and_then(|c| c.reply().ok()).is_some_and(|a| a.override_redirect)
 }
 
-/// The page a launch opens, if it opens one.
+/// The page a launch opens, if it opens one. Only a browser does: a film has an address in mpv's
+/// command too.
 fn page_of(exec: &[String]) -> Option<&str> {
-    exec.iter().skip(1).find_map(|a| page_url(a))
+    let browser = program(exec).is_some_and(|p| crate::apps::is_chromium(p) || p.contains("firefox"));
+    exec.iter().skip(1).filter(|a| browser || a.starts_with("--app=")).find_map(|a| page_url(a))
 }
 
 /// Can `app`, which runs the same program, have the window of the tile that starts `exec`? A page
@@ -2115,6 +2117,29 @@ pub(crate) fn show_library_game(pids: &[(u32, u64)]) -> bool {
         // Not for long: Wine's helpers can outlive a game, and its tile must work again.
         None => pids.iter().all(|&(_, start)| crate::watchdog::just_started(start)),
     }
+}
+
+/// The film of the Media Library with tile id `tile` was picked. If it is open already, bring it back
+/// and return its launch id; also if it was picked a moment ago and has no window yet. A second copy
+/// would play over the first.
+pub(crate) fn show_film(tile: &str) -> Option<String> {
+    if !session_ok() { return None; }
+    let open = || crate::watchdog::live_apps().into_iter().rfind(|a| is_launch_of(a, tile));
+    crate::watchdog::wait_while_closing(|| open().is_some_and(|a| crate::watchdog::group_is_closing(a.group)));
+    let film = open()?;
+    // Waits for a Guide press still being carried out: it may be about to hide the film.
+    let transition = deliberate();
+    let window = with_x11(|conn, root| app_windows(conn, root, film.group).first().copied()).flatten();
+    let there = match window {
+        Some(win) => show_window_locked(film.group, win, transition.gen),
+        None => crate::watchdog::just_started(film.starttime),
+    };
+    there.then_some(film.id).flatten()
+}
+
+/// Was `app` started by tile `tile`? A launch id is the tile's id and a number.
+fn is_launch_of(app: &crate::watchdog::LiveApp, tile: &str) -> bool {
+    app.id.as_deref().is_some_and(|id| id.split('#').next() == Some(tile))
 }
 
 /// Was the tile of launch id `id` pressed a moment ago, and the launcher it started has not come
@@ -2814,6 +2839,10 @@ mod tests {
         assert_eq!(super::page_url("--app=https://a.b/c"), Some("https://a.b/c"));
         assert_eq!(super::page_url("https://a.b/c"), Some("https://a.b/c"));
         assert_eq!(super::page_url("--kiosk"), None);
+        let page = |exec: &[&str]| super::page_of(&exec.iter().map(|a| a.to_string()).collect::<Vec<_>>()).map(str::to_string);
+        assert_eq!(page(&["/usr/bin/firefox", "--kiosk", "https://a.b/c"]).as_deref(), Some("https://a.b/c"));
+        assert_eq!(page(&["flatpak", "run", "com.brave.Browser", "--app=https://a.b/c"]).as_deref(), Some("https://a.b/c"));
+        assert_eq!(page(&["mpv", "--force-media-title=A film", "http://a.b/Videos/1/stream"]), None, "a film is no page");
     }
 
     /// L3 opens the on-screen keyboard, but in a cloud game it is the game's button.

@@ -528,13 +528,22 @@ fn media_play_blocking(
     if !crate::media_server::valid_id(&id) {
         return Err("invalid media id".into());
     }
+    // One film at a time: the same one picked again has to find the first. Until it has started,
+    // which takes some seconds with a slow server, nothing else knows of it.
+    static STARTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _starting = crate::sync::lock_or_recover(&STARTING, "commands.STARTING");
+    let tile = format!("media-{id}");
+    if let Some(open) = crate::switcher::show_film(&tile) {
+        tracing::info!("media: {tile} is already open; showing it");
+        return Ok(open);
+    }
     let srv = crate::media_server::server().ok_or("no media server configured")?;
     let ms = config::load_or_create().media_server;
     let prefer_mpv = ms.kind.is_empty() || ms.prefer_mpv; // adopted-pairing default: mpv
     let has_mpv = apps::has_bin("mpv");
     let has_client = apps::has_bin("jellyfinmediaplayer");
     // Per-LAUNCH number, not per item (same fix launchTile got): replaying an item while
-    // an earlier instance is still alive must not share an exit key or a control socket.
+    // an earlier instance is still alive (on a desktop) must not share an exit key or a control socket.
     static MEDIA_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let seq = MEDIA_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let use_mpv = has_mpv && (prefer_mpv || !has_client);
@@ -617,7 +626,7 @@ fn media_play_blocking(
     };
     // The exit key shares the launch number, or the first exit of two plays of one item
     // clears the survivor's Now Playing card. Returned so the frontend keys its card identically.
-    let key = format!("media-{id}#{seq}");
+    let key = format!("{tile}#{seq}");
     // Through the normal launch path: own process group + watch_child, so the Guide
     // button, the switcher, and the Now Playing card treat playback like any launched app.
     let player = app.clone();

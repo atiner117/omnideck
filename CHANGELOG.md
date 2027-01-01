@@ -595,6 +595,10 @@ All notable changes to OmniDeck are documented here. Format follows
 - **Subtitle files next to a film are there in mpv.** Only the subtitles inside the video file were
   offered; an `.srt`, `.ass` or `.vtt` beside it was missing. They are in mpv's subtitle list now,
   with their name and language, and the one your Jellyfin settings ask for is switched on.
+- **A film that waits behind Home is shown when it is picked again in the Media Library.** It started a
+  second time, over the first one. The same when it was picked again because it took long to come up.
+- **The Web tile opens the browser again after a film.** With a streaming page still open, it brought
+  that page to the front.
 - **A chapter skip with interpolation on no longer stops the picture** for 2 to 14 seconds, from the keyboard and
   from the phone. The same for an episode that starts in the middle with interpolation on (10 seconds), and for
   a film that goes on after interpolation was chosen while it was paused (up to 12 seconds).
