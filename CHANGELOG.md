@@ -449,11 +449,6 @@ All notable changes to OmniDeck are documented here. Format follows
   overwriting a same-named entry; empty/symbol-only names are rejected.
 
 ### Fixed
-- **Small text is readable in every theme:** captions, group headings, hints and the keys of the on-screen
-  keyboard have a contrast of at least 4.5:1. In Light, the typed search was light blue on white. The keys that
-  are only a symbol, and the colour pickers, have names for screen readers. The information sheet of the Media
-  Library says "Your media server" and no longer "Command" with nothing behind it.
-- The List layout opens faster with a few thousand games.
 - **A player frozen with its app no longer plays on** (`mpris.rs`): a hidden app without sound is
   stopped (SIGSTOP), so its player sends nothing more. If its last word was "Playing", the Now
   Playing card kept playing on Home, its bars kept moving, and the screensaver never came. A
@@ -543,6 +538,11 @@ All notable changes to OmniDeck are documented here. Format follows
   start.** They were started from a worker thread that ends when idle, and Linux then ends every
   program that asked to go down with its parent (gamescope's launch helper does). Everything the
   user launches now starts from one thread that lasts as long as OmniDeck.
+- **Small text is readable in every theme:** captions, group headings, hints and the keys of the on-screen
+  keyboard have a contrast of at least 4.5:1. In Light, the typed search was light blue on white. The keys that
+  are only a symbol, and the colour pickers, have names for screen readers. The information sheet of the Media
+  Library says "Your media server" and no longer "Command" with nothing behind it.
+- The List layout opens faster with a few thousand games.
 - **The session installer** takes a relative path to the binary (it wrote it as it was, and the session went
   straight back to the login screen), works with a strict umask, and also makes the entry show up in LightDM
   and ly. The Arch package says on an upgrade that the session files need a new run, on removal how to
