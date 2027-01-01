@@ -234,6 +234,18 @@ test("Guide in an app that came up over the overview is meant for the app", asyn
   expect(await calls("deck_cancel")).toBe(0);
 });
 
+test("Guide pressed again while the page stood still does not take back the first press", async ({ page }) => {
+  await boot(page, { inSession: true, liveApps: LIVE_APPS, switchResult: "home" });
+  const switches = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c === "switch_app").length);
+  // What the page gets when it goes on: every press that waited, at once.
+  await page.evaluate(() => { for (let i = 0; i < 2; i++) window.__omnideckMock.emit("guide-tap", null); });
+  await expect.poll(switches).toBe(1);
+  await page.waitForTimeout(150);
+  expect(await switches()).toBe(1);
+  await emit(page, "guide-tap", null); // a second press of a thumb counts
+  await expect.poll(switches).toBe(2);
+});
+
 test("Guide reports an open app that would not come forward", async ({ page }) => {
   await boot(page, { inSession: true, switchResult: "unchanged" });
   await emit(page, "guide-tap", null);
