@@ -12,7 +12,8 @@
 // video — kept burning real watts (~300 W measured) behind the dashboard. So on hide, any
 // hidden process group WITHOUT an active (uncorked) audio stream is SIGSTOPped, and every
 // stopped group is SIGCONTed on re-show; return_home() CONTs before TERM so close works on
-// frozen groups too. Music apps are never frozen — the audio check is the policy.
+// frozen groups too. Music apps are never frozen — the audio check is the policy. A film from the
+// Media Library is paused in its player first (film.rs), so it does not go on unseen.
 //
 // Ownership: only windows whose process belongs to one of our launched process groups
 // (watchdog::live_groups; every launch is a group leader), or descends from one, are ever
@@ -128,6 +129,18 @@ fn cards_of(app: crate::watchdog::LiveApp) -> Vec<crate::watchdog::LiveApp> {
             .map(|w| (w, wm_instance(conn, w))).collect::<Vec<_>>()
     }).unwrap_or_default();
     split_by_window(app, &wins, &tiles)
+}
+
+/// The launch ids that process `pid` belongs to: its app's, or those of all tiles that are open in
+/// that browser. Not knowing the process, it can be any.
+pub(crate) fn launch_ids_of(pid: Option<u32>) -> Vec<String> {
+    let mut live = crate::watchdog::live_apps();
+    if let Some(pid) = pid {
+        let groups: Vec<u32> = live.iter().map(|a| a.group).collect();
+        let Some(group) = owning_group(pid, &groups) else { return Vec::new() };
+        live = live.into_iter().find(|a| a.group == group).map(cards_of).unwrap_or_default();
+    }
+    live.into_iter().filter_map(|a| a.id).collect()
 }
 
 /// `wins`: the browser's windows with their names, the one in front last first.
@@ -1014,7 +1027,7 @@ enum Settle {
 ///
 /// gamescope without `-e` gives every X window an app id and focuses the most recently
 /// *mapped* one. Steam's Big Picture/client windows are mapped after OmniDeck, so unmapping
-/// an owned app handed the screen to Steam instead of Home (r2d2 couch, 2026-09-29: PS tap
+/// an owned app handed the screen to Steam instead of Home (on the couch, 2026-09-29: PS tap
 /// from Jellyfin showed Big Picture). Re-mapping OmniDeck's own toplevel makes it the newest
 /// window again — the compositor's own focus rule, and nothing foreign is touched. The user
 /// pressed Guide, so that also goes for a game that shows up meanwhile. Must be called WITHOUT
@@ -1332,7 +1345,7 @@ fn arm_guard(
 
 /// Steam also answers the PS/Guide button itself: ~0.4–0.6 s after OmniDeck has acted on a
 /// press it maps Big Picture over whatever OmniDeck put in front — Home *or* the app a second
-/// tap returned to (nested repro 2026-10-09, r2d2 couch 2026-09-29; the "Guide Button Focuses
+/// tap returned to (nested repro 2026-10-09, on the couch 2026-09-29; the "Guide Button Focuses
 /// Steam" option is not in this Steam build). For a short window after a Guide action, put
 /// `target` (the deck, or `Some(group)`) back ONCE if a Steam client window grabs focus —
 /// unless the user has moved on (GUARD_EPOCH) or a Steam game is just starting, whose first
@@ -1687,6 +1700,7 @@ impl HideOps for XHide {
         // A game is paused whether it can be heard or not, and wherever its processes are.
         let (games, mut candidates): (Vec<u32>, Vec<u32>) =
             freeze_candidates(visible, &[]).into_iter().partition(|&g| crate::watchdog::runs_a_game(g));
+        candidates.iter().for_each(|&g| crate::film::wait(g));
         // SIGSTOP reaches a process group. An app that runs outside the one we launched (umu
         // gives a game a session of its own) would keep going while its launcher stands still.
         let outside = with_x11(|conn, _| visible.iter()
@@ -1812,6 +1826,7 @@ fn deck_cancel_body(aside: &mut crate::aside::Aside) -> bool {
             return false; // retain LAST_HIDE for retry
         }
         crate::sync::lock_or_recover(&STOPPED, "switcher.STOPPED").retain(|f| f.group != group);
+        crate::film::go_on(group);
         remember_group(group);
         *crate::sync::lock_or_recover(&LAST_HIDE, "switcher.LAST_HIDE") = (Vec::new(), Vec::new(), None);
         crate::sync::lock_or_recover(&HIDDEN, "switcher.HIDDEN").retain(|w| !restore.contains(w));
@@ -2016,6 +2031,17 @@ pub(crate) fn thaw_hidden(groups: &[u32]) -> Vec<u32> {
     thawed
 }
 
+/// A button of the music player `pid` was pressed (card, phone). If it is frozen with its app it
+/// hears nothing: wake that app, it stays behind Home. True if it was asleep.
+pub(crate) fn wake_player(pid: u32) -> bool {
+    let frozen: Vec<u32> = frozen_groups().into_iter().map(|(group, _)| group).collect();
+    let Some(group) = owning_group(pid, &frozen) else { return false };
+    // Waits for a Guide press still being carried out: it may be about to show or close the app.
+    // Not `deliberate`: no window moves, and the guard that keeps Steam off Home goes on.
+    let _transition = crate::sync::lock_or_recover(&TRANSITION, "switcher.TRANSITION");
+    !thaw_hidden(&[group]).is_empty()
+}
+
 /// `launched` was started and `thawed` woken for it. If it handed its work to one of them, it
 /// exits and they stay awake. If it opens a window of its own, it is a separate copy (a second
 /// game in the same emulator), and the hidden ones go back to sleep.
@@ -2161,6 +2187,32 @@ pub fn show_group(group: u32) -> bool {
 #[cfg(test)]
 static SHOW_BODY_RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// A game that an open Lutris or Heroic ran has ended. If Home is in front now: pause the other
+/// games of theirs behind it. The launcher was woken for the one that ended, and they with it. The
+/// launcher itself runs on, it may be starting the next one.
+pub(crate) fn pause_hidden_games() {
+    if !session_ok() { return; }
+    // No Guide press or launch may show one of them between the look and the pause.
+    let _transition = crate::sync::lock_or_recover(&TRANSITION, "switcher.TRANSITION");
+    let hidden: Vec<u32> = with_x11(|conn, root| {
+        if !deck_is_focused(conn, root) { return Vec::new(); }
+        // Not what was told to close a moment ago: it may be saving.
+        crate::watchdog::live_groups().into_iter().filter(|&g| !crate::watchdog::group_is_closing(g))
+            .flat_map(|g| hidden_of_group(conn, root, g))
+            .filter_map(|w| window_pid(conn, w)).collect()
+    }).unwrap_or_default();
+    for pid in hidden {
+        // One that Home was put in front of is stopped already, with its whole group.
+        if !is_stopped(pid) { crate::watchdog::pause_handed_off_game(pid); }
+    }
+}
+
+fn is_stopped(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| {
+        s.rsplit_once(')').is_some_and(|(_, rest)| rest.trim_start().starts_with('T'))
+    })
+}
+
 /// `show_group` body. Caller holds TRANSITION (`deliberate`) for generation `gen`.
 ///
 /// The body maps the app AND, on failure, `rollback_show` re-maps what was visible before. Both
@@ -2194,6 +2246,15 @@ fn show_group_body(group: u32, over_app: bool, front: Option<Window>, aside: &mu
         let mut wins = app_windows(conn, root, group);
         if wins.is_empty() { return false; }
         wins.reverse(); // gamescope focuses the one mapped last
+        // A game that an open Lutris or Heroic runs comes back alone. The launcher's own window was
+        // behind Home before the game; brought back with it, it would be in front after the game.
+        let game = front.or(wins.last().copied()).and_then(|w| window_pid(conn, w))
+            .and_then(crate::watchdog::handed_off_processes);
+        if let Some(game) = game {
+            crate::pause::resume_any_of(&game); // paused by itself, see `pause_hidden_games`
+            wins.retain(|&w| visible.iter().any(|&(v, _)| v == w)
+                || window_pid(conn, w).is_some_and(|pid| game.iter().any(|&(p, _)| p == pid)));
+        }
         let already_focused = foreground_group(conn, root, &visible) == Some(group);
         let on_deck = deck_is_focused(conn, root);
         let on_app = over_app && foreground_group(conn, root, &visible).is_some();
@@ -2224,6 +2285,7 @@ fn show_group_body(group: u32, over_app: bool, front: Option<Window>, aside: &mu
             return false;
         }
         crate::sync::lock_or_recover(&STOPPED, "switcher.STOPPED").retain(|f| f.group != group);
+        crate::film::go_on(group);
         remember_group(group);
         *crate::sync::lock_or_recover(&LAST_HIDE, "switcher.LAST_HIDE") = (Vec::new(), Vec::new(), None);
         crate::sync::lock_or_recover(&HIDDEN, "switcher.HIDDEN")
@@ -2867,6 +2929,60 @@ mod tests {
         let _ = browser.wait();
     }
 
+    /// The Play button of a paused music app that sleeps behind Home wakes that app and no other.
+    #[test]
+    fn a_players_button_wakes_its_app() {
+        use std::os::unix::process::CommandExt;
+        let _serial = crate::sync::lock_or_recover(&REGISTRIES, "watchdog.TEST_REGISTRIES");
+        let _guards = crate::sync::lock_or_recover(&GUARD_TESTS, "switcher.tests.GUARD_TESTS");
+        // The player is often a child of what was launched.
+        let start = || std::process::Command::new("sh").args(["-c", "sleep 30 & wait"]).process_group(0).spawn().unwrap();
+        let (mut music, mut other) = (start(), start());
+        let (group, sleeper) = (music.id(), other.id());
+        let _cleanup = (KillGroup(group), KillGroup(sleeper));
+        assert!(wait_for(|| super::group_members(group).len() == 2));
+        let player = super::group_members(group).into_iter().map(|(pid, _)| pid).find(|&pid| pid != group).unwrap();
+        for g in [group, sleeper] { crate::watchdog::track_group_for_test(g); }
+        assert!(!super::wake_player(player), "it was awake");
+        super::freeze_groups(&[group, sleeper], &[]);
+        assert!(wait_for(|| proc_state(player) == Some('T') && proc_state(sleeper) == Some('T')), "control: never frozen");
+        let before = super::generation();
+        assert!(super::wake_player(player));
+        assert_eq!(super::generation(), before, "it switched off the guard that keeps Steam off Home");
+        assert!(wait_for(|| proc_state(player) != Some('T')), "still frozen");
+        assert_eq!(proc_state(sleeper), Some('T'));
+        super::thaw_hidden(&[sleeper]);
+        for g in [group, sleeper] {
+            crate::watchdog::forget_group_for_test(g);
+            unsafe { libc::kill(-(g as i32), libc::SIGKILL) };
+        }
+        let _ = (music.wait(), other.wait());
+    }
+
+    /// Which card gets the song: that of the app the player runs in, also when it is a child of it.
+    #[test]
+    fn a_player_belongs_to_the_app_it_runs_in() {
+        use std::os::unix::process::CommandExt;
+        let _serial = crate::sync::lock_or_recover(&REGISTRIES, "watchdog.TEST_REGISTRIES");
+        let start = || std::process::Command::new("sh").args(["-c", "sleep 30 & wait"]).process_group(0).spawn().unwrap();
+        let (mut music, mut film) = (start(), start());
+        let _cleanup = (KillGroup(music.id()), KillGroup(film.id()));
+        assert!(wait_for(|| super::group_members(music.id()).len() == 2));
+        let player = super::group_members(music.id()).into_iter().map(|(p, _)| p).find(|&p| p != music.id()).unwrap();
+        for (child, exec) in [(&music, "music"), (&film, "film")] {
+            crate::watchdog::track_launch_for_test(child.id(), &[exec]);
+            crate::watchdog::set_launch_id_for_test(child.id(), exec);
+        }
+        assert_eq!(super::launch_ids_of(Some(player)), ["music"]);
+        assert_eq!(super::launch_ids_of(Some(film.id())), ["film"]);
+        assert!(super::launch_ids_of(Some(std::process::id())).is_empty()); // not one of ours
+        for child in [&mut music, &mut film] {
+            crate::watchdog::forget_group_for_test(child.id());
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+            let _ = child.wait();
+        }
+    }
+
     /// Something killed a frozen app. Its other processes stayed behind for good: frozen, in
     /// memory (700 MB for a browser) and without a card.
     #[test]
@@ -3039,6 +3155,23 @@ mod tests {
         super::deck_home();
         for g in [u32::MAX - 1, u32::MAX - 2] { super::forget_recent(g); }
         assert_eq!(recent[..2], [super::Seen::Group(u32::MAX - 2), super::Seen::Group(u32::MAX - 1)]);
+    }
+
+    /// Home notes which app it came from after it has let the film wait. That must not start it again.
+    #[test]
+    fn a_film_still_waits_once_home_is_there() {
+        let _g = GUARD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut film, paused) = crate::film::tests::player("home", serde_json::json!(false), false);
+        crate::film::wait(film.id());
+        super::HideOps::snapshot(&mut super::XHide, Vec::new(), Vec::new(), Some(film.id()));
+        super::deck_home();
+        super::forget_recent(film.id());
+        let waits = *paused.lock().unwrap();
+        crate::film::go_on(film.id());
+        let went_on = !*paused.lock().unwrap();
+        unsafe { libc::kill(-(film.id() as i32), libc::SIGKILL) };
+        let _ = film.wait();
+        assert!(waits && went_on, "waits: {waits}, went on: {went_on}");
     }
 
     /// A fake window/process side for the REAL `hide_flow`. Each `on_*` hook runs inside that

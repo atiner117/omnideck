@@ -288,7 +288,7 @@ test("the ✕ on a running game's card closes it, and hiding the card does not l
 });
 
 test("the overview closes Now Playing's transport instead of opening under it (XF-3)", async ({ page }) => {
-  await boot(page, { nowPlaying: PLAYING, liveApps: LIVE_APPS, inSession: true });
+  await boot(page, { nowPlaying: [PLAYING], liveApps: LIVE_APPS, inSession: true });
   await page.keyboard.press("n"); // L1 on a pad
   await expect(page.locator(".np-transport")).toBeVisible();
   await emit(page, "guide-hold", null);
@@ -315,9 +315,9 @@ test("ambient music plays on the menu only: not under a player or an app in fron
   const focus = (on: boolean) => page.evaluate((on) => { document.hasFocus = () => on; window.dispatchEvent(new Event(on ? "focus" : "blur")); }, on);
   await focus(true);
   await expect.poll(open).toBe(1);
-  await emit(page, "media-changed", PLAYING);
+  await emit(page, "media-changed", [PLAYING]);
   await expect.poll(open, { timeout: 4000 }).toBe(0);
-  await emit(page, "media-changed", { ...PLAYING, status: "Paused" });
+  await emit(page, "media-changed", [{ ...PLAYING, status: "Paused" }]);
   await expect.poll(open).toBe(1);
   await focus(false); // an app came to the front
   await expect.poll(open, { timeout: 4000 }).toBe(0);
@@ -326,7 +326,7 @@ test("ambient music plays on the menu only: not under a player or an app in fron
 });
 
 test("with a game launched over music, L1 reaches the music, and down the game's card (FE-6)", async ({ page }) => {
-  await boot(page, { nowPlaying: PLAYING });
+  await boot(page, { nowPlaying: [PLAYING] });
   const pad = async (code: string) => {
     await emit(page, "gamepad-event", { kind: "button_pressed", code });
     await emit(page, "gamepad-event", { kind: "button_released", code });
@@ -343,6 +343,37 @@ test("with a game launched over music, L1 reaches the music, and down the game's
   await expect(row.getByRole("button", { name: "Play / Pause" })).toHaveCount(0);
   await pad("DPadDown"); // and round to the music again
   await expect(row.getByRole("button", { name: "Play / Pause" })).toBeVisible();
+});
+
+test("setting the clock back does not stop the screensaver or its moving clock", async ({ page }) => {
+  await page.clock.install();
+  const { config } = defaultBackend();
+  Object.assign(config.screensaver, { enabled: true, idle_dim_secs: 1, ken_burns_secs: 2, blank_secs: 3 });
+  await boot(page, { config });
+  const clock = page.locator(".sv-clock");
+  const back = async () => page.clock.setSystemTime(await page.evaluate(() => Date.now() - 3 * 3600_000));
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1500));
+  await back();
+  await page.clock.runFor(4000);
+  await expect(clock).toBeVisible(); // idle since before the step
+  await back();
+  await page.clock.runFor(1000);
+  await expect(clock).toBeVisible();
+  const at = await clock.getAttribute("style");
+  await page.clock.runFor(61_000);
+  expect(await clock.getAttribute("style")).not.toBe(at); // it moves on, against burn-in
+});
+
+test("a press right after the clock was set back does not bring the screensaver up", async ({ page }) => {
+  await page.clock.install();
+  const { config } = defaultBackend();
+  Object.assign(config.screensaver, { enabled: true, idle_dim_secs: 60, ken_burns_secs: 180, blank_secs: 600 });
+  await boot(page, { config });
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1500));
+  await page.clock.setSystemTime(await page.evaluate(() => Date.now() - 3 * 3600_000));
+  await page.keyboard.press("ArrowDown"); // before the saver has looked at the clock again
+  await page.clock.runFor(3000);
+  await expect(page.locator(".sv-clock")).toHaveCount(0);
 });
 
 test("a launch that fails says why in an error toast that goes away (FE-10)", async ({ page }) => {
@@ -433,7 +464,7 @@ test("a click or a turn of the wheel that wakes a dimmed screen does nothing els
 });
 
 test("a pointer resting where the overview, Now Playing or Power opens picks nothing (FE-2)", async ({ page }) => {
-  await boot(page, { liveApps: LIVE_APPS, nowPlaying: PLAYING, inSession: true });
+  await boot(page, { liveApps: LIVE_APPS, nowPlaying: [PLAYING], inSession: true });
   const pad = (code: string) => emit(page, "gamepad-event", { kind: "button_pressed", code, value: 1 });
   const middle = async (sel: string, nth = 0) => {
     const b = (await page.locator(sel).nth(nth).boundingBox())!;

@@ -38,7 +38,8 @@ const PAUSE_AFTER: Duration = Duration::from_secs(1);
 const LOOK_EVERY: Duration = Duration::from_millis(500);
 
 /// Home is in front of the game `key` now: stop everything `procs` finds, in a moment. Nothing
-/// happens if it is paused already, or comes back before that. One that is quitting gets to finish.
+/// happens if it is paused already, or comes back before that. One that is quitting, or was just told
+/// to close, gets to finish.
 pub(crate) fn pause_soon(key: u32, procs: impl Fn() -> Vec<Proc> + Send + 'static) {
     let _ = start(key, PAUSE_AFTER, LOOK_EVERY, procs, crate::switcher::pid_in_front, crate::switcher::windows_left);
 }
@@ -67,6 +68,9 @@ fn start(
             // still there. Look again until it has ended, or has a window after all.
             let found = procs();
             let quitting = !had.is_empty() && !found.is_empty() && windows_left(&found, &had).is_empty();
+            // It was told to close and has its window still: it saves now, and what is left of it
+            // after `CLOSE_GRACE` is ended. Stopped, it would lose that time and the save.
+            let quitting = quitting || crate::watchdog::is_closing(&found) || crate::watchdog::group_is_closing(key);
             // Held while stopping, so a `resume` comes before all of it or after all of it.
             let mut list = games();
             let Some(at) = list.iter().position(|g| g.ticket == ticket) else { return };

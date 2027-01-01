@@ -87,8 +87,39 @@ pub fn keep_running(what: &str, mut work: impl FnMut()) {
     }
 }
 
+/// The process of the app behind `pid`, a program on the session bus. A Flatpak app speaks there
+/// through a proxy that Flatpak starts beside it: in a process group of its own, no child of the
+/// app, and still running while the app is frozen. Any other program is its own.
+pub(crate) fn behind_proxy(pid: u32) -> u32 {
+    let info = std::fs::read_to_string(format!("/proc/{pid}/root/.flatpak-info")).ok();
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR");
+    info.zip(runtime).and_then(|(info, dir)| flatpak_app(&info, dir.as_ref())).unwrap_or(pid)
+}
+
+/// Flatpak notes the pid of every running instance in the runtime folder. The number of the
+/// instance comes from inside the sandbox, so nothing but a number is taken.
+fn flatpak_app(info: &str, runtime: &std::path::Path) -> Option<u32> {
+    let instance = info.lines().find_map(|l| l.strip_prefix("instance-id="))?;
+    if instance.is_empty() || !instance.bytes().all(|b| b.is_ascii_digit()) { return None; }
+    std::fs::read_to_string(runtime.join(".flatpak").join(instance).join("pid")).ok()?.trim().parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_flatpak_player_is_found_behind_its_proxy() {
+        let dir = std::env::temp_dir().join(format!("omnideck-flatpak-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".flatpak/4711")).unwrap();
+        std::fs::write(dir.join(".flatpak/4711/pid"), "8909").unwrap();
+        std::fs::write(dir.join("pid"), "1").unwrap();
+        let app = |id: &str| super::flatpak_app(&format!("[Application]\nname=org.a.App\n\n[Instance]\ninstance-id={id}\n"), &dir);
+        assert_eq!(app("4711"), Some(8909));
+        assert_eq!(app("4712"), None); // has ended
+        assert_eq!(app(".."), None); // not a number
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(super::behind_proxy(std::process::id()), std::process::id()); // not a Flatpak
+    }
+
     use super::{output_with_timeout, spawn_lasting};
     use std::process::{Child, Command};
     use std::time::Duration;

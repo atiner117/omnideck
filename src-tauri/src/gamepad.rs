@@ -165,7 +165,7 @@ fn pad_is_virtual(
 
 /// Drop events from a virtual pad while a physical one is connected. Steam Input re-emits
 /// the physical pad it is reading through a uinput "Microsoft X-Box 360 pad 0"; gilrs opens
-/// both, so every Steam-forwarded press arrived twice (r2d2 couch box) — and a doubled Guide
+/// both, so every Steam-forwarded press arrived twice (seen on a couch box) — and a doubled Guide
 /// tap is two `guide-tap`s, i.e. the deck opening and closing again. A virtual pad that is
 /// the ONLY pad (InputPlumber on a handheld hides the real device behind one) still works,
 /// and `OMNIDECK_ALLOW_VIRTUAL_PADS=1` keeps them all.
@@ -611,7 +611,7 @@ mod tests {
 
     #[test]
     fn virtual_sysfs_path_predicate() {
-        // Steam Input's pad on the r2d2 couch box (uinput).
+        // Steam Input's pad on a couch box (uinput).
         assert!(is_virtual_sysfs_path(Path::new(
             "/sys/devices/virtual/input/input42/event21"
         )));
