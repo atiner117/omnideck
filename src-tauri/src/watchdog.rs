@@ -387,14 +387,23 @@ fn signal_all(procs: &[(u32, u64)], sig: i32) -> bool {
 /// runs: those are closed by their own cards.
 fn outside_the_group(group: u32) -> Vec<(u32, u64)> {
     let steam: Vec<u32> = steam_games().iter().map(|g| g.reaper).collect();
-    proc_pids()
+    let procs = proc_pids()
         .filter(|&pid| crate::switcher::pgid_of(pid) != group && !never_close_as_steam_game(pid))
         .filter(|&pid| crate::switcher::owning_group(pid, &steam).is_none())
         .filter_map(|pid| {
             let st = proc_start_time(pid)?;
             (crate::switcher::owning_group(pid, &[group]) == Some(group) && proc_start_time(pid) == Some(st)).then_some((pid, st))
         })
-        .collect()
+        .collect();
+    // Looked at afterwards: then none of them was found under another program that has the number by now.
+    if number_is_anothers(group) { Vec::new() } else { procs }
+}
+
+/// Has another process the number of launch `group` by now? Not while only its first process has ended:
+/// the kernel does not hand out a number that is still in use as a group id.
+fn number_is_anothers(group: u32) -> bool {
+    let launched = crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS").iter().find(|a| a.group == group).map(|a| a.starttime);
+    launched.zip(proc_start_time(group)).is_some_and(|(then, now)| then != 0 && then != now)
 }
 
 /// Is one of `programs` running in process group `group`?
@@ -510,13 +519,21 @@ fn close_app(group: u32) -> bool {
         let apart = outside_the_group(group);
         if apart.is_empty() { return signal_group(group); }
         told_before(&apart);
-        let first: Vec<(u32, u64)> = apart.iter().copied()
-            .filter(|&(pid, _)| proc_ppid_and_start(pid).is_none_or(|(parent, _)| !apart.iter().any(|&(p, _)| p == parent)))
-            .collect();
+        let parents: std::collections::HashMap<u32, u32> = apart.iter()
+            .map(|&(pid, _)| (pid, proc_ppid_and_start(pid).map_or(0, |(parent, _)| parent))).collect();
+        let first_of = |mut pid: u32| {
+            while let Some(&parent) = parents.get(&pid).filter(|p| parents.contains_key(p)) { pid = parent; }
+            pid
+        };
+        let first: Vec<(u32, u64)> = apart.iter().copied().filter(|&(pid, _)| first_of(pid) == pid).collect();
         let any = signal_group(group) | signal_all(&first, libc::SIGTERM);
-        std::thread::spawn(move || {
-            if wait_for_close(|| first.iter().any(|&(pid, st)| proc_start_time(pid) == Some(st))) { signal_all(&apart, libc::SIGTERM); }
-        });
+        // Each by itself: one that saves for long, or does not listen, says nothing about the others.
+        for (root, start) in first {
+            let its: Vec<(u32, u64)> = apart.iter().copied().filter(|&(pid, _)| first_of(pid) == root).collect();
+            std::thread::spawn(move || {
+                if wait_for_close(|| proc_start_time(root) == Some(start)) { signal_all(&its, libc::SIGTERM); }
+            });
+        }
         return any;
     }
     if !crate::switcher::ask_to_close(&Closing::Processes(&games)) {
@@ -1724,6 +1741,43 @@ mod tests {
         assert!(!follow_survivors(group, true, Duration::from_secs(20), tick, |_| true));
         assert!(began.elapsed() < Duration::from_secs(2));
         super::forget_group_for_test(group);
+    }
+
+    /// Two programs in a wrapper. One does not listen: what the other one left behind ran on for good.
+    #[test]
+    fn what_one_session_leaves_behind_does_not_wait_for_another_one() {
+        use std::os::unix::process::CommandExt;
+        let _serial = crate::sync::lock_or_recover(&TEST_REGISTRIES, "watchdog.TEST_REGISTRIES");
+        let mut sh = std::process::Command::new("sh").args(["-c", "setsid sh -c 'sleep 31; :' & setsid sh -c 'trap \"\" TERM; sleep 32; :' & wait"])
+            .process_group(0).stdin(std::process::Stdio::null()).spawn().expect("spawn sh");
+        super::track_group_for_test(sh.id());
+        assert!(wait_for(|| super::outside_the_group(sh.id()).len() == 4), "the programs never started");
+        let all = super::outside_the_group(sh.id());
+        let worker = *all.iter().find(|(pid, _)| std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|c| c == b"sleep\x0031\x00")).unwrap();
+        assert!(super::close_group(sh.id()));
+        let told = wait_for(|| proc_start_time(worker.0) != Some(worker.1));
+        super::signal_all(&all, libc::SIGKILL);
+        let _ = sh.wait();
+        super::forget_group_for_test(sh.id());
+        assert!(told, "it runs on");
+    }
+
+    /// The number of a launch that has ended can be another program's by now.
+    #[test]
+    fn nothing_of_another_program_with_the_same_number_is_ours() {
+        use std::os::unix::process::CommandExt;
+        let _serial = crate::sync::lock_or_recover(&TEST_REGISTRIES, "watchdog.TEST_REGISTRIES");
+        let mut sh = std::process::Command::new("sh").args(["-c", "setsid sleep 30 & wait"])
+            .process_group(0).stdin(std::process::Stdio::null()).spawn().expect("spawn sh");
+        super::track_group_for_test(sh.id());
+        assert!(wait_for(|| super::outside_the_group(sh.id()).len() == 1), "the program never started");
+        let theirs = super::outside_the_group(sh.id());
+        crate::sync::lock_or_recover(&super::LIVE_GROUPS, "watchdog.LIVE_GROUPS").iter_mut().filter(|a| a.group == sh.id()).for_each(|a| a.starttime += 1);
+        let found = super::outside_the_group(sh.id());
+        super::signal_all(&theirs, libc::SIGKILL);
+        let _ = sh.wait();
+        super::forget_group_for_test(sh.id());
+        assert_eq!(found, []);
     }
 
     /// `setsid app` in a wrapper script that waits for it.
