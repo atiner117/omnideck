@@ -796,6 +796,13 @@ pub(crate) fn pid_in_front() -> Option<u32> {
     with_x11(|conn, root| window_pid(conn, gamescope_focused_window(conn, root)?)).flatten()
 }
 
+/// Is the app that process `pid` belongs to in front?
+pub(crate) fn app_in_front(pid: u32) -> bool {
+    let groups = crate::watchdog::live_groups();
+    let front = pid_in_front().and_then(|front| owning_group(front, &groups));
+    front.is_some() && front == owning_group(pid, &groups)
+}
+
 /// The process behind a window, as a pid we can look up. The X server knows who is at the other
 /// end of the connection, also for an app in a container: that one's `_NET_WM_PID` is a pid from
 /// inside it (190 for a Lutris game whose real pid was 2571361), and some windows have none

@@ -231,7 +231,32 @@ fn outplayed(playing: &[Playing]) -> impl Iterator<Item = &Playing> {
 /// One music player at a time: when an app that OmniDeck opened starts to play, the others that it
 /// opened are paused. They keep their cards, and Play there changes over.
 fn one_at_a_time(conn: &zbus::Connection) {
-    pause_all_of(conn, outplayed(&playing_here()));
+    static TOLD: Mutex<Option<Told>> = Mutex::new(None);
+    let playing = playing_here();
+    let Some(start) = playing.iter().filter(|p| p.song).map(|p| p.since).max() else { return };
+    let mut told = crate::sync::lock_or_recover(&TOLD, "mpris.told");
+    let told = told.get_or_insert_default();
+    pause_all_of(conn, outplayed(&playing).filter(|p| told.may_tell(&p.name, start, Instant::now())));
+}
+
+/// Whom `one_at_a_time` told to pause: for which start of another player, and when.
+#[derive(Default)]
+struct Told(HashMap<String, (Instant, Vec<Instant>)>);
+
+impl Told {
+    /// Once for each start. Some do not pause (a live stream) but say "Playing" again, which brought
+    /// the next Pause: thousands a second. Two that both start again by themselves would take turns
+    /// for ever, so there is an end to that too.
+    fn may_tell(&mut self, name: &str, start: Instant, now: Instant) -> bool {
+        let before = self.0.remove(name);
+        let again = before.as_ref().is_some_and(|(s, _)| *s == start);
+        let mut times = before.map(|(_, t)| t).unwrap_or_default();
+        times.retain(|t| now.duration_since(*t) < Duration::from_secs(10));
+        let may = !again && times.len() < 20;
+        if may { times.push(now); }
+        self.0.insert(name.to_string(), (start, times));
+        may
+    }
 }
 
 /// A film of the Media Library starts, or goes on: the music stops. mpv tells the bus only with an
@@ -341,6 +366,8 @@ pub async fn control(action: &str, bus: Option<&str>) -> Result<(), String> {
     // seconds and failed. If it said "Playing" when it was frozen, waking it is all it needs:
     // it plays on, and a play-pause would pause it.
     if wake(&conn, &owner).await && playing && matches!(verb, Verb::PlayPause) {
+        started_now(&[name]);
+        one_at_a_time(&conn);
         return Ok(());
     }
     note_asked();
@@ -364,6 +391,13 @@ pub async fn control(action: &str, bus: Option<&str>) -> Result<(), String> {
     match tokio::time::timeout(Duration::from_secs(2), call).await {
         Ok(r) => r.map_err(|e| e.to_string()),
         Err(_) => Err("player did not respond".into()),
+    }
+}
+
+fn started_now(names: &[String]) {
+    let mut players = crate::sync::lock_or_recover(state(), "mpris.players");
+    for name in names {
+        if let Some(p) = players.get_mut(name) { p.last_change = Instant::now(); }
     }
 }
 
@@ -661,23 +695,23 @@ async fn run_session(conn: zbus::Connection, tell: Tell) -> zbus::Result<()> {
 
     // A frozen or thawed player says nothing itself (see `status_of`): look every 2 s while one
     // plays and tell the page when the answer changes. Nothing to read while nothing plays.
-    // One that goes on counts as started just now (see `one_at_a_time`).
+    // One that goes on in front counts as started just now (see `one_at_a_time`). Not one that was
+    // only woken, to close it for example: the music stopped for it, and then it was gone.
     let (tell_f, conn_f) = (tell.clone(), conn.clone());
     tauri::async_runtime::spawn(async move {
         let mut was: Vec<String> = Vec::new();
         while SESSION_GEN.load(Ordering::SeqCst) == my_gen {
             tokio::time::sleep(Duration::from_secs(2)).await;
-            let mut now: Vec<String> = crate::sync::lock_or_recover(state(), "mpris.players")
-                .iter()
-                .filter(|(_, p)| p.status == "Playing" && status_of(p) != "Playing")
-                .map(|(name, _)| name.clone())
-                .collect();
+            let (mut now, mut awake) = (Vec::new(), Vec::new());
+            for (name, p) in crate::sync::lock_or_recover(state(), "mpris.players").iter().filter(|(_, p)| p.status == "Playing") {
+                if status_of(p) != "Playing" { now.push(name.clone()); }
+                else if was.contains(name) { awake.push((name.clone(), p.pid)); }
+            }
             now.sort();
             if now != was {
                 tracing::info!("mpris: players frozen with their app: {}", now.len());
-                for (name, p) in crate::sync::lock_or_recover(state(), "mpris.players").iter_mut() {
-                    if was.contains(name) && !now.contains(name) && p.status == "Playing" { p.last_change = Instant::now(); }
-                }
+                awake.retain(|(_, pid)| pid.is_some_and(crate::switcher::app_in_front));
+                started_now(&awake.into_iter().map(|(name, _)| name).collect::<Vec<_>>());
                 one_at_a_time(&conn_f);
                 tell_f();
                 was = now;
@@ -959,6 +993,21 @@ mod tests {
         // `?`: without a song. A preview stops nothing and is not stopped; a radio stream makes room.
         assert!(stop(&[p("spotify", 1, 60), p("preview?", 2, 0)]).is_empty());
         assert_eq!(stop(&[p("radio?", 1, 60), p("spotify", 2, 0)]), ["radio"]);
+    }
+
+    /// A live stream answers Pause with "Playing": OmniDeck sent 6400 a second.
+    #[test]
+    fn a_player_is_told_to_pause_once_per_start() {
+        let (mut told, now) = (Told::default(), Instant::now());
+        let at = |ms| now + Duration::from_millis(ms);
+        assert!(told.may_tell("stream", now, at(0)));
+        assert!((1..100).all(|ms| !told.may_tell("stream", now, at(ms))), "it did not listen");
+        assert!(told.may_tell("other", now, at(100)));
+        assert!(told.may_tell("stream", at(200), at(200)), "another one starts again");
+        // Both start again each time the other one does.
+        let turns = (300..2000).filter(|&ms| told.may_tell("stream", at(ms), at(ms))).count();
+        assert_eq!(turns, 18, "20 in ten seconds");
+        assert!(told.may_tell("stream", at(20_000), at(20_000)));
     }
 
     #[test]
