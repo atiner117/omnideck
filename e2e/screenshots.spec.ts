@@ -305,7 +305,7 @@ test("logging out closes what is open first, and says so until it is done", asyn
 
 test("a pad that disconnects while held, or opens Now Playing, stops the repeat", async ({ page }) => {
   await page.clock.install();
-  await boot(page, { nowPlaying: PLAYING });
+  await boot(page, { nowPlaying: [PLAYING] });
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 5000));
   const pad = (kind: string, code = "") => emit(page, "gamepad-event", { kind, code });
   const focused = page.locator(".xitem.focused");
@@ -328,6 +328,16 @@ test("a pad left idle does not dim the screen for someone on the keyboard", asyn
   await expect(page.getByTestId("screensaver")).toHaveCount(0);
   await page.clock.runFor(61_000);
   await expect(page.getByTestId("screensaver")).toHaveClass(/s-dim/); // nobody anywhere: still dims
+});
+
+test("a player without a title keeps the screen on, and its card has its name", async ({ page }) => {
+  const config = defaultBackend().config;
+  Object.assign(config.screensaver, { enabled: true, idle_dim_secs: 1, ken_burns_secs: 2, blank_secs: 3 });
+  await page.clock.install();
+  await boot(page, { config, nowPlaying: [{ ...PLAYING, title: "", artist: "" }] });
+  await expect(page.locator(".nowplaying b")).toHaveText("Spotify");
+  await page.clock.runFor(10_000);
+  await expect(page.getByTestId("screensaver")).toHaveCount(0);
 });
 
 test("reduced motion disables waves and slides, diagnostics are opt-in", async ({ page }) => {
@@ -387,7 +397,7 @@ for (const height of [1080, 2160]) {
     library.games = [{ ...library.games[0], art_box: "/covers/Box #1.png" }];
     await page.route("http://omnideck.localhost/covers/Box%20%231.png", route =>
       route.fulfill({ path: "src-tauri/icons/128x128@2x.png", contentType: "image/png" }));
-    await boot(page, { config, library, inSession: true, cef: true, nowPlaying: PLAYING });
+    await boot(page, { config, library, inSession: true, cef: true, nowPlaying: [PLAYING] });
     const cover = page.locator(".focused .xthumb img");
     await expect(cover).toBeVisible();
     await cover.evaluate((image: HTMLImageElement) => image.decode());
@@ -532,7 +542,7 @@ test("the Media Library tile can be pinned to Home and opened from there (XF-15)
 
 test.describe("overlays", () => {
   test("14 now playing transport", async ({ page }) => {
-    await boot(page, { nowPlaying: PLAYING });
+    await boot(page, { nowPlaying: [PLAYING] });
     await expect(page.locator(".nowplaying").first()).toBeVisible();
     await page.keyboard.press("n"); // L1 on a pad
     await expect(page.locator(".np-transport")).toBeVisible();

@@ -61,7 +61,7 @@ local function new_world(opts)
   for k, v in pairs({ pid = 4242, pause = false, ["display-width"] = 1920, ["display-height"] = 1080,
       ["video-params/w"] = 1920, ["video-params/h"] = 1080, ["time-pos"] = 10.0, scale = "ewa_lanczossharp",
       ["container-fps"] = 23.976, ["display-fps"] = 143.963,
-      ["estimated-vf-fps"] = 0, ["frame-drop-count"] = 0, deband = true,
+      ["estimated-vf-fps"] = 0, ["frame-drop-count"] = 0, deband = true, seekable = true,
       ["track-list"] = { { type = "video", selected = true, ["demux-w"] = 1920, ["demux-h"] = 1080 } } }) do
     w.props[k] = v
   end
@@ -157,6 +157,7 @@ local function install_mock()
     if cb then timer(function() cb(true, r) end, 0.01, false) end
   end
   function mp.commandv(cmd, op, a)
+    if cmd == "seek" then W.ops[#W.ops + 1] = "seek " .. op .. " " .. a; seek_event(false) end
     if cmd ~= "vf" then return true end
     W.ops[#W.ops + 1] = op .. " " .. a
     if op == "remove" then
@@ -201,7 +202,7 @@ local function advance(dt)
   W.now = stop
 end
 
-local function start(opts)
+local function open_file(opts)
   W = new_world(opts)
   install_mock()
   dofile(W.script)
@@ -214,6 +215,10 @@ local function start(opts)
   W.filters_at_start = #W.vf
   W.props["track-list"], W.props["container-fps"] = tracks, fps
   fire("file-loaded")
+end
+local function start(opts)
+  open_file(opts)
+  timer(function() fire("playback-restart") end, 0.2, false)
   advance(1.0)
   return W
 end
@@ -263,6 +268,55 @@ scenario("F4 cycles off->smooth->ai->ultra->off from the SELECTION when ai falls
                  "off/off/none", "smooth/smooth/interpolate-basic", "ai/smooth/interpolate-basic",
                  "ultra/ultra/interpolate-ultra", "off/off/none" }
   for i = 1, #want do check(seen[i] == want[i], ("press %d: want %s got %s"):format(i, want[i], tostring(seen[i]))) end
+end)
+
+scenario("a key between the first picture and the start of playback waits for the start", function()
+  open_file(); fire("seek")   -- (mpv says so when it starts further in)
+  W.keys.F4()
+  check(#W.ops == 0, "no filter change before the film runs, got " .. table.concat(W.ops, "; "))
+  check((W.osd[#W.osd] or ""):find("SMOOTH", 1, true) ~= nil, "the key answers at once: " .. tostring(W.osd[#W.osd]))
+  check(state().interp == "smooth", "selected: " .. tostring(state().interp))
+  W.keys.F3()
+  fire("playback-restart")
+  check(#W.ops == 0, "the second picture is not there yet")
+  W.props["time-pos"] = W.props["time-pos"] - 0.06; advance(0.06)   -- a slow start: no picture yet
+  check(#W.ops == 0, "it does not go by the clock")
+  advance(0.2)
+  check(labels() == "omnirate omnidn omniinterp" and count_ops("^add") == 1, "both in one change: " .. labels())
+  check(state().active == "smooth" and state().denoise == true, "running: " .. tostring(state().active))
+  advance(2)
+  -- the same after a skip, and three presses in a row go to the third mode with one change
+  W.ops = {}
+  fire("seek"); W.keys.F4(); W.keys.F4(); W.keys.F4()
+  check(#W.ops == 0, "no filter change during a skip")
+  fire("playback-restart"); advance(2)
+  check(state().interp == "off" and labels() == "omnidn", "ai, ultra, off again: " .. tostring(state().interp) .. ", " .. labels())
+  fire("seek"); W.keys.F4(); W.keys.F1(); fire("playback-restart"); advance(2)
+  check(labels() == "" and state().active == "off", "F1 during the skip wins: " .. labels())
+  set_pause(true); fire("seek"); W.keys.F3(); fire("playback-restart"); advance(0.2)
+  check(labels() == "omnidn", "a paused film does not wait: " .. labels())
+end)
+
+scenario("the pictures a removed filter held are read again", function()
+  start()
+  key("F4")
+  check(count_ops("^seek") == 0, "nothing is lost by adding one: " .. table.concat(W.ops, "; "))
+  W.ops = {}; key("F4")
+  check(W.ops[3] == "seek 0 relative+exact" and count_ops("^seek") == 1,
+        "from one to the next, before the graphics card is asked: " .. table.concat(W.ops, "; "))
+  key("F1"); key("F4")
+  W.ops = {}; W.keys.F3(); advance(0.2)   -- the seek takes 0.2 s
+  check(W.ops[#W.ops]:find("^seek") ~= nil, "nothing new in the chain before the film is there, or all pictures from "
+        .. "the last keyframe on go through it: " .. table.concat(W.ops, "; "))
+  advance(1)
+  check(labels() == "omnirate omnidn omniinterp" and count_ops("^add") == 1 and count_ops("^seek") == 1, "then both, once: " .. table.concat(W.ops, "; "))
+  key("F3")
+  W.ops = {}; key("F1")
+  check(count_ops("^seek") == 1 and W.ops[#W.ops]:find("^seek") ~= nil, "after switching off: " .. table.concat(W.ops, "; "))
+  W.ops = {}; key("F1")
+  check(#W.ops == 0, "nothing to switch off, nothing to read: " .. table.concat(W.ops, "; "))
+  key("F4"); W.props.seekable = false; W.ops = {}; key("F1")
+  check(count_ops("^seek") == 0, "not in a stream that cannot go back")
 end)
 
 scenario("F4 cycle with a working GPU engine", function()
@@ -545,7 +599,7 @@ scenario("an ai fallback skips the old filter's late errors but not its replacem
   W.msgs["omnideck-interp"]("ai"); advance(2)
   log_line("vapoursynth", "error", "Filter error at frame 60: boom")
   log_line("vf", "error", "Disabling filter omniinterp.00 because it has failed.")
-  advance(0.1)
+  advance(0.5)   -- the film is read again first
   check(state().active == "smooth" and chain() == "interpolate-basic", "late lines are not the new filter's, got " ..
         tostring(state().active) .. "/" .. chain())
   log_line("vapoursynth", "error", "Script evaluation failed: No attribute with the name mv exists")
