@@ -135,9 +135,11 @@ async fn run(app: tauri::AppHandle, generation: u64) {
         }
     }
     // Pause, don't kill: every Playing MPRIS player gets Pause() (native players, browser
-    // PWAs, and mpv when its MPRIS plugin is present — see mpris::pause_all). The payload
-    // is how many players were paused, so the frontend can word its toast honestly.
-    let paused = crate::mpris::pause_all().await;
+    // PWAs, and mpv when its MPRIS plugin is present — see mpris::pause_all), and so does a film
+    // of the Media Library. The payload is how many players were paused, so the frontend can word
+    // its toast honestly.
+    let films = tauri::async_runtime::spawn_blocking(crate::film::pause_all).await.unwrap_or(0);
+    let paused = films + crate::mpris::pause_all().await;
     tracing::info!(paused, "sleep timer fired");
     let _ = app.emit(FIRED_EVENT, paused as u32);
 }

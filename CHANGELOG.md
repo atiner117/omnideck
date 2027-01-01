@@ -452,12 +452,48 @@ All notable changes to OmniDeck are documented here. Format follows
 - **A film goes on after the media server restarted.** With mpv 0.42 a server that was gone for a
   second or two ended the film, and OmniDeck was back on Home. mpv now waits up to a minute and
   goes on at the same place.
+- **A player frozen with its app no longer plays on** (`mpris.rs`): a hidden app without sound is
+  stopped (SIGSTOP), so its player sends nothing more. If its last word was "Playing", the Now
+  Playing card kept playing on Home, its bars kept moving, and the screensaver never came. A
+  stopped player now counts as paused, and the page hears about it within 2 s. The buttons act on
+  the player that the card shows.
+- **The screensaver still comes when the clock is set back** (time sync after boot, or Windows on the same
+  machine). It stayed away, or its clock stood still, for as long as the step was.
+- **The phone remote and the sleep timer reach a film from the Media Library.** Play/pause on the
+  phone went past the film and started the music player behind it, stop did nothing, and the sleep
+  timer let the film play on. Next and previous jump between chapters.
+- **A film from the Media Library waits while Home or the overview is in front.** It has sound, so it
+  went on like music does, and that part was missed. It goes on when it is in front again, unless it
+  was paused by hand.
+- **One player that hangs no longer stops Now Playing for all the others.** The card kept the song of a player
+  that was long gone, and a new one did not appear. What a player says while it is still starting counts too.
+- **Now Playing means the right player** when there are several: a player without a title, or one that has
+  stopped, no longer takes the card and the buttons from the song that plays or is paused, and music behind a
+  film no longer takes them with its next song or a change of its volume. A player without a title (a radio
+  stream) keeps the screen on while it plays, and its card has the player's name. playerctl's helper
+  (`playerctld`), which only repeats another player, is left out.
+- **Play works for a paused music app behind Home**, on its card, with L1 and from the phone. OmniDeck puts
+  a silent app to sleep there, so the button did nothing for two seconds and then failed. It now wakes the app,
+  which stays in the background.
+- **Music that plays always has a card.** With three apps opened after it the card was gone, and L1 could not
+  reach pause or next. Song and artist have a space between them again.
+- **One music app plays at a time.** When an app that OmniDeck opened starts to play, the others that it
+  opened are paused; before, two played over each other. Every open music app keeps its card, with its own
+  song and its own Play, also with more than three things open, so Play on a paused card changes over. A
+  paused card says "Paused". A film from the Media Library that starts or goes on pauses the music too.
+  Players that OmniDeck did not open are left alone.
+- **Each song is on the card of its own app.** With two music or video apps open, both cards showed the song
+  of the one that played, and so did an app's card for a player that OmniDeck had not opened. The buttons of a
+  card reach its own player, also after another one has started.
+- **The buttons of the phone remote stay where they are** when the next song has a long title.
 - **Closing a game from the couch.** In the overview, Down selects the Close under a card and the
   bottom button presses it. It is part of the card and names its app ("Close ELDEN RING"), and turns
   the card red while it is selected; before, only Select/Create closed, which not every pad or stream sends.
   Close no longer has a ✕ on it, the PlayStation button that opens the card. On the Now Playing
   card the ✕ now closes ("Close & return", also for a Steam game) and an arrow hides the card: the
   ✕ only hid it, and the game stayed open behind Home.
+- **A game that is still closing is not paused.** Closed, and Home opened from another app within the next
+  seconds, it was stopped in the middle of saving, and then ended. Now it gets the 5 seconds.
 - **A game that is still closing does not come back.** Until it has saved and gone (5 seconds at
   most, then it is ended), Back in the overview and a Guide tap stay on Home, and its tile waits
   and then starts it anew instead of showing the old one just before it ended.
@@ -531,11 +567,14 @@ All notable changes to OmniDeck are documented here. Format follows
   whichever desktop window had focus. `OMNIDECK_NAVPAD=0` keeps them off, and the test sets it.
 - **A link or file that an app opens reaches the browser behind Home**: the browser was stopped there and could
   not take it. After 20 seconds it was killed, with all its tabs, and a new one came up. It is now woken
-  and comes in front at once, and the app that opened the link stays awake for the answer.
+  and comes in front at once, and the app that opened the link stays awake for the answer. Also when
+  the browser was updated while it was open.
 - **Coming back from a Steam game no longer lands on a blanked screen**: the screensaver heard
   nothing while a game was in front and counted the whole session as idle. A game exiting, the
   Guide button, window focus and a resume from suspend now reset it, and a pad press on a dimmed
   or blanked screen only wakes it. Before, that press also launched the focused tile.
+- **The tile of a Steam game works right after the game has ended.** For up to three seconds it
+  did nothing, because OmniDeck was still making sure that the game was gone.
 - **The media library works with Jellyfin 12**: OmniDeck logged in with `X-Emby-Token`, which
   Jellyfin 12 refuses by default, so the library, posters, watched marks and playback all got a
   401. It now sends `Authorization: MediaBrowser Token="…"`, which 10.x accepts too.
@@ -560,6 +599,9 @@ All notable changes to OmniDeck are documented here. Format follows
   the time there is, so the film stuttered. It now does less work per picture there and aims for a rate
   the CPU can hold, 72 Hz on a 144 Hz display. Where not even twice the film's rate is possible, the
   film plays as it is. Up to 1080p nothing changes.
+- **Switching interpolation or denoise off no longer stops the picture for 3 to 6 seconds** (`F1`, or
+  `F4` and `F3` until they are off), nor does going on to the next mode with several quick presses. The
+  sound went on and the picture waited for it.
 - **Skipping while interpolating goes on at once, in sync.** With `smooth` and `ultra` the picture
   stood still after a skip, for up to 4 seconds, longer at 4K. With `ai`, a jump to an exact place (a
   click on the seek bar, a chapter) left the picture seconds ahead of the sound.
@@ -652,7 +694,8 @@ All notable changes to OmniDeck are documented here. Format follows
   was ended at once by the signal OmniDeck sent, without hearing of it. Its window is now asked
   to close first, and only what is still there after 5 seconds is ended. That includes the game
   of a Lutris or Heroic that is open as an app, when the launcher's own card is closed, and a
-  Windows game that Lutris runs in a session of its own, which the signal did not reach.
+  Windows game that Lutris runs in a session of its own, which the signal did not reach. A game
+  there whose window cannot be asked is ended with its launcher, and no longer runs on unseen.
 - **A browser closed while paused behind Home quits cleanly**: it got the signal to quit twice.
   Chromium saves on the first and dies on the second, and in half of the cases the second won.
 - **The controller no longer types into games**: in `games` tiles and imported games, which read
@@ -661,6 +704,10 @@ All notable changes to OmniDeck are documented here. Format follows
 - **Keyboard and mouse**: an idle controller no longer dims the screen under someone typing, and
   the first Enter on Home after an app was open works. It was taken for the auto-repeat of the
   Enter that had opened the app.
+- **A Lutris or Heroic game that ends goes back to Home**, also when Guide brought it back before.
+  The launcher's own window came back with the game then, and was in front once the game had gone.
+  Another game of that launcher, paused behind Home, stays paused after it, and still gets to save
+  when it is closed there.
 - **VRR**: a tile without a `category` that shows under Games counts as a game, and if the focus
   watcher loses its X connection VRR is turned back on while it reconnects.
 - **Play/Pause in the Now Playing controls stays Play/Pause**: when the music stopped by itself,
@@ -716,7 +763,7 @@ All notable changes to OmniDeck are documented here. Format follows
 - **A silent couch box is diagnosed, not shrugged at**: WebKitGTK plays the UI's sounds through
   GStreamer's `autoaudiosink`, which lives in `gst-plugins-good` — a package `webkit2gtk-4.1`
   does not depend on. Without it the nav blips and ambient pad are silent with no error anywhere
-  (r2d2, 2026-09-23). `omnideck probe` now reports the missing sink under *diagnostics*,
+  (seen on 2026-09-23). `omnideck probe` now reports the missing sink under *diagnostics*,
   `install-session.sh` warns about it, and the PKGBUILD depends on `gst-plugins-good`.
 - **Launch failures say what actually went wrong**: raw OS errors from `spawn()` are mapped
   at the spawn site into actionable messages ("not found on `PATH`", permission denied, …)
@@ -812,8 +859,9 @@ All notable changes to OmniDeck are documented here. Format follows
   check, so it needs `vapoursynth-plugin-mvtools`, and says so at the start if that is missing.
 
 ### Security
-- `zbus` 5.16 → 6.10 for RUSTSEC-2026-0724 and RUSTSEC-2026-0740: one message could cut Now Playing off from
-  D-Bus or use up its memory. zbus 6 needs Rust 1.89 or newer to build.
+- `zbus` 5.16 → 6.12 for RUSTSEC-2026-0724, RUSTSEC-2026-0740 and RUSTSEC-2026-0752: one message could cut Now
+  Playing off from D-Bus or use up its memory (the third concerns D-Bus services, which OmniDeck is not).
+  zbus 6 needs Rust 1.89 or newer to build.
 - **The Jellyfin token is no longer on mpv's command line**, where every process list and pasted
   diagnostics showed it. mpv reads it from an owner-only file in the runtime directory.
 - **The SteamGridDB key no longer reaches the webview**: `get_config` masks it like the

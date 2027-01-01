@@ -785,6 +785,7 @@ impl JellyfinServer {
                 MpvEvent::Length(l) => length = Some(l),
                 MpvEvent::Paused(p) if p != paused => {
                     paused = p;
+                    if started && !paused { crate::mpris::film_plays(); }
                     // A pause is reported at once, as Jellyfin's clients do, so the place is
                     // saved even if the box loses power while the film sits paused.
                     if let (true, Some(p)) = (started, pos) {
@@ -822,6 +823,7 @@ impl JellyfinServer {
             }
             // Start is reported once the file is really playing (the first real position).
             if let (false, Some(p)) = (started, pos) {
+                if !paused { crate::mpris::film_plays(); }
                 post("/Sessions/Playing", p, paused, film.as_ref());
                 started = true;
                 last = Instant::now();

@@ -27,6 +27,8 @@
   #dot.bad { background: #ff5252; }
   #np { font-size: 13px; color: #9fb0c0; min-height: 2.4em; line-height: 1.2em;
         overflow: hidden; }
+  /* One line whatever the song: a longer title moved every button down under the thumb. */
+  #np div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #np b { color: #e8edf2; font-weight: 600; }
   .row { display: grid; gap: 10px; }
   .transport { grid-template-columns: 1fr 1.6fr 1fr; }
@@ -139,7 +141,7 @@ OmniDeck's settings (it carries the access token).</div>
     if (!s) { np.innerHTML = '&nbsp;'; return; }
     const m = s.now_playing;
     np.innerHTML = m
-      ? `<b>${esc(m.title)}</b>${m.artist ? ' — ' + esc(m.artist) : ''}<br>${esc(m.status)} · ${esc(m.player)}`
+      ? `<div><b>${esc(m.title)}</b>${m.artist ? ' — ' + esc(m.artist) : ''}</div><div>${esc(m.status)} · ${esc(m.player)}</div>`
       : 'Nothing playing';
   }
   const esc = (t) => String(t).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);

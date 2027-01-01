@@ -21,7 +21,7 @@ depends=(
   python-packaging
   python-protobuf
 )
-# pip (already installed on r2d2) installs the local wheel offline (--no-index, --no-deps), so
+# pip (already installed there) installs the local wheel offline (--no-index, --no-deps), so
 # the spike needs no python-installer makedep and no extra root round.
 makedepends=(
   python-pip
