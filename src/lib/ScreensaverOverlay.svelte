@@ -126,10 +126,35 @@
       e.preventDefault();
       e.stopPropagation();
     }
+    wakingPress = false; // a click that Enter makes on a button is no part of an older press
   }
   function onWindowPointer() {
     lastLocal = readClock();
     wake();
+  }
+  // The cover lets the pointer through, so the click that follows a waking press landed on the
+  // tile under it and started it (XF-12). It is kept from the page; the next press is meant.
+  let wakingPress = false;
+  function onWindowPress() {
+    wakingPress = stage !== "off";
+    onWindowPointer();
+  }
+  // The press itself too: it puts the focus on the button under it, and in the overview the focus
+  // selects. A click that woke the screen over "Close" left Close selected.
+  function onWindowMouseDown(e: MouseEvent) {
+    if (!wakingPress) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  function onWindowClick(e: MouseEvent) {
+    if (!wakingPress) return;
+    wakingPress = false;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  function onWindowWheel(e: WheelEvent) {
+    if (stage !== "off") e.stopPropagation(); // nor does a waking turn of the wheel move the cursor
+    onWindowPointer();
   }
 
   onMount(() => {
@@ -181,9 +206,11 @@
     const offPad = registerPadWake(wake);
     window.addEventListener("focus", wake);
     window.addEventListener("keydown", onWindowKey, true);
-    window.addEventListener("pointerdown", onWindowPointer, true);
+    window.addEventListener("pointerdown", onWindowPress, true);
+    window.addEventListener("mousedown", onWindowMouseDown, true);
+    window.addEventListener("click", onWindowClick, true);
     window.addEventListener("pointermove", onWindowPointer, true);
-    window.addEventListener("wheel", onWindowPointer, true);
+    window.addEventListener("wheel", onWindowWheel, true);
 
     const timer = setInterval(tick, 1000);
     return () => {
@@ -192,9 +219,11 @@
       offPad();
       window.removeEventListener("focus", wake);
       window.removeEventListener("keydown", onWindowKey, true);
-      window.removeEventListener("pointerdown", onWindowPointer, true);
+      window.removeEventListener("pointerdown", onWindowPress, true);
+      window.removeEventListener("mousedown", onWindowMouseDown, true);
+      window.removeEventListener("click", onWindowClick, true);
       window.removeEventListener("pointermove", onWindowPointer, true);
-      window.removeEventListener("wheel", onWindowPointer, true);
+      window.removeEventListener("wheel", onWindowWheel, true);
       for (const u of unsubs) u.then((f) => f()).catch(() => {});
     };
   });
