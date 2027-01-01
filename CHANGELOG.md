@@ -673,6 +673,8 @@ All notable changes to OmniDeck are documented here. Format follows
 - **A video with very few pictures per second no longer ends the player** when interpolation is
   switched on for it on a fast display.
 - **A media library that fails to open says why**, not just "Media library".
+- **Photos and books are no longer listed in the Media Library.** A library of home videos showed its
+  photos as something to play, and picking one only ended in "Couldn't play".
 - **Media library browsing keeps your place**: Back returns to the row you opened (it went to the
   top), a folder that answers late no longer pulls you back into it after Back or reopens over a
   library opened again, a list read while a film was being marked watched no longer brings back

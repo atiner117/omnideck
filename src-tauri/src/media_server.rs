@@ -901,10 +901,13 @@ fn is_container(item: &serde_json::Value) -> bool {
     }
 }
 
+/// The rows of a list. Photos and books are left out: a library of home videos and a mixed one
+/// hold them too, and mpv cannot show them.
 fn items_of(v: &serde_json::Value) -> Vec<MediaItem> {
     v.as_array()
         .map(|a| {
             a.iter()
+                .filter(|i| !matches!(i["Type"].as_str(), Some("Photo" | "Book")))
                 .filter_map(|i| {
                     let ud = &i["UserData"]; // one lookup; missing UserData indexes as Null
                     Some(MediaItem {
@@ -1408,6 +1411,9 @@ mod tests {
                 "UserData": { "PlaybackPositionTicks": 0, "Played": true }
             },
             { "Id": "ccc", "Name": "Untouched", "Type": "Movie" },
+            // Home videos and mixed libraries hold these too, and mpv cannot show them.
+            { "Id": "eee", "Name": "Beach", "Type": "Photo", "IsFolder": false },
+            { "Id": "fff", "Name": "A Novel", "Type": "Book", "IsFolder": false },
             {
                 // A container kind the frontend's name list never heard of. The point of
                 // carrying IsFolder is that this classifies correctly anyway.
