@@ -1120,12 +1120,20 @@ fn raise_foreign(win: Window, gen: u64, guard: Option<Over>) -> Reclaim {
         if !allowed || !there { return None; }
         aside.make_room(conn, root, win, &[]);
         let _ = set_mapped(conn, &[win], false);
-        Some(set_mapped(conn, &[win], true).is_empty())
+        // gamescope may stand still: then the request waits there, see `confirm`.
+        Some(set_mapped(conn, &[win], true).is_empty() || guard.is_none())
     }).flatten();
-    let confirm = || (0..10).any(|i| {
-        if i > 0 { std::thread::sleep(std::time::Duration::from_millis(50)); }
-        with_x11(|conn, root| gamescope_focused_window(conn, root) == Some(win)) == Some(true)
-    });
+    let confirm = || {
+        let asked = std::time::Instant::now();
+        loop {
+            let (front, on_home) = with_x11(|conn, root| (gamescope_focused_window(conn, root), deck_is_focused(conn, root))).unwrap_or_default();
+            if front == Some(win) { return true; }
+            // The user's own press: as long as Home is still in front, like `until_it_comes`.
+            let long = if guard.is_none() && on_home { COMES_BACK_WITHIN } else { std::time::Duration::from_millis(450) };
+            if asked.elapsed() >= long { return false; }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    };
     let outcome = reclaim_with(gen, mutate, confirm);
     if outcome == Reclaim::Done(true) { aside.until_settled(); }
     outcome
@@ -1418,7 +1426,12 @@ pub fn home_toggle() -> SwitchResult {
         }
         return SwitchResult::Unchanged;
     }
+    // One that has a window and was waited for: gamescope stands still, and it comes up when that goes
+    // on. Another one asked for now would come up over it. One without a window fails at once.
+    let late = |tried: std::time::Instant| tried.elapsed() >= std::time::Duration::from_millis(300);
+    let tried = std::time::Instant::now();
     if on_deck && back_to_foreign(gen) { return SwitchResult::App; }
+    if on_deck && late(tried) { return SwitchResult::Unchanged; }
     if !on_deck {
         // Big Picture in front (Steam answered an earlier press, or a Steam tile), a Steam game,
         // or a window that belongs to no app of ours: Guide goes Home. raise_deck re-checks that
@@ -1430,12 +1443,14 @@ pub fn home_toggle() -> SwitchResult {
     let mut apps = recent_apps();
     apps.retain(|a| !crate::watchdog::group_is_closing(a.group));
     for app in &apps {
+        let tried = std::time::Instant::now();
         if let Some(game) = crate::watchdog::steam_game_of(app.group) {
             if show_steam_game_locked(&game, gen) { return SwitchResult::App; } // brings its own guard
         } else if app.window.map_or_else(|| show_group_locked(app.group, gen), |w| show_window_locked(app.group, w, gen)) {
             guard_from_steam(gen, Some(app.group)); // a fresh guard for the app just restored
             return SwitchResult::App;
         }
+        if late(tried) { return SwitchResult::Unchanged; }
     }
     // One without a window (closed to its tray, still starting, only a helper left) is not open.
     no_app_shown(apps.iter().filter(|a| has_window(a.group)).count())
@@ -1712,11 +1727,13 @@ impl HideOps for XHide {
         // re-queried right before the SIGSTOPs. TRANSITION already keeps the switcher's own
         // actions out of the gap since phase 1. The re-query covers anything else.
         with_x11(|conn, root| {
-            let viewable: Vec<u32> = visible_owned(conn, root, &crate::watchdog::live_groups())
-                .into_iter().map(|(_, g)| g).collect();
-            let visible = still_hidden(visible, &viewable);
-            let wins: Vec<Window> = visible.iter().map(|&(w, _)| w).collect();
+            let now = visible_owned(conn, root, &crate::watchdog::live_groups());
+            // Each window by itself: an app that put one of its windows back meanwhile would lose the
+            // others, they are neither on screen nor known as hidden then.
+            let wins: Vec<Window> = visible.iter().map(|&(w, _)| w).filter(|w| !now.iter().any(|(n, _)| n == w)).collect();
             self.keep_hidden(&wins);
+            let viewable: Vec<u32> = now.into_iter().map(|(_, g)| g).collect();
+            let visible = still_hidden(visible, &viewable);
             let still: Vec<u32> = candidates.iter().copied()
                 .filter(|g| visible.iter().any(|&(_, v)| v == *g)).collect();
             let frozen_now = freeze_groups(&still, &audible);
@@ -2130,7 +2147,10 @@ pub(crate) fn show_library_game(pids: &[(u32, u64)]) -> bool {
             crate::pause::resume_any_of(pids);
             *crate::sync::lock_or_recover(&FOREIGN, "switcher.FOREIGN") =
                 Some(Foreign { win, newest: true, under_overview: false, game: Some(pid) });
+            // Not in front in time, but still there (gamescope stands still): it comes up when that goes
+            // on. A start would be a second copy, see `bring_back`.
             back_to_foreign(transition.gen)
+                || with_x11(|conn, _| conn.get_window_attributes(win).is_ok_and(|c| c.reply().is_ok())) == Some(true)
         }
         // Not for long: Wine's helpers can outlive a game, and its tile must work again.
         None => pids.iter().all(|&(_, start)| crate::watchdog::just_started(start)),
@@ -2275,10 +2295,34 @@ fn until_it_comes(group: u32, gen: u64, show: impl Fn() -> bool) -> bool {
             // One of its own in front: gamescope went on just as `show` gave up.
             !wins.is_empty() && (late || wins.contains(&front) || deck_is_focused(conn, root))
         });
-        if waits != Some(true) || generation() != gen || std::time::Instant::now() >= until { return false; }
+        if waits != Some(true) || generation() != gen { return false; }
+        if std::time::Instant::now() >= until {
+            wake_if_it_comes(group, gen);
+            return false;
+        }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     true
+}
+
+/// `until_it_comes` has given up on `group` and frozen it again, but gamescope still has the request
+/// to show it in its queue, and carries it out when it goes on. Then it was asked for after all:
+/// finish what the press began, unless something newer was asked for. In front and frozen it would
+/// take no key.
+fn wake_if_it_comes(group: u32, gen: u64) {
+    std::thread::spawn(move || {
+        for _ in 0..240 {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            if generation() != gen { return; }
+            let came = with_x11(|conn, root| {
+                gamescope_focused_window(conn, root).is_some_and(|front| app_windows(conn, root, group).contains(&front))
+            });
+            if came != Some(true) { continue; }
+            let _transition = crate::sync::lock_or_recover(&TRANSITION, "switcher.TRANSITION");
+            if show_group_once(group, gen) { tracing::info!("switcher: group {group} came up late"); }
+            return;
+        }
+    });
 }
 
 /// `show_group` body. Caller holds TRANSITION (`deliberate`) for generation `gen`.
