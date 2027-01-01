@@ -103,8 +103,9 @@ impl Mpv {
     /// The control socket is on the command line that commands.rs `media_play` made.
     fn of(group: u32) -> Option<Self> {
         let cmdline = std::fs::read(format!("/proc/{group}/cmdline")).ok()?;
+        // The last one counts, for mpv too: `mpv_args` can have one of the user's own.
         let socket = cmdline.split(|&b| b == 0).filter_map(|a| std::str::from_utf8(a).ok())
-            .find_map(|a| a.strip_prefix("--input-ipc-server="))
+            .filter_map(|a| a.strip_prefix("--input-ipc-server=")).last()
             .filter(|s| s.rsplit('/').next().is_some_and(|name| name.starts_with("omnideck-mpv-")))?;
         let stream = UnixStream::connect(socket).ok()?;
         stream.set_read_timeout(Some(ANSWER_WITHIN)).ok()?;
@@ -211,7 +212,7 @@ pub(crate) mod tests {
             }
         });
         let child = std::process::Command::new("sh")
-            .args(["-c", "sleep 20; :", "mpv", &format!("--input-ipc-server={}", socket.display())])
+            .args(["-c", "sleep 20; :", "mpv", "--input-ipc-server=/tmp/of-the-user", &format!("--input-ipc-server={}", socket.display())])
             .process_group(0).spawn().unwrap();
         // For a moment after the start it is still ours, then empty.
         while !std::fs::read_to_string(format!("/proc/{}/cmdline", child.id())).unwrap().contains("omnideck-mpv-") {

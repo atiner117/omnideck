@@ -519,6 +519,7 @@ All notable changes to OmniDeck are documented here. Format follows
 - **Interlaced films have no combs any more** (TV recordings, many DVDs): `deinterlace=auto` in the film profile.
 - **A film ends at its end, whatever your own `mpv.conf` says.** With `keep-open` or `idle` in it the last
   picture stayed, and no next episode was offered. In `mpv_args` they still work.
+- With an `input-ipc-server` of your own in `mpv_args` a film waits behind Home too, and the phone reaches it.
 - **A film goes on after the media server restarted.** With mpv 0.42 a server that was gone for a
   second or two ended the film, and OmniDeck was back on Home. mpv now waits up to a minute and
   goes on at the same place.
