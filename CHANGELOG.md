@@ -572,7 +572,8 @@ All notable changes to OmniDeck are documented here. Format follows
   whichever desktop window had focus. `OMNIDECK_NAVPAD=0` keeps them off, and the test sets it.
 - **A link or file that an app opens reaches the browser behind Home**: the browser was stopped there and could
   not take it. After 20 seconds it was killed, with all its tabs, and a new one came up. It is now woken
-  and comes in front at once, and the app that opened the link stays awake for the answer.
+  and comes in front at once, and the app that opened the link stays awake for the answer. Also when
+  the browser was updated while it was open.
 - **Coming back from a Steam game no longer lands on a blanked screen**: the screensaver heard
   nothing while a game was in front and counted the whole session as idle. A game exiting, the
   Guide button, window focus and a resume from suspend now reset it, and a pad press on a dimmed
@@ -863,8 +864,9 @@ All notable changes to OmniDeck are documented here. Format follows
   check, so it needs `vapoursynth-plugin-mvtools`, and says so at the start if that is missing.
 
 ### Security
-- `zbus` 5.16 → 6.10 for RUSTSEC-2026-0724 and RUSTSEC-2026-0740: one message could cut Now Playing off from
-  D-Bus or use up its memory. zbus 6 needs Rust 1.89 or newer to build.
+- `zbus` 5.16 → 6.12 for RUSTSEC-2026-0724, RUSTSEC-2026-0740 and RUSTSEC-2026-0752: one message could cut Now
+  Playing off from D-Bus or use up its memory (the third concerns D-Bus services, which OmniDeck is not).
+  zbus 6 needs Rust 1.89 or newer to build.
 - **The Jellyfin token is no longer on mpv's command line**, where every process list and pasted
   diagnostics showed it. mpv reads it from an owner-only file in the runtime directory.
 - **The SteamGridDB key no longer reaches the webview**: `get_config` masks it like the
