@@ -543,6 +543,8 @@ All notable changes to OmniDeck are documented here. Format follows
   are only a symbol, and the colour pickers, have names for screen readers. The information sheet of the Media
   Library says "Your media server" and no longer "Command" with nothing behind it.
 - The List layout opens faster with a few thousand games.
+- **The selected card in the overview keeps clear of the edge of the screen.** From the third app on it was
+  cut off there, and more so on a TV with overscan.
 - **The session installer** takes a relative path to the binary (it wrote it as it was, and the session went
   straight back to the login screen), works with a strict umask, and also makes the entry show up in LightDM
   and ly. The Arch package says on an upgrade that the session files need a new run, on removal how to

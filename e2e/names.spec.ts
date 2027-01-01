@@ -1,7 +1,7 @@
 // What a screen reader has to say: the keys of the on-screen keyboard that are a symbol only, and the
 // colour pickers in Settings.
 import { expect, test } from "@playwright/test";
-import { installTauriMock, unmockedCommands } from "./mock/tauri";
+import { emit, installTauriMock, unmockedCommands } from "./mock/tauri";
 import { defaultBackend } from "./mock/fixtures";
 
 test.afterEach(async ({ page }) => {
@@ -53,5 +53,20 @@ test("the star of a favourite with a long name is in view, in List and in Grid",
       return star.width > 0 && star.right <= Math.min(box.right, line.right) + 1;
     });
     expect(seen, layout).toBe(true);
+  }
+});
+
+test("the selected card of the overview stays clear of the edge of the screen", async ({ page }) => {
+  const be = defaultBackend();
+  be.liveApps = Array.from({ length: 9 }, (_, i) => ({ group: i + 1, name: `App ${i + 1}`, id: `app${i + 1}#1`, game: false, closing: false, exec: [], window: null })) as unknown as typeof be.liveApps;
+  await installTauriMock(page, be);
+  await page.goto("/");
+  await expect(page.locator(".xitem").first()).toBeVisible();
+  await emit(page, "guide-hold", null);
+  await expect(page.locator(".deck-card")).toHaveCount(10);
+  const free = () => page.locator(".deck-card.sel").evaluate((e) => { const r = e.getBoundingClientRect(); return Math.min(r.left, innerWidth - r.right) / innerWidth; });
+  for (const key of ["ArrowRight", "ArrowLeft"]) for (let i = 0; i < 9; i++) {
+    await page.keyboard.press(key);
+    await expect.poll(free, `${key} ${i + 1}`).toBeGreaterThan(0.04); // a TV can cut off 2 to 3 %
   }
 });
