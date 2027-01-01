@@ -1120,12 +1120,20 @@ fn raise_foreign(win: Window, gen: u64, guard: Option<Over>) -> Reclaim {
         if !allowed || !there { return None; }
         aside.make_room(conn, root, win, &[]);
         let _ = set_mapped(conn, &[win], false);
-        Some(set_mapped(conn, &[win], true).is_empty())
+        // gamescope may stand still: then the request waits there, see `confirm`.
+        Some(set_mapped(conn, &[win], true).is_empty() || guard.is_none())
     }).flatten();
-    let confirm = || (0..10).any(|i| {
-        if i > 0 { std::thread::sleep(std::time::Duration::from_millis(50)); }
-        with_x11(|conn, root| gamescope_focused_window(conn, root) == Some(win)) == Some(true)
-    });
+    let confirm = || {
+        let asked = std::time::Instant::now();
+        loop {
+            let (front, on_home) = with_x11(|conn, root| (gamescope_focused_window(conn, root), deck_is_focused(conn, root))).unwrap_or_default();
+            if front == Some(win) { return true; }
+            // The user's own press: as long as Home is still in front, like `until_it_comes`.
+            let long = if guard.is_none() && on_home { COMES_BACK_WITHIN } else { std::time::Duration::from_millis(450) };
+            if asked.elapsed() >= long { return false; }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    };
     let outcome = reclaim_with(gen, mutate, confirm);
     if outcome == Reclaim::Done(true) { aside.until_settled(); }
     outcome
@@ -1418,7 +1426,12 @@ pub fn home_toggle() -> SwitchResult {
         }
         return SwitchResult::Unchanged;
     }
+    // One that has a window and was waited for: gamescope stands still, and it comes up when that goes
+    // on. Another one asked for now would come up over it. One without a window fails at once.
+    let late = |tried: std::time::Instant| tried.elapsed() >= std::time::Duration::from_millis(300);
+    let tried = std::time::Instant::now();
     if on_deck && back_to_foreign(gen) { return SwitchResult::App; }
+    if on_deck && late(tried) { return SwitchResult::Unchanged; }
     if !on_deck {
         // Big Picture in front (Steam answered an earlier press, or a Steam tile), a Steam game,
         // or a window that belongs to no app of ours: Guide goes Home. raise_deck re-checks that
@@ -1429,17 +1442,15 @@ pub fn home_toggle() -> SwitchResult {
     }
     let mut apps = recent_apps();
     apps.retain(|a| !crate::watchdog::group_is_closing(a.group));
-    let pressed = std::time::Instant::now();
     for app in &apps {
-        // gamescope stands still: the app tried first comes up when it goes on (`wake_if_it_comes`).
-        // Another one asked for now would come up over it.
-        if pressed.elapsed() >= COMES_BACK_WITHIN { return SwitchResult::Unchanged; }
+        let tried = std::time::Instant::now();
         if let Some(game) = crate::watchdog::steam_game_of(app.group) {
             if show_steam_game_locked(&game, gen) { return SwitchResult::App; } // brings its own guard
         } else if app.window.map_or_else(|| show_group_locked(app.group, gen), |w| show_window_locked(app.group, w, gen)) {
             guard_from_steam(gen, Some(app.group)); // a fresh guard for the app just restored
             return SwitchResult::App;
         }
+        if late(tried) { return SwitchResult::Unchanged; }
     }
     // One without a window (closed to its tray, still starting, only a helper left) is not open.
     no_app_shown(apps.iter().filter(|a| has_window(a.group)).count())
