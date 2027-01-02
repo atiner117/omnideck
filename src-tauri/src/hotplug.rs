@@ -27,7 +27,9 @@ pub struct Hotplug {
     /// gilrs's controllers by its number for them, with the device behind each as it was when gilrs
     /// took it. (gilrs itself forgets the path of one that goes.)
     known: HashMap<usize, (String, PathBuf)>,
-    /// What looks like a controller, and gilrs does not take it even when it starts.
+    /// What looks like a controller and gilrs did not have, when it was last found to have lost track.
+    missing: HashSet<PathBuf>,
+    /// Those of them that it did not take when it was started anew for them either.
     refused: HashSet<PathBuf>,
     look_at: Option<Instant>,
     /// The last look found a difference.
@@ -38,15 +40,19 @@ pub struct Hotplug {
 
 impl Hotplug {
     pub fn new(class: &Path) -> Self {
-        Self { class: class.into(), known: HashMap::new(), refused: HashSet::new(), look_at: None, differed: false, starts: 0 }
+        Self { class: class.into(), known: HashMap::new(), missing: HashSet::new(), refused: HashSet::new(), look_at: None, differed: false, starts: 0 }
     }
 
-    /// gilrs has just started with the controllers at these paths ("/dev/input/event7").
+    /// gilrs has just started with the controllers at these paths ("/dev/input/event7"). One that it
+    /// does not have is not refused yet: it can have come after gilrs made its list and before it
+    /// listened. That costs one start more where a device is really refused.
     pub fn started(&mut self, paths: &[(usize, PathBuf)], now: Instant) {
         self.known = paths.iter().map(|(id, path)| (*id, self.device(path))).collect();
         self.starts += 1;
         let (_, pads) = devices(&self.class);
-        self.refused = pads.into_iter().filter(|(name, _)| !self.knows(name)).map(|(_, device)| device).collect();
+        let refused = |device: &PathBuf| self.missing.contains(device) || self.refused.contains(device);
+        self.refused = pads.into_iter().filter(|(name, device)| !self.knows(name) && refused(device)).map(|(_, device)| device).collect();
+        self.missing.clear();
         // One that came while gilrs was starting is missed too.
         self.look_at = Some(now + SETTLED);
     }
@@ -87,9 +93,11 @@ impl Hotplug {
         // Starting it anew does not help, or /sys cannot be compared with its list.
         if self.starts > MAX_STARTS { self.look_at = None; return false; }
         let (all, pads) = devices(&self.class);
-        let differs = self.known.values().any(|(name, device)| all.get(name) != Some(device))
-            || pads.iter().any(|(name, device)| !self.knows(name) && !self.refused.contains(device));
+        let missing: HashSet<PathBuf> = pads.into_iter()
+            .filter(|(name, device)| !self.knows(name) && !self.refused.contains(device)).map(|(_, device)| device).collect();
+        let differs = !missing.is_empty() || self.known.values().any(|(name, device)| all.get(name) != Some(device));
         let lost = differs && self.differed;
+        if lost { self.missing = missing; }
         self.look_at = (differs && !lost).then(|| now + SETTLED);
         self.differed = differs && !lost;
         lost
@@ -203,7 +211,9 @@ mod tests {
         sys.plug(5, 50, PAD);
         let mut h = Hotplug::new(&sys.class());
         h.started(&[pad(5)], t);
-        assert!(!lost(&mut h, t));
+        assert!(lost(&mut h, t)); // once: it could have come while gilrs was starting
+        h.started(&[pad(5)], later(5_000));
+        assert!(!lost(&mut h, later(5_000)));
         // Its touchpad and sensors, and another controller of which gilrs hears a moment later.
         sys.plug(6, 51, ("2420 10000 0 0 0 0", "260800000000003"));
         sys.unplug(5);
@@ -212,6 +222,30 @@ mod tests {
         assert!(!(0..100).any(|tick| h.lost_track(later(10_000 + tick * 8))));
         h.came(7, &dev(7), later(10_800));
         assert!(!lost(&mut h, later(10_800)));
+    }
+
+    #[test]
+    fn one_that_comes_while_gilrs_starts_is_noticed() {
+        let (sys, t) = (Sys::new("starting"), Instant::now());
+        let later = |s: u64| t + Duration::from_secs(s);
+        let mut h = Hotplug::new(&sys.class());
+        // gilrs has made its list, and two come before it listens.
+        sys.plug(6, 51, PAD);
+        sys.plug(7, 52, PAD);
+        h.started(&[], t);
+        assert!(lost(&mut h, t));
+        h.started(&[pad(6), pad(7)], later(10));
+        assert!(!lost(&mut h, later(10)));
+        // The same while it is started anew for another one.
+        sys.plug(8, 53, PAD);
+        sys.plug(9, 54, PAD);
+        h.came(8, &dev(8), later(20));
+        assert!(lost(&mut h, later(20)));
+        sys.plug(10, 55, PAD);
+        h.started(&[pad(6), pad(7), pad(8), pad(9)], later(30));
+        assert!(lost(&mut h, later(30)));
+        h.started(&[pad(6), pad(7), pad(8), pad(9), pad(10)], later(40));
+        assert!(!lost(&mut h, later(40)));
     }
 
     #[test]
