@@ -928,7 +928,7 @@ fn follow_survivors(
             .iter_mut()
             .find(|a| a.group == group)
         {
-            app.survivors = survivors;
+            app.survivors = survivors.clone();
             app.had_window |= had_window;
         }
         if has_window(group) {
@@ -936,8 +936,8 @@ fn follow_survivors(
                 tracing::info!("watchdog: the starter of group {group} exited, its app carries on");
             }
             (carried_on, had_window, since) = (true, true, std::time::Instant::now());
-        } else if since.elapsed() >= if had_window { grace / 3 } else { grace } {
-            return carried_on;
+        } else if since.elapsed() >= (if had_window { grace / 3 } else { grace }) && !asked_already(&survivors) {
+            return carried_on; // one that was asked to close still saves without its window
         }
         std::thread::sleep(tick);
     }
@@ -1939,6 +1939,13 @@ mod tests {
         let began = Instant::now();
         assert!(!follow_survivors(group, true, Duration::from_millis(300), tick, |_| false));
         assert!(began.elapsed() < Duration::from_millis(280), "a closed app gets a third of the grace");
+        // One that was asked to close saves without its window, and stays known while it is waited for.
+        let asked = super::Asked::note(crate::switcher::group_members(group));
+        let follower = std::thread::spawn(move || follow_survivors(group, true, Duration::from_millis(300), tick, |_| false));
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(!follower.is_finished() && live_groups().contains(&group));
+        drop(asked);
+        assert!(!follower.join().unwrap());
         assert!(signal_group_verified(group, libc::SIGKILL));
         super::forget_group_for_test(group);
 
