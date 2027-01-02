@@ -62,8 +62,9 @@ Steam the first time (slow) and *may* not stamp the window. For a clean test, ei
 
 ## 5. Getting out / safety
 - **A launched app holds the screen** (PWA/native): press the controller **Guide** button or
-  **Ctrl+Alt+Home** — both close the app and return to OmniDeck (the chord is a global X grab,
-  so it works even while the app has keyboard focus).
+  **Ctrl+Alt+Home** — both go Home and leave the app open; the same press goes back to it.
+  **Ctrl+Alt+End** closes everything that is open. (The chords are global X grabs, so they work
+  even while the app has keyboard focus.)
 - **Exit OmniDeck** (Settings) quits → back to SDDM.
 - If stuck: `Ctrl+Alt+F3` → log in on the TTY → `loginctl terminate-user $USER` or `sudo systemctl restart sddm`.
 - Uninstall the session entirely (matches what install-session.sh creates):
@@ -81,7 +82,7 @@ render problem:
 - Capture logs first: `journalctl --user -b | grep -iE 'omnideck|gamescope|webkit'`.
 - A/B the compositing mode: software paint is the default on NVIDIA; if the screen is blank, try
   GPU compositing by launching with `OMNIDECK_GPU_COMPOSITING=1` (and vice-versa). See
-  `ensure_gpu_env` in `src-tauri/src/lib.rs`.
+  `ensure_gpu_env` in `src-tauri/src/gpu.rs`.
 - The session-aware NVIDIA env is applied automatically (dmabuf-disable on X11/gamescope;
   `__NV_DISABLE_EXPLICIT_SYNC` on Wayland). If still black, record your `XDG_SESSION_TYPE`, GPU
   vendor, and driver in `M2-RESULTS.md` — that's the data that pins the fix.

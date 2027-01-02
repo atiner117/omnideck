@@ -91,7 +91,7 @@
   .deck { --u: calc(max(1px, min(100vh / 1080, 100vw / 1920)) * var(--scale)); position: fixed; inset: 0; z-index: 41; display: flex; flex-direction: column;
     align-items: center; justify-content: center; gap: 22px; pointer-events: none; color: #e7ecf6; }
   h2 { margin: 0; font-size: calc(25 * var(--u)); font-weight: 650; }
-  .deck-row { display: flex; gap: calc(24 * var(--u)); padding: calc(22 * var(--u)) 6vw; max-width: 100%; box-sizing: border-box; overflow-x: auto; /* FE-18: 100vw + padding ran off screen */
+  .deck-row { display: flex; gap: calc(24 * var(--u)); padding: calc(22 * var(--u)) 6vw; scroll-padding: 0 6vw; max-width: 100%; box-sizing: border-box; overflow-x: auto; /* FE-18: 100vw + padding ran off screen */
     align-items: stretch; pointer-events: auto; scrollbar-width: thin; }
   /* One frame around an app and its Close, so the two read as one thing. */
   .deck-card { display: flex; flex-direction: column; flex: 0 0 auto; width: calc(280 * var(--u)); box-sizing: border-box;

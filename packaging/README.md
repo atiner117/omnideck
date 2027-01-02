@@ -4,7 +4,12 @@
 |---|---|
 | `PKGBUILD`, `.SRCINFO`, `omnideck.install` | AUR package (validated by `.github/workflows/packaging.yml`) |
 | `install-session.sh` | Installs OmniDeck as a selectable gamescope session in the display manager |
+| `omnideck-session-child.sh` | gamescope's client in that session: starts OmniDeck, and wakes stopped apps when it ends |
 | `test-install-session.sh` | Unit test for `install-session.sh`'s SDDM config resolution (no root) |
+| `test-session-thaw.sh` | Test for `omnideck-session-child.sh` (no gamescope) |
+| `60-omnideck-uinput.rules` | udev rule: `/dev/uinput` for the user at the seat |
+| `RELEASE-TEST-0.2.0.md`, `M2-RESULTS.md` | Checklist before the release, and the record of session runs on real hardware |
+| `couchlab/`, `interp-bench/` | Looking at a session on another machine; measuring interpolation |
 | `test-session.sh` | Nested-gamescope session pre-flight (see `M2-SESSION-TEST.md`) |
 | `test-profiles.sh`, `bench-profiles.sh` | mpv/VapourSynth profile validation and benchmarks |
 
@@ -18,6 +23,8 @@ It writes:
 
 - `/usr/local/bin/omnideck-session`: the gamescope launcher (per-host flags go in
   `~/.config/omnideck/session.conf`).
+- `/usr/local/bin/omnideck-session-child`: what gamescope starts, a copy of
+  `omnideck-session-child.sh`.
 - `/usr/local/share/wayland-sessions/omnideck.desktop`: the session entry. GDM finds it
   through `XDG_DATA_DIRS`, and SDDM's built-in default scans it. It stays writable on
   immutable distros (Bazzite/SteamOS) where `/usr/share` is read-only.
