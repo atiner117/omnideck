@@ -112,10 +112,24 @@ fn devices(class: &Path) -> (Devices, Devices) {
         if !name.starts_with("event") { continue; }
         let Ok(device) = std::fs::canonicalize(entry.path()) else { continue };
         let can = |what: &str| std::fs::read_to_string(entry.path().join("device/capabilities").join(what)).unwrap_or_default();
-        if is_pad(&can("key"), &can("abs")) { pads.insert(name.clone(), device.clone()); }
+        if is_pad(&can("key"), &can("abs")) && !udev(&entry.path()).is_some_and(|told| no_joystick(&told)) {
+            pads.insert(name.clone(), device.clone());
+        }
         all.insert(name, device);
     }
     (all, pads)
+}
+
+/// What udev noted about a device. None: it has not got to it yet, or there is no udev here.
+fn udev(device: &Path) -> Option<String> {
+    let number = std::fs::read_to_string(device.join("dev")).ok()?;
+    std::fs::read_to_string(format!("/run/udev/data/c{}", number.trim())).ok()
+}
+
+/// gilrs takes only what udev calls a joystick. The lights of some mainboards have all the buttons
+/// and axes there are, and are none.
+fn no_joystick(udev: &str) -> bool {
+    !udev.lines().any(|line| line == "E:ID_INPUT_JOYSTICK=1")
 }
 
 /// A joystick or gamepad button (0x120 to 0x13f), and two axes. That leaves out the touchpad and
@@ -178,6 +192,14 @@ mod tests {
         assert!(!is_pad("2420 10000 0 0 0 0", "260800000000003"), "a touchpad");
         assert!(!is_pad("1000000000007 ff9f207ac14057ff febeffdfffefffff fffffffffffffffe", ""), "a keyboard");
         assert!(!is_pad("ffff0000 0 0 0 0", ""), "a mouse");
+    }
+
+    #[test]
+    fn what_udev_does_not_call_a_joystick_is_none() {
+        // The light controller of a mainboard: by its buttons and axes it could be one.
+        assert!(is_pad("c000 0 0 40000001000000 1200000000 c00000000000000 100000800000000 40000010cc00 10168000000000 0", "100000301ff"));
+        assert!(no_joystick("I:6712083\nE:ID_BUS=usb\nG:seat\nG:uaccess\n"));
+        assert!(!no_joystick("I:81\nE:ID_INPUT=1\nE:ID_INPUT_JOYSTICK=1\nE:ID_BUS=bluetooth\n"));
     }
 
     #[test]
