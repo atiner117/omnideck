@@ -307,7 +307,11 @@ test("while a game still saves the message stays, and a button ends the wait", a
   await page.clock.install();
   await boot(page, { inSession: true, liveApps: LIVE_APPS, sessionEnd: { after: 600_000, error: null } });
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 5000));
-  const press = (code: string) => emit(page, "gamepad-event", { kind: "button_pressed", code });
+  // No faster than a thumb: a second press at once can count as a double tap.
+  const press = async (code: string) => {
+    await emit(page, "gamepad-event", { kind: "button_pressed", code });
+    await page.clock.runFor(400);
+  };
   const asked = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c === "stop_waiting").length);
   const dialog = page.getByRole("dialog");
   const end = dialog.getByRole("button", { name: "Don't wait" });
