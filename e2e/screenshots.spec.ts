@@ -347,7 +347,8 @@ test("Enter presses the button that is marked while a game still saves, not the 
   const dialog = page.getByRole("dialog");
   const keep = dialog.getByRole("button", { name: "Keep waiting" });
   const end = dialog.getByRole("button", { name: "Don't wait" });
-  const key = async (k: string) => { await page.keyboard.press(k); await page.waitForTimeout(150); };
+  // No faster than a thumb: a second Enter at once can count as a double press.
+  const key = async (k: string) => { await page.keyboard.press(k); await page.waitForTimeout(450); };
   await page.getByRole("button", { name: "Power menu" }).click();
   await key("Enter");
   await key("Enter");
