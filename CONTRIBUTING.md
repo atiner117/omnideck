@@ -11,7 +11,7 @@ bun run tauri dev
 ```
 
 Requirements: `webkit2gtk-4.1`, Rust 1.89+, Bun (not Node: the build runs `bun run build`). On
-Arch: `sudo pacman -S webkit2gtk-4.1 base-devel rust bun`.
+Arch: `sudo pacman -S webkit2gtk-4.1 gst-plugins-good base-devel rust bun`.
 
 ## Project layout
 
@@ -28,16 +28,20 @@ src-tauri/src/
   cli.rs          # headless subcommands (clap): probe|scan|config|catalog|media|…
   capability.rs   # GPU/tier detection (gamescope session | cage kiosk | window)
   gpu.rs          # NVIDIA/WebKit env + the #[cfg(unix)] GPU re-exec; RandR display mode
-  library.rs      # Steam VDF/ACF library scan + local art resolution
+  library.rs      # Steam VDF/ACF library scan + local art resolution; lutris.rs, heroic.rs = imports
   apps.rs         # app/media tile catalog (detected native/flatpak + browser entries)
-  config.rs       # ~/.config/omnideck/config.toml atomic load/save
+  config.rs       # ~/.config/omnideck/config.toml atomic load/save; config_edit.rs = keeps comments
   asset.rs        # the rooted omnideck:// image protocol (art/posters/wallpaper cache)
   gamepad.rs      # gilrs input thread; navpad.rs = pad → uinput keyboard/mouse bridge
   keyboard.rs     # on-screen keyboard over a launched app (gamescope overlay + XTEST)
   switcher.rs / watchdog.rs   # session app switcher/deck + launch tracking & close
-  hotkey.rs       # global X chords in the gamescope session (Ctrl+Alt+Home/End)
+  session.rs      # gamescope session or desktop; proc.rs = spawning, signals.rs = thaw on exit
+  power_save.rs   # adaptive sync and idle power; pause.rs = games stopped behind Home
+  remote.rs       # phone remote (off by default); testhook.rs = the test harness's channel
+  hotkey.rs       # global X chords in the gamescope session (Ctrl+Alt+Home/Insert/End)
   media_server.rs # Jellyfin browse/play; media_profiles.rs = generated mpv/VapourSynth set
   mpris.rs        # event-driven Now Playing (zbus) with a reconnect supervisor
+  audio.rs / sleep_timer.rs / pin.rs / update.rs   # built, but with no screen yet
   background.rs   # custom-wallpaper downscale cache; steamgriddb.rs = optional box-art
   http.rs         # shared reqwest client + SSRF blocklist; logging.rs / sync.rs = infra
 ```

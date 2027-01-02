@@ -1,7 +1,7 @@
 # Releasing OmniDeck
 
-The runbook for cutting a release. Versions are enforced in CI (`Cargo.toml` ==
-`tauri.conf.json` == `packaging/PKGBUILD`; `package.json` and `Cargo.lock` ride along).
+The runbook for cutting a release. CI enforces that all five versions agree
+(`Cargo.toml`, `tauri.conf.json`, `packaging/PKGBUILD`, `package.json`, `Cargo.lock`).
 
 ## 0. Pre-flight (already automated)
 
@@ -24,7 +24,7 @@ src-tauri/tauri.conf.json   "version": "X.Y.Z"
 packaging/PKGBUILD          pkgver=X.Y.Z
 package.json                "version": "X.Y.Z"
 cd src-tauri && cargo check # refreshes Cargo.lock's own version
-cd packaging && makepkg --printsrcinfo > .SRCINFO
+cd ../packaging && makepkg --printsrcinfo > .SRCINFO
 ```
 
 Retitle the CHANGELOG's `## [Unreleased] — X.Y.Z` heading to `## [X.Y.Z] — YYYY-MM-DD`
@@ -36,7 +36,8 @@ in the same PR. Merge it.
 git checkout main && git pull
 git tag -a vX.Y.Z -m "OmniDeck X.Y.Z"
 git push https://github.com/atiner117/omnideck.git vX.Y.Z
-gh release create vX.Y.Z --title "OmniDeck X.Y.Z" --notes-file <(changelog section)
+awk '/^## \[X\.Y\.Z\]/{p=1;next} /^## \[/{p=0} p' CHANGELOG.md > /tmp/notes.md   # that section only
+gh release create vX.Y.Z --title "OmniDeck X.Y.Z" --notes-file /tmp/notes.md
 ```
 
 The tag is what materializes the source tarball the PKGBUILD points at
@@ -48,8 +49,11 @@ The tag is what materializes the source tarball the PKGBUILD points at
 cd packaging
 updpkgsums                          # downloads the tag tarball, rewrites b2sums
 makepkg --printsrcinfo > .SRCINFO
-# commit + push (the packaging CI job re-validates the real tarball this time)
+# commit + pull request (the packaging CI job re-validates the real tarball this time)
 ```
+
+Until that pull request is merged, a packaging run on `main` fails on purpose: the tag exists and
+the checksum is still `SKIP`.
 
 ## 4. Publish to the AUR
 
