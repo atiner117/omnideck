@@ -14,21 +14,26 @@ use std::time::{Duration, Instant};
 /// The players (process groups) that were paused here. One that the user has paused stays paused.
 static WAITING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
-/// mpv answers within a frame. One that hangs must not hold up a Guide press.
-const ANSWER_WITHIN: Duration = Duration::from_millis(150);
+/// mpv answers within a frame, but not while it puts a filter in (interpolation) or starts a skip:
+/// 0.1 to 0.3 s. Home is there already when a film is told to wait, so nobody waits for this.
+const ANSWER_WITHIN: Duration = Duration::from_millis(700);
 
 /// Home comes in front of launched app `group`: pause it if it is a film that plays.
 pub fn wait(group: u32) {
     let Some(mut mpv) = Mpv::of(group) else { return };
     // Music has no picture, or the cover of the album. It goes on.
     let film = mpv.get("current-tracks/video/albumart") == Some(json!(false));
-    if film && mpv.get("pause") == Some(json!(false)) && mpv.pause(true) {
+    if film && mpv.get("pause") == Some(json!(false)) {
+        // Also without an answer: it has the command and pauses later. Then nobody knew that it was us,
+        // and the film stayed paused in front.
+        let answered = mpv.pause(true);
         lock_or_recover(&WAITING, "film.WAITING").push(group);
-        tracing::info!("film: player {group} waits behind Home");
+        tracing::info!("film: player {group} waits behind Home{}", if answered { "" } else { " (no answer yet)" });
     }
 }
 
-/// `group` is in front again.
+/// `group` is in front again. The switcher holds its X connection while it calls this, and the gamepad
+/// needs that too, so nobody waits for a busy mpv: it has the command, and a later one comes after it.
 pub fn go_on(group: u32) {
     {
         let mut waiting = lock_or_recover(&WAITING, "film.WAITING");
@@ -36,9 +41,17 @@ pub fn go_on(group: u32) {
         waiting.retain(|&g| g != group);
         if waiting.len() == before { return; }
     }
-    if !Mpv::of(group).is_some_and(|mut mpv| mpv.pause(false)) {
-        tracing::warn!("film: player {group} does not answer; it may still be paused");
-    }
+    let told = Mpv::of(group).and_then(|mut mpv| mpv.send(json!(["set_property", "pause", false])).map(|()| mpv));
+    std::thread::spawn(move || {
+        if told.and_then(|mut mpv| mpv.answer()).is_none() {
+            tracing::warn!("film: player {group} does not answer; it may still be paused");
+        }
+    });
+}
+
+/// Launched app `group` has ended. Closed behind Home it never went on, and a later film can get its number.
+pub fn forget(group: u32) {
+    lock_or_recover(&WAITING, "film.WAITING").retain(|&g| g != group);
 }
 
 fn players() -> Vec<u32> {
@@ -91,29 +104,57 @@ pub fn is_film(group: u32) -> bool {
 
 struct Mpv(BufReader<UnixStream>);
 
+/// `UnixStream::connect`, but not connected at once is not connected. That one waits for a place in the
+/// queue of a program that takes no calls any more, and here the switcher or the pad would wait with it.
+fn connect(path: &str) -> Option<UnixStream> {
+    use std::os::fd::FromRawFd;
+    let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    addr.sun_family = libc::AF_UNIX as libc::sa_family_t;
+    if path.len() >= addr.sun_path.len() { return None; } // it ends with a zero
+    addr.sun_path.iter_mut().zip(path.bytes()).for_each(|(to, from)| *to = from as libc::c_char);
+    let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK, 0) };
+    if fd < 0 { return None; }
+    let stream = unsafe { UnixStream::from_raw_fd(fd) };
+    let size = std::mem::size_of_val(&addr) as libc::socklen_t;
+    if unsafe { libc::connect(fd, std::ptr::from_ref(&addr).cast(), size) } != 0 { return None; }
+    stream.set_nonblocking(false).ok()?;
+    Some(stream)
+}
+
 impl Mpv {
     /// The control socket is on the command line that commands.rs `media_play` made.
     fn of(group: u32) -> Option<Self> {
         let cmdline = std::fs::read(format!("/proc/{group}/cmdline")).ok()?;
+        // The last one counts, for mpv too: `mpv_args` can have one of the user's own.
         let socket = cmdline.split(|&b| b == 0).filter_map(|a| std::str::from_utf8(a).ok())
-            .find_map(|a| a.strip_prefix("--input-ipc-server="))
+            .filter_map(|a| a.strip_prefix("--input-ipc-server=")).next_back()
             .filter(|s| s.rsplit('/').next().is_some_and(|name| name.starts_with("omnideck-mpv-")))?;
-        let stream = UnixStream::connect(socket).ok()?;
+        let stream = connect(socket)?;
         stream.set_read_timeout(Some(ANSWER_WITHIN)).ok()?;
         stream.set_write_timeout(Some(ANSWER_WITHIN)).ok()?;
         Some(Self(BufReader::new(stream)))
     }
 
-    /// mpv also sends events over the socket: only the line with our number is the answer.
+    /// Every command of ours has the same number: one at a time.
+    const NUMBER: u64 = 117;
+
     fn ask(&mut self, command: Value) -> Option<Value> {
-        const NUMBER: u64 = 117;
-        writeln!(self.0.get_mut(), "{}", json!({ "command": command, "request_id": NUMBER })).ok()?;
+        self.send(command)?;
+        self.answer()
+    }
+
+    fn send(&mut self, command: Value) -> Option<()> {
+        writeln!(self.0.get_mut(), "{}", json!({ "command": command, "request_id": Self::NUMBER })).ok()
+    }
+
+    /// mpv also sends events over the socket: only the line with our number is the answer.
+    fn answer(&mut self) -> Option<Value> {
         let until = Instant::now() + ANSWER_WITHIN;
         while Instant::now() < until {
             let mut line = String::new();
             if self.0.read_line(&mut line).ok()? == 0 { return None; }
             let Ok(answer) = serde_json::from_str::<Value>(&line) else { continue };
-            if answer["request_id"] == NUMBER {
+            if answer["request_id"] == Self::NUMBER {
                 return (answer["error"] == "success").then_some(answer);
             }
         }
@@ -127,8 +168,8 @@ impl Mpv {
     fn press(&mut self, action: &str) -> Result<(), String> {
         let (command, refused) = match action {
             "play-pause" => (json!(["cycle", "pause"]), "the film does not answer"),
-            "next" => (json!(["add", "chapter", 1]), "this film has no chapters"),
-            "previous" => (json!(["add", "chapter", -1]), "this film has no chapters"),
+            "next" => (self.chapter(1), "this film has no chapters"),
+            "previous" => (self.chapter(-1), "this film has no chapters"),
             "stop" => {
                 self.ask(json!(["quit"])); // it may be gone before the answer
                 return Ok(());
@@ -136,6 +177,16 @@ impl Mpv {
             _ => return Err(format!("unknown media action: {action}")),
         };
         self.ask(command).map(drop).ok_or_else(|| refused.into())
+    }
+
+    /// Our own player script skips without its picture filters: through them it took up to 14 s. mpv
+    /// calls a message a success even if the script does not know it, so ask whether it does. (It
+    /// says so from its first key on; until then there are no filters.)
+    fn chapter(&mut self, step: i32) -> Value {
+        let ours = self.get("user-data/omnideck-toggles/chapters") == Some(json!(true))
+            && self.get("chapters").and_then(|n| n.as_u64()).is_some_and(|n| n > 0);
+        if ours { json!(["script-message-to", "omnideck_toggles", "omnideck-chapter", step.to_string()]) }
+        else { json!(["add", "chapter", step]) }
     }
 
     fn pause(&mut self, on: bool) -> bool {
@@ -152,6 +203,11 @@ pub(crate) mod tests {
     /// A made-up mpv: a process with the socket on its command line, and somebody who answers.
     /// Every answer comes after an event, as mpv does it.
     pub(crate) fn player(tag: &str, albumart: Value, paused: bool) -> (std::process::Child, Arc<Mutex<bool>>) {
+        busy_player(tag, albumart, paused, |_| 0)
+    }
+
+    /// `busy`: how many milliseconds it needs for a command, by its name.
+    fn busy_player(tag: &str, albumart: Value, paused: bool, busy: fn(&str) -> u64) -> (std::process::Child, Arc<Mutex<bool>>) {
         let socket = std::env::temp_dir().join(format!("omnideck-mpv-test-{tag}-{}.sock", std::process::id()));
         let _ = std::fs::remove_file(&socket);
         let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
@@ -162,6 +218,7 @@ pub(crate) mod tests {
                 let mut out = stream.try_clone().unwrap();
                 for line in BufReader::new(stream).lines().map_while(Result::ok) {
                     let q: Value = serde_json::from_str(&line).unwrap();
+                    std::thread::sleep(Duration::from_millis(busy(q["command"][0].as_str().unwrap())));
                     let mut paused = shared.lock().unwrap();
                     let data = match (q["command"][0].as_str(), q["command"][1].as_str()) {
                         (Some("set_property"), _) => { *paused = q["command"][2] == true; Value::Null }
@@ -170,19 +227,84 @@ pub(crate) mod tests {
                         _ => albumart.clone(),
                     };
                     let error = if q["command"][0] == "add" { "error running command" } else if data.is_null() && q["command"][0] == "get_property" { "property unavailable" } else { "success" };
-                    writeln!(out, "{}", json!({ "event": "property-change", "name": "pause" })).unwrap();
-                    writeln!(out, "{}", json!({ "data": data, "request_id": q["request_id"], "error": error })).unwrap();
+                    // Whoever asked may have gone, if the answer was late.
+                    let _ = writeln!(out, "{}", json!({ "event": "property-change", "name": "pause" }));
+                    let _ = writeln!(out, "{}", json!({ "data": data, "request_id": q["request_id"], "error": error }));
                 }
             }
         });
+        (process_with(&socket), state)
+    }
+
+    fn process_with(socket: &std::path::Path) -> std::process::Child {
         let child = std::process::Command::new("sh")
-            .args(["-c", "sleep 20; :", "mpv", &format!("--input-ipc-server={}", socket.display())])
+            .args(["-c", "sleep 20; :", "mpv", "--input-ipc-server=/tmp/of-the-user", &format!("--input-ipc-server={}", socket.display())])
             .process_group(0).spawn().unwrap();
         // For a moment after the start it is still ours, then empty.
         while !std::fs::read_to_string(format!("/proc/{}/cmdline", child.id())).unwrap().contains("omnideck-mpv-") {
             std::thread::yield_now();
         }
-        (child, state)
+        child
+    }
+
+    fn end(mut film: std::process::Child) {
+        unsafe { libc::kill(-(film.id() as i32), libc::SIGKILL) };
+        let _ = film.wait();
+    }
+
+    /// An mpv that hangs takes no calls. Once its queue was full, whoever asked next waited for a place in
+    /// it: the switcher, and PS with it.
+    #[test]
+    fn a_player_that_takes_no_calls_holds_nobody_up() {
+        let socket = std::env::temp_dir().join(format!("omnideck-mpv-test-full-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&socket);
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        unsafe { libc::listen(std::os::fd::AsRawFd::as_raw_fd(&listener), 0) }; // room for one
+        let _first = UnixStream::connect(&socket).unwrap();
+        let film = process_with(&socket);
+        let (id, (done, told)) = (film.id(), std::sync::mpsc::channel());
+        std::thread::spawn(move || done.send(is_film(id)));
+        assert_eq!(told.recv_timeout(Duration::from_secs(2)), Ok(false));
+        end(film);
+    }
+
+    /// The next film can get its number, and was told to go on although the user had paused it.
+    #[test]
+    fn a_film_that_was_closed_behind_home_is_forgotten() {
+        let (film, state) = player("closed", json!(false), false);
+        wait(film.id());
+        forget(film.id());
+        go_on(film.id());
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(*state.lock().unwrap());
+        end(film);
+    }
+
+    /// Nobody waits until a film goes on, so a test has to.
+    pub(crate) fn until(s: &Mutex<bool>, paused: bool) -> bool {
+        let end = Instant::now() + Duration::from_secs(5);
+        while *s.lock().unwrap() != paused && Instant::now() < end { std::thread::sleep(Duration::from_millis(5)); }
+        *s.lock().unwrap() == paused
+    }
+
+    /// F4, then Home and back at once: mpv is putting the filter in and answers late.
+    #[test]
+    fn a_film_that_is_busy_waits_and_goes_on_too() {
+        // For every answer, and only for the pause itself (longer than anybody waits).
+        let (mut slow, state) = busy_player("slow", json!(false), false, |_| 250);
+        let (mut late, state2) = busy_player("late", json!(false), false, |c| if c == "set_property" { 900 } else { 0 });
+        for (film, state) in [(&slow, &state), (&late, &state2)] {
+            wait(film.id());
+            assert!(until(state, true), "it plays on behind Home");
+            let asked = Instant::now();
+            go_on(film.id());
+            assert!(asked.elapsed() < Duration::from_millis(200), "the switcher waits for it: {:?}", asked.elapsed());
+            assert!(until(state, false), "it stays paused in front");
+        }
+        for film in [&mut slow, &mut late] {
+            unsafe { libc::kill(-(film.id() as i32), libc::SIGKILL) };
+            let _ = film.wait();
+        }
     }
 
     #[test]
@@ -193,7 +315,7 @@ pub(crate) mod tests {
         assert!(is_paused(&state));
         wait(film.id()); // the overview on top of Home
         go_on(film.id());
-        assert!(!is_paused(&state));
+        assert!(until(&state, false));
 
         let (mut by_hand, state) = player("hand", json!(false), true);
         wait(by_hand.id());

@@ -366,7 +366,8 @@ for (const hz of [30, 144]) {
     }, hz);
     await boot(page);
     await page.keyboard.press("F3");
-    await expect(page.locator(".fpsbtn")).toHaveText(new RegExp(`^${hz} fps`));
+    // A second of this clock is that many real frames, which a busy computer paints slowly.
+    await expect(page.locator(".fpsbtn")).toHaveText(new RegExp(`^${hz} fps`), { timeout: 20_000 });
     if (hz === 30) {
       const canvas = page.locator(".waves canvas");
       await expect(canvas).toBeVisible();
@@ -521,10 +522,80 @@ test("the next episode is offered after one has ended, and plays only when asked
   await expect(dialog).toHaveCount(1);
   await press("East");
   // Nor behind something that was started after the film.
+  await page.waitForTimeout(1600); // one start at a time
   await press("South");
   await emit(page, "media-next", next);
   await page.waitForTimeout(200);
   await expect(dialog).toHaveCount(0);
+});
+
+test("a second press while a film comes up does not open the library behind it", async ({ page }) => {
+  await boot(page);
+  await nav(page, "ArrowRight"); // Games -> Movies & TV: the Media Library tile is first
+  const library = page.locator("#dlg-media");
+  const plays = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c === "media_play").length);
+  await page.keyboard.press("Enter");
+  await expect(library).toBeVisible();
+  await expect(page.locator(".crow").first()).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect.poll(plays).toBe(1);
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(200);
+  await expect(library).toHaveCount(0);
+  await page.waitForTimeout(1500); // and then it opens again
+  await page.keyboard.press("Enter");
+  await expect(library).toBeVisible();
+});
+
+test("the next episode is still offered when the answer comes while the last start is going on", async ({ page }) => {
+  await boot(page);
+  const next = { ...defaultBackend().mediaSections.next_up[0] };
+  const dialog = page.locator("[aria-labelledby=dlg-next]");
+  const plays = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c === "media_play").length);
+  const south = async () => {
+    await emit(page, "gamepad-event", { kind: "button_pressed", code: "South" });
+    await emit(page, "gamepad-event", { kind: "button_released", code: "South" });
+  };
+  await emit(page, "media-next", next);
+  await south();
+  await expect.poll(plays).toBe(1);
+  // An episode resumed in its last seconds ends at once.
+  await emit(page, "media-next", next);
+  await expect(dialog).toHaveCount(1);
+  await south();
+  await page.waitForTimeout(300);
+  await expect(dialog).toHaveCount(1);
+  await page.waitForTimeout(1500);
+  await south();
+  await expect.poll(plays).toBe(2);
+  await expect(dialog).toHaveCount(0);
+});
+
+test("a film that ends just as it is picked again leaves no card behind", async ({ page }) => {
+  await boot(page);
+  const next = { ...defaultBackend().mediaSections.next_up[0] };
+  const cards = page.locator(".nowplaying");
+  const play = async () => {
+    await emit(page, "media-next", next);
+    await emit(page, "gamepad-event", { kind: "button_pressed", code: "South" });
+    await emit(page, "gamepad-event", { kind: "button_released", code: "South" });
+  };
+  await play();
+  await expect(cards).toHaveCount(1);
+  await page.waitForTimeout(1600); // one start at a time
+  // The film that is open is shown, under the id it has, and it ends before the page hears that.
+  await page.evaluate(() => {
+    const w = window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: unknown) => Promise<unknown> } };
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      const answer = await invoke(cmd, args);
+      if (cmd === "media_play") window.__omnideckMock.emit("app-exited", answer);
+      return answer;
+    };
+  });
+  await play();
+  await page.waitForTimeout(400);
+  await expect(cards).toHaveCount(0);
 });
 
 test("the Media Library tile can be pinned to Home and opened from there (XF-15)", async ({ page }) => {

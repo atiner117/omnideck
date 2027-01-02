@@ -7,7 +7,8 @@
 -- with labels, the refresh seek mpv makes after a vf change (same position), interpolate-rife.vpy
 -- re-running (and re-writing its status) on every filter change and seek, timers on a fake clock,
 -- subprocesses, log messages, and the pause property.
-local SCRIPT = assert(arg[1], "usage: lua toggles_harness.lua <rendered omnideck-toggles.lua>")
+local SCRIPT = assert(arg[1], "usage: lua toggles_harness.lua <rendered omnideck-toggles.lua> [<the same for an mpv without VapourSynth>]")
+local NO_FILTERS = arg[2]
 local unpack = table.unpack or unpack
 
 local failures, passed = 0, 0
@@ -50,7 +51,7 @@ local function new_world(opts)
     now = 100.0, env = opts.env or {}, props = {}, vf = {}, ops = {}, osd = {}, subprocs = {},
     handlers = {}, keys = {}, msgs = {}, timers = {}, observers = {}, log = {}, status = nil, inits = 0, removed = {},
     init_delay = opts.init_delay or 0.3, seek_init_delay = opts.init_delay or 0.15, guard_status = opts.guard_status or 0,
-    files = opts.files or {}, reject_ud = opts.reject_ud or false,
+    files = opts.files or {}, reject_ud = opts.reject_ud or false, script = opts.script or SCRIPT,
     -- what interpolate-rife.vpy decides for a user-data string
     rife = opts.rife or function() return { engine = "trt", cls = "fhd", k = 4, target = 95.904,
       src_fps = 23.976, synth_rate = 71.928, cap = 146.27, headroom = 0.7, reason = "ok" } end,
@@ -110,6 +111,7 @@ local function log_line(prefix, level, text)
   timer(function() fire("log-message", table.remove(W.log, 1)) end, 0, false)
 end
 
+local labels
 local function install_mock()
   local mp = { msg = { warn = function(t) log_line("omnideck_toggles", "warn", t .. "\n") end } }
   function mp.get_time() return W.now end
@@ -157,6 +159,11 @@ local function install_mock()
   end
   function mp.commandv(cmd, op, a)
     if cmd == "seek" then W.ops[#W.ops + 1] = "seek " .. op .. " " .. a; seek_event(false) end
+    if cmd == "add" then
+      W.ops[#W.ops + 1] = "add " .. op .. " " .. a
+      W.filters_at_skip = labels()
+      if op == "chapter" and (W.props.chapters or 0) > 0 then seek_event(false) end
+    end
     if cmd ~= "vf" then return true end
     W.ops[#W.ops + 1] = op .. " " .. a
     if op == "remove" then
@@ -172,6 +179,15 @@ local function install_mock()
       end
     end
     vf_changed()
+    return true
+  end
+  function mp.command(list)
+    W.steps = list
+    for one in (list .. ";"):gmatch("%s*(.-)%s*;") do
+      local words = {}
+      for w in one:gmatch("%S+") do if w ~= "no-osd" then words[#words + 1] = w end end
+      mp.commandv(unpack(words))
+    end
     return true
   end
   local utils = {
@@ -204,7 +220,7 @@ end
 local function open_file(opts)
   W = new_world(opts)
   install_mock()
-  dofile(SCRIPT)
+  dofile(W.script)
   -- mpv opens the file, runs the hook with no track selected and no rate known, and then plays
   local tracks, fps = W.props["track-list"], W.props["container-fps"]
   local bare = {}
@@ -226,7 +242,7 @@ local function chain()
   for _, e in ipairs(W.vf) do if e.label == "omniinterp" then return e.file:match("([%w%-]+)%.vpy$") end end
   return "none"
 end
-local function labels()
+function labels()
   local l = {}
   for _, e in ipairs(W.vf) do l[#l + 1] = e.label end
   return table.concat(l, " ")
@@ -333,6 +349,7 @@ scenario("fallback swaps the chain to the CPU script; seeks never restart the GP
   W.msgs["omnideck-interp"]("ai"); advance(2)
   check(chain() == "interpolate-basic", "after mvtools status the chain is basic, got " .. chain())
   check(state().reason:find("AI unavailable", 1, true) ~= nil, "reason recorded: " .. tostring(state().reason))
+  check((W.steps or ""):find("vf remove @omniinterp; no-osd seek 0 relative+exact", 1, true) ~= nil, "out and on in one step: " .. tostring(W.steps))
   local inits = W.inits
   for _ = 1, 3 do user_seek(30); advance(2) end
   check(W.inits == inits, ("rife re-ran after a seek in fallback: %d -> %d"):format(inits, W.inits))
@@ -693,6 +710,88 @@ scenario("the next episode starts with what was on in the one before", function(
   start({ props = { ["script-opts"] = { ["omnideck-interp"] = "off", ["omnideck-denoise"] = "no", ["omnideck-upscale"] = "gone" } } })
   check(chain() == "none" and #W.osd == 0, "nothing on, nothing said")
 end)
+
+scenario("a skip to a chapter goes without interpolation, which comes back", function()
+  start({ props = { chapters = 5 } })
+  W.keys["PGUP"](); advance(1)
+  check(#W.ops == 1 and W.ops[1] == "add chapter 1", "nothing on: only the skip, got " .. table.concat(W.ops, "; "))
+  key("F3"); key("PGUP")
+  check(W.filters_at_skip == "omnidn" and labels() == "omnidn", "denoise alone is quick enough and stays")
+  key("F4")
+  local on, before = labels(), #W.ops
+  check(on == "omnirate omnidn omniinterp", "interpolation and denoise run: " .. on)
+  check(state().chapters == true, "OmniDeck can see that the script does the skips")
+  W.keys["PGDWN"]()
+  check(W.filters_at_skip == "" and W.ops[#W.ops] == "add chapter -1", "no filter during the skip, got " .. W.filters_at_skip)
+  check(W.steps:find("vf remove @omniinterp; add chapter -1", 1, true) ~= nil, "in one step, or a picture 3 s ahead gets in between: " .. W.steps)
+  check(state().interp == "smooth" and state().denoise, "both stay chosen")
+  advance(0.2)
+  check(labels() == "", "nor while mpv still looks for the place")
+  advance(1.3)
+  check(labels() == on, "then the same again, got " .. labels())
+  for i = before + 1, #W.ops do check(not W.ops[i]:find("^seek"), "one skip, not a second one: " .. W.ops[i]) end
+  local function adds() local n = 0; for _, op in ipairs(W.ops) do if op:find("omniinterp:", 1, true) then n = n + 1 end end; return n end
+  local was = adds()
+  W.keys["@"](); advance(0.05); W.keys["@"](); advance(0.1); W.msgs["omnideck-chapter"]("1"); advance(1.5)
+  check(adds() == was + 1 and labels() == on, "three quick ones put it in once, got " .. adds() - was)
+  W.props.chapters = 0; before = #W.ops
+  W.keys["PGUP"](); advance(1)
+  check(#W.ops == before + 1 and labels() == on, "a film without chapters: nothing changes")
+end)
+
+scenario("in a paused film interpolation waits until it goes on", function()
+  start({})
+  local function pause(on) W.props.pause = on; W.observers["pause"]("pause", on); advance(1.5) end
+  pause(true)
+  key("F3")
+  check(labels() == "omnidn", "denoise can be seen on the paused picture")
+  key("F4"); advance(5)
+  check(labels() == "omnidn" and state().interp == "smooth", "chosen, but not put in: " .. labels())
+  check(table.concat(W.osd, "|"):find("Interpolation: SMOOTH", 1, true) ~= nil, "and it says so")
+  pause(false)
+  check(labels() == "omnirate omnidn omniinterp", "it comes when the film goes on, got " .. labels())
+  pause(true)
+  key("F1")
+  check(labels() == "", "off is off at once")
+  pause(false)
+  check(labels() == "" and state().interp == "off", "and stays off")
+end)
+
+scenario("Escape and a double click leave full screen on a desktop only", function()
+  start({ env = { GAMESCOPE_WAYLAND_DISPLAY = "gamescope-0" } })
+  check(W.keys.ESC and W.keys.MBTN_LEFT_DBL, "in the session both are taken")
+  start({ env = { GAMESCOPE_WAYLAND_DISPLAY = false } })
+  check(not W.keys.ESC and not W.keys.MBTN_LEFT_DBL, "on a desktop they are mpv's own")
+end)
+
+scenario("a film that starts in the middle gets interpolation once it runs", function()
+  local opts = { ["omnideck-interp"] = "smooth", ["omnideck-denoise"] = "yes" }
+  start({ props = { start = "47", ["script-opts"] = opts } })
+  check(W.filters_at_start == 0, "the way there is a skip too, got " .. W.filters_at_start)
+  check(labels() == "omnirate omnidn omniinterp", "then it is there, got " .. labels())
+  start({ props = { start = "0", ["script-opts"] = opts } })
+  check(W.filters_at_start == 3, "from the beginning it is there at once")
+end)
+
+if NO_FILTERS then
+  scenario("an mpv without VapourSynth says so and keeps the other keys", function()
+    start({ script = NO_FILTERS })
+    for k, what in pairs({ F4 = "Interpolation", F3 = "Denoise" }) do
+      key(k)
+      check(W.osd[#W.osd]:find(what .. " needs an mpv with VapourSynth", 1, true), k .. " says why, got " .. W.osd[#W.osd])
+      check(#W.vf == 0, k .. " adds no filter")
+    end
+    W.msgs["omnideck-interp"]("ai"); advance(2)
+    check(#W.vf == 0 and state().active ~= "ai", "no way around it")
+    key("F6"); check(W.props.deband == false, "deband still switches")
+    key("F5"); check(state().scale == "regular", "scaling still switches, got " .. tostring(state().scale))
+    key("F1"); check(W.props.deband == true and #W.vf == 0, "reset works")
+    -- chosen with another mpv, or written in an mpv.conf of one's own
+    start({ script = NO_FILTERS, props = { ["script-opts"] = { ["omnideck-interp"] = "smooth", ["omnideck-denoise"] = "yes", ["omnideck-stretch"] = "yes" } } })
+    check(#W.vf == 0 and #W.ops == 0, "no filter from the episode before, got " .. table.concat(W.ops, "; "))
+    check(state().interp == "off" and not state().denoise and W.props.panscan == 1.0, "the rest is taken over")
+  end)
+end
 
 print(("%d checks passed, %d failed"):format(passed, failures))
 os.exit(failures == 0 and 0 or 1)

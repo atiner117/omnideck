@@ -683,14 +683,17 @@
     onplay: playMedia,
   });
   function playMedia(id: string, name: string, startSecs?: number) {
-    lastFilm = ++starts;
+    if (launchBusy) return;
+    const done = launching();
+    lastFilm = starts;
     status = startSecs ? `▶ ${name} (resuming)…` : `▶ ${name}…`;
     // The backend mints the per-LAUNCH key (media-<id>#<seq>) — keying the card on the
     // item id let a replay of the same item share a key, and the first instance's exit
     // then cleared the card of the one still playing.
     api.mediaPlay(id, name, startSecs)
       .then((key) => addNowCard({ id: key, kind: "app", name, category: "video" }))
-      .catch((e) => reportError("Playback failed", e));
+      .catch((e) => reportError("Playback failed", e))
+      .finally(done);
     later(() => (status = ""), 3500);
   }
 
@@ -700,6 +703,7 @@
   // evening later.
   let starts = 0, lastFilm = 0;
   function playNext() {
+    if (launchBusy) return; // the question stays: playMedia would drop the answer
     const n = nextUp;
     nextUp = null;
     if (n) playMedia(n.id, n.name, rowStartSecs(n, false));
@@ -713,12 +717,12 @@
   let deckOnClose = $state(false); // Down from a card: its Close is selected
   let deckBusy = false;
   let deckGen = 0; // which overview a deck_list reply belongs to (XF-18)
-  // An app's launcher icon/emoji for its card, matched by launch id then name (games show 🎮).
+  // An app's launcher icon/emoji for its card, matched by launch id then name (games show 🎮, films 🎬).
   function deckIcon(a: LiveApp): string {
     // Launch ids are `tileId#seq` ($lib/launchId) — match the tile id, then fall back to name.
     const tileId = a.id ? baseId(a.id) : undefined;
     const app = apps.find((x) => x.id === tileId) ?? apps.find((x) => x.name === a.name);
-    return app?.icon ?? "🎮";
+    return app?.icon ?? (tileId?.startsWith("media-") ? "🎬" : "🎮"); // a film has no tile
   }
   // An app that was still loading when the overview was opened came up over it. A press is meant
   // for that app then, not for the overview: the first tap only closed it unseen, and a hold did
@@ -805,7 +809,7 @@
   // a fresh steam:// / spawn. The backend dedupes Steam games too; this keeps commands honest.
   // Launch ids whose exit came before their launch had answered: a command that ends at once, or
   // a single-instance app's helper. Its card was added after its only exit event and stayed for
-  // good (XF-19). Ids are unique per launch, so a kept id never matches a later one.
+  // good (XF-19). What has ended never comes back under the same id.
   const exitedEarly = new Set<string>();
   function exitedBeforeCard(id: string) {
     exitedEarly.add(id);
@@ -817,11 +821,18 @@
     nowList = launched(card, nowList);
   }
   let launchBusy = false;
-  async function launchTile(t: Tile) {
-    if (t.kind === "app" && t.app.id === "media-library") { mediaNav.openLibrary(); return; }
-    if (launchBusy) return;
+  /** A start begins; call the result once the backend is done. Not free before that: it waits for a
+   * game that is still closing, and a second press meanwhile started it twice. */
+  function launching() {
     starts++; launchBusy = true;
     const settled = new Promise<void>((r) => later(r, 1500));
+    return () => void settled.then(() => (launchBusy = false));
+  }
+  async function launchTile(t: Tile) {
+    // Before the library too: while a film comes up, a second press opened it behind the film.
+    if (launchBusy) return;
+    if (t.kind === "app" && t.app.id === "media-library") { mediaNav.openLibrary(); return; }
+    const done = launching();
     const name = t.kind === "game" ? t.game.name : t.app.name;
     // A UNIQUE per-launch id (not the tile id) — see $lib/launchId for the format contract.
     // The backend passes this straight back as the exit key; the tile id stays the
@@ -847,9 +858,7 @@
       reportError(`Couldn't start ${name}: ${String(e).slice(0, 140)}`, e);
       return;
     } finally {
-      // Not before the backend is done: it waits for a game that is still closing, and a second
-      // press meanwhile started it twice.
-      settled.then(() => (launchBusy = false));
+      done();
     }
     later(() => (status = ""), 3500);
   }
@@ -1598,7 +1607,7 @@
     // the process/game exits — correlate by the launch id (the tile id), not the display name.
     off.push(api.onAppExited((e) => {
       const id = String(e.payload ?? "");
-      if (!nowList.some((x) => x.id === id)) exitedBeforeCard(id);
+      exitedBeforeCard(id); // also one with a card: a film that is picked again keeps its id
       nowList = nowList.filter((x) => x.id !== id);
       // Keep the overview honest if an app dies. Even with no cards left, keep Home visible;
       // dismissal remains explicit and can restore a leaderless stopped survivor if needed.

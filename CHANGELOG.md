@@ -504,6 +504,19 @@ All notable changes to OmniDeck are documented here. Format follows
   longer leaves arrow presses, a mouse button or the pointer running; and a press on the phone
   remote no longer starts the tile on the dashboard hidden behind the app. The phone says why
   instead.
+- **Films fill the screen by themselves in a gamescope session.** mpv's window had the size of the film, and
+  gamescope stretched it: on a 4K screen OmniDeck's upscaling (`F5`) had nothing to do for a 1080p film, and
+  subtitles were as coarse as the film.
+- **Interlaced films have no combs any more** (TV recordings, many DVDs): `deinterlace=auto` in the film profile.
+- **A film ends at its end, whatever your own `mpv.conf` says.** With `keep-open` or `idle` in it the last
+  picture stayed, and no next episode was offered. In `mpv_args` they still work.
+- With an `input-ipc-server` of your own in `mpv_args` a film waits behind Home too, and the phone reaches it.
+- **A film goes on after the media server restarted.** With mpv 0.42 a server that was gone for a
+  second or two ended the film, and OmniDeck was back on Home. mpv now waits up to a minute and
+  goes on at the same place.
+- **Films in an mpv without VapourSynth keep the picture settings.** OmniDeck dropped its whole
+  profile set there, with HDR tone mapping, better scaling and debanding. Now only interpolation
+  (`F4`) and denoise (`F3`) are missing, and those keys say why.
 - **The phone remote's light goes red within seconds when the TV is off**; it stayed green for as
   long as the browser waited.
 - **On a normal desktop a game's button presses no longer operate OmniDeck behind it.** As a
@@ -595,6 +608,17 @@ All notable changes to OmniDeck are documented here. Format follows
 - **Subtitle files next to a film are there in mpv.** Only the subtitles inside the video file were
   offered; an `.srt`, `.ass` or `.vtt` beside it was missing. They are in mpv's subtitle list now,
   with their name and language, and the one your Jellyfin settings ask for is switched on.
+- **A film that waits behind Home is shown when it is picked again in the Media Library.** It started a
+  second time, over the first one. The same when it was picked again because it took long to come up.
+- **The Web tile opens the browser again after a film.** With a streaming page still open, it brought
+  that page to the front.
+- **A chapter skip with interpolation on no longer stops the picture** for 2 to 14 seconds, from the keyboard and
+  from the phone. The same for an episode that starts in the middle with interpolation on (10 seconds), and for
+  a film that goes on after interpolation was chosen while it was paused (up to 12 seconds).
+- A film has a film's symbol in the overview, not a game's.
+- **A film goes on when you come back from Home**, also when PS was pressed right after a picture option or a
+  skip. mpv was still busy then and paused a moment later, so OmniDeck did not start it again.
+  A player that hangs no longer holds up PS.
 - **Interpolation (`F4`) and denoise (`F3`) work again with mpv 0.42 on Arch.** mpv found
   VapourSynth through a link, VapourSynth did not recognise itself under that path, and every filter
   failed. OmniDeck names the real file to every mpv it starts.
@@ -621,6 +645,8 @@ All notable changes to OmniDeck are documented here. Format follows
 - **A video with very few pictures per second no longer ends the player** when interpolation is
   switched on for it on a fast display.
 - **A media library that fails to open says why**, not just "Media library".
+- **Photos and books are no longer listed in the Media Library.** A library of home videos showed its
+  photos as something to play, and picking one only ended in "Couldn't play".
 - **Media library browsing keeps your place**: Back returns to the row you opened (it went to the
   top), a folder that answers late no longer pulls you back into it after Back or reopens over a
   library opened again, a list read while a film was being marked watched no longer brings back
