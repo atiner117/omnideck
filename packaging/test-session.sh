@@ -36,6 +36,10 @@
 # Usage: ./packaging/test-session.sh [/path/to/omnideck-binary]
 set -u
 
+# Everything started here inherits this. A daemon that pauses GPU work while a game runs can
+# use it to tell this run from real play.
+export LLM_GUARD_IGNORE=1
+
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="${1:-$here/src-tauri/target/release/omnideck}"
 [ -x "$BIN" ] || { echo "✗ binary not found: $BIN  (build: bun run tauri build --no-bundle)"; exit 1; }
