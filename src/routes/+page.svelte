@@ -2105,8 +2105,8 @@
       <p class="wlead" role="status">{#if confirmAct.saving}Still saving: <b>{confirmAct.saving.join(", ") || "a game"}</b>. OmniDeck waits for up to a minute. If you don't wait, the save may be lost.{:else if inSession && confirmAct.open?.length}Closing <b>{confirmAct.open.join(", ")}</b> first…{:else}One moment…{/if}</p>
       {#if confirmAct.saving}
         <div class="confirm-btns">
-          <button class="cbtn" class:padfocus={saveFocus === 0} onfocus={() => (saveFocus = 0)} onmousemove={(e) => { if (pointerMoved(e)) saveFocus = 0; }}>Keep waiting</button>
-          <button class="cbtn danger" class:padfocus={saveFocus === 1} onfocus={() => (saveFocus = 1)} onmousemove={(e) => { if (pointerMoved(e)) saveFocus = 1; }} onclick={() => { saveFocus = 1; saveActivate(); }}>Don't wait</button>
+          <button class="cbtn" class:padfocus={saveFocus === 0} onfocus={() => (saveFocus = 0)} onmousemove={(e) => { if (pointerMoved(e)) saveMove(0); }}>Keep waiting</button>
+          <button class="cbtn danger" class:padfocus={saveFocus === 1} onfocus={() => (saveFocus = 1)} onmousemove={(e) => { if (pointerMoved(e)) saveMove(1); }} onclick={() => { saveFocus = 1; saveActivate(); }}>Don't wait</button>
         </div>
         <p class="phint">←→ select · Enter/{pad.hints.south} choose</p>
       {/if}

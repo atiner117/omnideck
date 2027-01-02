@@ -365,6 +365,16 @@ test("Enter presses the button that is marked while a game still saves, not the 
   await key("Space");
   expect(await asked()).toBe(0);
 
+  // The mouse marks a button too, without a click.
+  await end.focus();
+  await expect(end).toHaveClass(/padfocus/);
+  const box = (await keep.boundingBox())!;
+  for (const at of [0.3, 0.5, 0.7]) await page.mouse.move(box.x + box.width * at, box.y + box.height / 2);
+  await expect(keep).toHaveClass(/padfocus/);
+  await key("Space");
+  await key("Enter");
+  expect(await asked()).toBe(0);
+
   await key("ArrowRight");
   await key("Enter");
   expect(await asked()).toBe(1);
