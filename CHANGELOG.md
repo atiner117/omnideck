@@ -716,7 +716,8 @@ All notable changes to OmniDeck are documented here. Format follows
 - **Log out, restart and shut down close what is open first**, and say so before. A game that waits
   behind Home is asked to close, so it can save. Until now it was cut off with the session, a
   Windows game without any warning. An app that does not answer holds this up for 10 seconds at
-  most. If the system refuses to restart or shut down, nothing is closed.
+  most. A game that is still writing its save gets up to a minute: the message names it and has a
+  "Don't wait" button. If the system refuses to restart or shut down, nothing is closed.
 - **A game is paused while Home is in front of it**, a second after you left it: a Steam game, one from
   Lutris or Heroic, and a `games` tile. All of it stands still, sound too, and goes on when you come back
   or close it. One that is just quitting is left to finish.
