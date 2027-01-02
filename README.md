@@ -90,6 +90,10 @@ the media server and its login.
   libraries), launches games, sorts by name/recent.
 - 📚 **Lutris and Heroic games** — installed ones (Epic, GOG and Amazon through Heroic) appear beside
   the Steam games, with their own art.
+- 🕹️ **Emulator games** — the games of RetroArch, PCSX2, Dolphin, Cemu and Azahar are in the Games list
+  too and start right from there. OmniDeck looks in the folders that each emulator is set to (RetroArch: its
+  start directory and playlists; it needs an installed core for the game). Settings → Launchers
+  switches each launcher between its games in the list and only the launcher itself.
 - 🖼️ **Box art** — uses Steam's local art, with optional **SteamGridDB** fallback for
   missing covers (cached locally).
 - 📺 **Media & app catalog** — auto-detects installed apps (Feishin, VLC, Spotify,
@@ -281,6 +285,8 @@ On a controller, **Select** opens search with an **on-screen keyboard** (D-pad t
 grid_columns = 6
 sort = "alpha"                          # alpha | recent
 show_runtimes = false                   # show Proton / Steam runtimes
+launcher_only = []                      # launchers whose games stay out of the Games list, only the launcher's
+                                        # own tile shows: steam, lutris, heroic, retroarch, pcsx2, dolphin, cemu, azahar
 accent = "#4cc2ff"
 ui_scale = "medium"                     # small | medium | large | huge | custom
 ui_scale_custom = 1.6                   # multiplier used when ui_scale = "custom"
@@ -419,7 +425,7 @@ Every network connection OmniDeck can make, with the setting that controls it:
 | **Your media server** (Jellyfin) | Only once you configure `[media_server]` (or have paired `jellyfin-mpv-shim`, whose pairing is reused) | Your own server sees browse/play/artwork requests, and what you watch in mpv and where you stopped | Off until configured |
 | **Sites and apps you launch** | When you open a tile (Netflix, YouTube, a SearXNG search, …) | That site, in the browser/app you launched | You choose what to open |
 | **Web-tile icons** | When a web tile without a cached icon is shown | `icons.duckduckgo.com` and the site itself learn the tile's domain | `fetch_remote_icons`, **off by default** (Settings → Privacy → *Fetch site icons*) |
-| **Box art** (SteamGridDB) | When a game has no box art | `steamgriddb.com` sees your API key and the game: its Steam app id, or its title for Lutris, Epic, GOG and Amazon games | Off until you set `steamgriddb_key` |
+| **Box art** (SteamGridDB) | When a game has no box art | `steamgriddb.com` sees your API key and the game: its Steam app id, or its title for games from elsewhere | Off until you set `steamgriddb_key` |
 
 Notes:
 
@@ -494,7 +500,7 @@ Good to know:
 - **Packaging**: AUR first (the `PKGBUILD` is built in CI), then Flatpak and AppImage
 - Screens for what is built but not reachable yet: sleep timer, audio output, PIN, config backup,
   pairing the phone remote
-- Emulator game sources (Lutris and Heroic are imported); auto display-resolution scaling
+- Auto display-resolution scaling
 - Eventually a cut-down **Windows** build (windowed launcher; no gamescope session)
 
 ## Contributing

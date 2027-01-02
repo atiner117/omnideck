@@ -62,7 +62,12 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       // --- boot ---
       get_capability: () => be.capability,
       get_config: () => be.config,
-      get_library: () => be.library,
+      // Like library::scan_without: the games of these launchers are not read.
+      get_library: () => {
+        const heroic = ["epic", "gog", "amazon"];
+        const only = be.config.settings.launcher_only;
+        return { ...be.library, games: be.library.games.filter((g) => !only.includes(heroic.includes(g.source) ? "heroic" : g.source)) };
+      },
       get_apps: () => be.config.apps,
       get_catalog: () => be.catalog,
       in_gamescope_session: () => be.inSession,
@@ -95,7 +100,11 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       quit: endSession,
 
       // --- persistence ---
-      save_settings: accept,
+      // Only what get_library reads is kept.
+      save_settings: (a: { patch: { launcher_only?: string[] } }) => {
+        if (a.patch.launcher_only) be.config.settings.launcher_only = a.patch.launcher_only;
+        return null;
+      },
       save_appearance: accept,
       // Like config::push_app: a tile that is there already is not added twice.
       add_app: (a: { app: App }) => (be.config.apps = [...be.config.apps.filter((x) => x.id !== a.app.id), a.app]),

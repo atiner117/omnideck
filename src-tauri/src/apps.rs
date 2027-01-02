@@ -161,8 +161,8 @@ pub fn detect_browser() -> Option<String> {
     None
 }
 
-/// Sensible default tiles for a fresh install (detected from what's present).
-pub fn list() -> Vec<App> {
+/// Steam and Heroic themselves, if installed.
+fn launchers() -> Vec<App> {
     let mut v = Vec::new();
     if has("steam") {
         v.push(app("steam-bpm", "Big Picture", "🎮", "#1b2a44", "games",
@@ -171,6 +171,12 @@ pub fn list() -> Vec<App> {
     if has("heroic") {
         v.push(app("heroic", "Heroic", "🦸", "#2a2250", "games", vec!["heroic".into()]));
     }
+    v
+}
+
+/// Sensible default tiles for a fresh install (detected from what's present).
+pub fn list() -> Vec<App> {
+    let mut v = launchers();
     // jellyfin-mpv-shim is cast plumbing — it parks in the background as a cast target and
     // shows no UI, so it must never BE the tile (M2 finding: "Jellyfin" launched a tray
     // icon). The tile opens something browsable: the desktop client when installed
@@ -210,7 +216,7 @@ fn jellyfin_server_url() -> Option<String> {
     find_address(&v)
 }
 
-fn installed_flatpaks() -> std::collections::HashSet<String> {
+pub(crate) fn installed_flatpaks() -> std::collections::HashSet<String> {
     // Cached for the process lifetime: `get_apps` runs at every mount and `flatpak list`
     // shells out (a slow flatpak remote can stall it) — pay that once, not per paint.
     // Installing an app mid-session just needs an app restart to show up, same as before
@@ -252,6 +258,8 @@ fn detected_apps() -> Vec<App> {
         ("esde", "EmulationStation", "👾", "#5b46f3", "org.es_de.frontend", "es-de", "games"),
         ("dolphin", "Dolphin", "🐬", "#5078ff", "org.DolphinEmu.dolphin-emu", "dolphin-emu", "games"),
         ("pcsx2", "PCSX2", "🎮", "#1a6fb5", "net.pcsx2.PCSX2", "pcsx2-qt", "games"),
+        ("cemu", "Cemu", "🎮", "#00a3c7", "info.cemu.Cemu", "cemu", "games"),
+        ("azahar", "Azahar", "🎮", "#c8332b", "org.azahar_emu.Azahar", "azahar", "games"),
         ("moonlight", "Moonlight", "🌙", "#5fb0e5", "com.moonlight_stream.Moonlight", "moonlight", "games"),
         ("steamlink", "Steam Link", "🔗", "#1b2a44", "com.valvesoftware.SteamLink", "steamlink", "games"),
         // System / desktop (detection-gated; KDE here, but generic binaries work elsewhere)
@@ -294,7 +302,8 @@ pub fn catalog() -> Vec<App> {
     fn web(id: &str, name: &str, icon: &str, url: &str, accent: &str, category: &str) -> App {
         app(id, name, icon, accent, category, vec!["BROWSER".into(), format!("--app={url}")])
     }
-    let mut v = detected_apps();
+    let mut v = launchers();
+    v.extend(detected_apps());
     v.extend([
         // Video
         web("netflix", "Netflix", "🎬", "https://www.netflix.com", "#e50914", "video"),

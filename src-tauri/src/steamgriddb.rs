@@ -108,9 +108,21 @@ struct SearchHit {
 
 /// A title reduced to what a match should hinge on: lowercase letters and digits only. So
 /// "God of War: Ragnarök™" and "god of war ragnarök" agree; punctuation, spacing and ™/®
-/// never decide a match, but different words always do.
+/// never decide a match, but different words always do. Nor do accents: file names and Steam write
+/// "Pokemon" for "Pokémon".
 pub(crate) fn normalize_title(s: &str) -> String {
-    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+    let plain = |c: char| match c {
+        'à'..='å' | 'ā' => 'a',
+        'ç' => 'c',
+        'è'..='ë' | 'ē' => 'e',
+        'ì'..='ï' | 'ī' => 'i',
+        'ñ' => 'n',
+        'ò'..='ö' | 'ø' | 'ō' => 'o',
+        'ù'..='ü' | 'ū' => 'u',
+        'ý' | 'ÿ' => 'y',
+        other => other,
+    };
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).map(plain).collect()
 }
 
 /// The first search hit whose normalised name equals the game's. SteamGridDB's autocomplete
@@ -333,6 +345,7 @@ mod tests {
         assert_eq!(pick_match(&[], "Hades"), None);
         assert_eq!(normalize_title("God of War: Ragnarök"), normalize_title("god of war ragnarök"));
         assert_ne!(normalize_title("God of War: Ragnarök"), normalize_title("God of War"));
+        assert_eq!(normalize_title("Pokemon - Emerald Version"), normalize_title("Pokémon Emerald Version"));
     }
 
     #[test]

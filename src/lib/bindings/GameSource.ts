@@ -2,8 +2,8 @@
 
 /**
  * Which store/launcher a game was imported from. Serialized lowercase ("steam", "lutris",
- * "epic", "gog", "amazon") — it is also the tile-id prefix. Heroic games are keyed by their
+ * "epic", "gog", "amazon", "retroarch", …) — it is also the tile-id prefix. Heroic games are keyed by their
  * STORE (Heroic is just the launcher), since the store id is what achievements, theme music
  * and the like are looked up by.
  */
-export type GameSource = "steam" | "lutris" | "epic" | "gog" | "amazon";
+export type GameSource = "steam" | "lutris" | "epic" | "gog" | "amazon" | "retroarch" | "pcsx2" | "dolphin" | "cemu" | "azahar";

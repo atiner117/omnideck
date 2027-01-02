@@ -155,10 +155,12 @@ pub async fn get_capability() -> Result<capability::Capability, String> {
 
 #[tauri::command]
 pub async fn get_library() -> Result<library::Library, String> {
-    // blocking: reads every Steam manifest, a copy of Lutris's database and Heroic's JSON caches
+    // blocking: reads every Steam manifest, a copy of Lutris's database, Heroic's JSON caches and
+    // the emulators' game folders
     blocking(|| {
-        let mut lib = library::scan();
-        library::dedupe_against_apps(&mut lib.games, &config::load_or_create().apps);
+        let cfg = config::load_or_create();
+        let mut lib = library::scan_without(&cfg.settings.launcher_only);
+        library::dedupe_against_apps(&mut lib.games, &cfg.apps);
         *crate::sync::lock_or_recover(&LIBRARY, "commands.LIBRARY") = lib.games.clone();
         lib
     })
@@ -1195,6 +1197,14 @@ pub async fn grid_art(appid: String) -> Option<String> {
     steamgriddb::box_art(&appid, &key).await
 }
 
+/// The name of a game's box art in the cache. An emulator game's id is a file name, which can hold
+/// anything and be too long, so there it is a hash.
+fn art_stem(game: &library::Game) -> String {
+    let plain = game.source_id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
+    let id = if plain && game.source_id.len() <= 128 { game.source_id.clone() } else { crate::heroic::cache_name(&game.source_id) };
+    format!("{}_{id}", game.source.as_str())
+}
+
 /// SteamGridDB box art for an imported NON-Steam game that has no local art, looked up by its
 /// title (exact normalised-title match only — see `steamgriddb::pick_match`). Takes the tile id
 /// and resolves the title from the last library scan, so the webview can't turn this into an
@@ -1205,10 +1215,7 @@ pub async fn grid_art_for(id: String) -> Option<String> {
     if game.source == library::GameSource::Steam || game.art_box.is_some() {
         return None; // Steam has its appid path (grid_art); local art always wins
     }
-    let stem = format!("{}_{}", game.source.as_str(), game.source_id);
-    if !stem.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) {
-        return None; // the stem becomes a cache file name
-    }
+    let stem = art_stem(&game);
     let key = config::load_or_create().settings.steamgriddb_key;
     steamgriddb::box_art_by_name(&stem, &game.name, &key).await
 }

@@ -25,6 +25,7 @@ mod config_edit;
 mod enhance;
 #[cfg(test)]
 mod docs_check;
+mod emulators;
 mod film;
 mod gamepad;
 mod gpu;

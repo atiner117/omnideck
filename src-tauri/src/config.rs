@@ -27,6 +27,7 @@ pub struct Settings {
     pub grid_columns: usize,
     pub sort: String, // "alpha" | "recent"
     pub show_runtimes: bool,
+    pub launcher_only: Vec<String>, // launchers whose games stay out of the Games list, only their own tile shows (library::LAUNCHERS)
     pub accent: String, // hex, e.g. "#4cc2ff"
     pub theme: String, // UI theme: "omnidark" | "oled" | "light" | "high-contrast" | "crt" | "deck"
     pub steamgriddb_key: String, // optional; fills in missing box art
@@ -65,6 +66,7 @@ impl Default for Settings {
             grid_columns: 6,
             sort: "alpha".into(),
             show_runtimes: false,
+            launcher_only: Vec::new(),
             accent: "#4cc2ff".into(),
             theme: "omnidark".into(),
             steamgriddb_key: String::new(),
@@ -232,6 +234,8 @@ impl Settings {
         {
             self.search_provider.clear();
         }
+        let mut seen = std::collections::HashSet::new();
+        self.launcher_only.retain(|l| crate::library::LAUNCHERS.contains(&l.as_str()) && seen.insert(l.clone()));
         if !matches!(self.sort.as_str(), "alpha" | "recent") {
             self.sort = "alpha".into();
         }
@@ -1191,6 +1195,13 @@ exec = ["b"]
         assert_eq!((c.settings.ui_scale_custom, c.settings.bg_blur, c.settings.sound), (2.0, 24.0, false));
         assert!(patch_settings(&mut c, patch(serde_json::json!({ "sound": "loud" }))).is_err());
         assert!(patch_settings(&mut c, patch(serde_json::json!({ "colour": "x" }))).is_err());
+    }
+
+    #[test]
+    fn launcher_only_keeps_known_launchers_once() {
+        let mut s = Settings { launcher_only: ["pcsx2", "nope", "heroic", "pcsx2"].map(String::from).into(), ..Settings::default() };
+        s.normalize();
+        assert_eq!(s.launcher_only, ["pcsx2", "heroic"]);
     }
 
     #[test]

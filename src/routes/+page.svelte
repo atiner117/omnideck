@@ -34,7 +34,7 @@
   import { OSK_ROWS, OSK_FLAT, OSK_COLS } from "$lib/osk";
   import { drawKeyboard } from "$lib/keyboardPicture";
   import { splitArgv } from "$lib/argv";
-  import { gameSourceLabel, type Tile } from "$lib/tiles";
+  import { gameSourceLabel, isEmulatorGame, type Tile } from "$lib/tiles";
   import { SETTING_DEFS, ACCENTS, normalizeNum, wavesConcealed, type SettingDef, type CycleDef, type NumDef, type TextDef } from "$lib/settings-defs";
   import { applyTheme } from "$lib/themes/themes";
   import GridView from "$lib/components/GridView.svelte";
@@ -324,11 +324,12 @@
       gameTiles
         .filter((t) => t.kind === "game" && (t.game.last_played ?? 0) > 0 && !favorites.includes(t.id))
         .sort((a, b) => (b.kind === "game" ? b.game.last_played ?? 0 : 0) - (a.kind === "game" ? a.game.last_played ?? 0 : 0));
+    // Opened from here: apps, and emulator games (those have no last-played of their own).
+    const openedHere = [...appTiles, ...gameTiles.filter((t) => t.kind === "game" && isEmulatorGame(t.game))];
     const recentAppTiles =
-      show === "games" ? [] :
       recentApps
-        .map((id) => appTiles.find((t) => t.id === id))
-        .filter((t): t is Tile => !!t && !favorites.includes(t.id));
+        .map((id) => openedHere.find((t) => t.id === id))
+        .filter((t): t is Tile => !!t && !favorites.includes(t.id) && show !== (t.kind === "game" ? "apps" : "games"));
     // interleave apps first (most recently launched) then games, capped
     return [...recentAppTiles, ...recentGames].slice(0, n);
   });
@@ -354,6 +355,7 @@
   let visibleSettings = $derived(
     SETTING_DEFS.filter((d) => {
       if (d.type === "header") return true; // every section keeps ≥1 unconditional row
+      if (d.type === "cycle" && d.launcher && ![...catalog, ...apps].some((a) => a.id === d.launcher)) return false;
       const set = cfg?.settings; if (!set) return true;
       return d.visible?.(set, cfg?.appearance) ?? true;
     }),
@@ -833,6 +835,7 @@
         status = `▶ Launching ${name}…`;
         if (t.game.launch.kind === "steam") await api.launchGame(t.game.appid, name, id);
         else await api.launchLibraryGame(t.game.id, name, id);
+        if (isEmulatorGame(t.game)) recordRecentApp(t.id);
       }
       else {
         status = `▶ ${name}…`;
@@ -936,7 +939,15 @@
     if (patch.accent) accent = patch.accent;
     // Site icons just turned on: once the backend can see the setting, forget the "no icon"
     // answers it gave while fetching was off and let the icon effects ask again.
+    if (d.launcher) saved.then(() => launcherChanged(d.launcher!, d.value(cfg!.settings) === "launcher only"));
     if (patch.fetch_remote_icons) saved.then(() => { iconTried.clear(); iconEpoch++; });
+  }
+  // A launcher's games came into the list or left it. When they leave, its own tile has to be there:
+  // without one nothing would lead to them any more.
+  async function launcherChanged(app: string, only: boolean) {
+    const tile = catalog.find((a) => a.id === app);
+    if (only && tile && !apps.some((a) => a.id === app)) await saveApps([...apps, tile], () => api.addApp(tile));
+    await loadLibrary();
   }
   // Mouse click on a settings row (headers aren't rendered as buttons, so they never get here).
   function settingRowClick(d: SettingDef, i: number) {

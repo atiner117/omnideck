@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { gameSourceLabel } from "./tiles";
+import { gameSourceLabel, isEmulatorGame } from "./tiles";
 import type { Game } from "./backend";
 
 const g = (source: Game["source"]) => ({ source }) as Game;
+
+describe("isEmulatorGame", () => {
+  it("is true for emulators only", () => {
+    expect((["steam", "lutris", "epic", "gog", "amazon"] as const).some((s) => isEmulatorGame(g(s)))).toBe(false);
+    expect((["retroarch", "pcsx2", "dolphin", "cemu", "azahar"] as const).every((s) => isEmulatorGame(g(s)))).toBe(true);
+  });
+});
 
 describe("gameSourceLabel", () => {
   it("names the launcher a game came from", () => {
