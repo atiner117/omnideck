@@ -23,6 +23,7 @@
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 use crate::tracks::Film;
 
@@ -616,6 +617,9 @@ pub fn mpv_ipc_path(seq: u64) -> Option<PathBuf> {
     Some(dir.join(format!("omnideck-mpv-{}-{seq}.sock", std::process::id())))
 }
 
+/// How often a film was picked, also one that was open already.
+pub static PICKED: AtomicU64 = AtomicU64::new(0);
+
 /// The credits count as the end: from 90 % on, where Jellyfin marks an item watched too.
 fn watched_to_the_end(pos: Option<f64>, length: Option<f64>) -> bool {
     matches!((pos, length), (Some(p), Some(l)) if p >= l * 0.9)
@@ -704,10 +708,11 @@ impl JellyfinServer {
         let spawned = std::thread::Builder::new().name("media-report".into()).spawn(move || {
             match srv.report_blocking(&id, film, &sock, every) {
                 Err(e) => tracing::warn!("media: playback of {id} not reported to the server ({e})"),
-                Ok(false) => {}
-                Ok(true) => match tauri::async_runtime::block_on(srv.next_episode(&id)) {
-                    Ok(Some(item)) => next(item),
-                    Ok(None) => {}
+                Ok(None) => {}
+                Ok(Some(picked)) => match tauri::async_runtime::block_on(srv.next_episode(&id)) {
+                    // A slow server answers when another film has been picked: no question behind that one.
+                    Ok(Some(item)) if PICKED.load(Ordering::Relaxed) == picked => next(item),
+                    Ok(_) => {}
                     Err(e) => tracing::warn!("media: no next episode after {id} ({e})"),
                 },
             }
@@ -723,8 +728,8 @@ impl JellyfinServer {
         Ok(Film::new(id, &self.get(&format!("/Users/{user}/Items/{id}")).await?))
     }
 
-    /// True if it was watched to its end.
-    fn report_blocking(self: &Arc<Self>, id: &str, film: Option<Film>, sock: &Path, every: std::time::Duration) -> Result<bool, String> {
+    /// If it was watched to its end: what `PICKED` was then.
+    fn report_blocking(self: &Arc<Self>, id: &str, film: Option<Film>, sock: &Path, every: std::time::Duration) -> Result<Option<u64>, String> {
         use std::io::{BufRead, BufReader, Write};
         use std::time::{Duration, Instant};
         // mpv makes the socket while it starts; a slow first start (cold cache, a big profile
@@ -838,11 +843,12 @@ impl JellyfinServer {
                 }
             }
         }
+        let picked = PICKED.load(Ordering::Relaxed); // now: a slow server takes its time for what follows
         if let (true, Some(p)) = (started, pos) {
             post("/Sessions/Playing/Stopped", p, paused, None);
         }
         let _ = std::fs::remove_file(sock); // mpv removes it on a clean exit, not on a crash
-        Ok(watched_to_the_end(pos, length))
+        Ok(watched_to_the_end(pos, length).then_some(picked))
     }
 
     /// The episode after `id` in its show, over the end of a season too. None for a film, and
@@ -1229,6 +1235,34 @@ mod tests {
         assert_eq!((stop["ItemId"].as_str(), stop["PositionTicks"].as_u64()), (Some("f1"), Some(12_610_000_000)));
         assert!(!sock.exists(), "the socket file is cleaned up");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An episode at its end asks for the next one, unless another film was picked before the answer came.
+    #[test]
+    fn a_late_answer_offers_nothing_behind_another_film() {
+        use std::io::Write;
+        for meanwhile in [false, true] {
+            let (base, _) = mock("127.0.0.1", move |path| {
+                let ep = |id: &str| format!(r#"{{"Id":"{id}","Name":"Part","Type":"Episode","SeriesId":"show"}}"#);
+                let list = path.contains("/Shows/show/Episodes");
+                if list && meanwhile { super::PICKED.fetch_add(1, super::Ordering::Relaxed); }
+                ("200 OK", String::new(), if list { format!(r#"{{"Items":[{},{}]}}"#, ep("e1"), ep("e2")) } else { ep("e1") })
+            });
+            let sock = std::env::temp_dir().join(format!("omnideck-next-test-{}-{meanwhile}.sock", std::process::id()));
+            let _ = std::fs::remove_file(&sock);
+            let mpv = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+            let srv = Arc::new(JellyfinServer::new(&base, "tok", Some("u1".into())).unwrap());
+            let (tell, offered) = std::sync::mpsc::channel();
+            srv.report_playback("e1".into(), None, sock.clone(), std::time::Duration::from_secs(9), move |next| drop(tell.send(next.id)));
+            let (mut c, _) = mpv.accept().unwrap();
+            for (id, name, at) in [(3, "duration", 100.0), (1, "time-pos", 99.0)] {
+                writeln!(c, r#"{{"event":"property-change","id":{id},"name":"{name}","data":{at}}}"#).unwrap();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            drop(c); // the film is over
+            let offer = offered.recv_timeout(std::time::Duration::from_secs(5)).ok();
+            assert_eq!(offer.as_deref(), if meanwhile { None } else { Some("e2") });
+        }
     }
 
     /// These end up in a message on the TV: a reason, not a web address.

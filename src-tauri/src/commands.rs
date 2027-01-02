@@ -534,6 +534,7 @@ fn media_play_blocking(
     if !crate::media_server::valid_id(&id) {
         return Err("invalid media id".into());
     }
+    crate::media_server::PICKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     // One film at a time: the same one picked again has to find the first. Until it has started,
     // which takes some seconds with a slow server, nothing else knows of it.
     static STARTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -639,12 +640,7 @@ fn media_play_blocking(
     let player = app.clone();
     launch_command_blocking(app, exec, Some(name), Some(key.clone()))?;
     if let Some(sock) = report_sock {
-        srv.report_playback(id, film, sock, crate::media_server::PROGRESS_EVERY, move |next| {
-            // A slow server answers when another film has been picked: no question behind that one.
-            if MEDIA_SEQ.load(std::sync::atomic::Ordering::Relaxed) == seq + 1 {
-                let _ = tauri::Emitter::emit(&player, "media-next", next);
-            }
-        });
+        srv.report_playback(id, film, sock, crate::media_server::PROGRESS_EVERY, move |next| drop(tauri::Emitter::emit(&player, "media-next", next)));
     }
     Ok(key)
 }
