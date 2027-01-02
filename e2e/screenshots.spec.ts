@@ -303,6 +303,84 @@ test("logging out closes what is open first, and says so until it is done", asyn
   await expect(page.locator(".toast.err")).toContainText("Couldn't exit");
 });
 
+test("while a game still saves the message stays, and a button ends the wait", async ({ page }) => {
+  await page.clock.install();
+  await boot(page, { inSession: true, liveApps: LIVE_APPS, sessionEnd: { after: 600_000, error: null } });
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 5000));
+  // No faster than a thumb: a second press at once can count as a double tap.
+  const press = async (code: string) => {
+    await emit(page, "gamepad-event", { kind: "button_pressed", code });
+    await page.clock.runFor(400);
+  };
+  const asked = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c === "stop_waiting").length);
+  const dialog = page.getByRole("dialog");
+  const end = dialog.getByRole("button", { name: "Don't wait" });
+  await page.getByRole("button", { name: "Power menu" }).click();
+  await press("South");
+  await press("South");
+  await page.clock.runFor(10_000);
+  await expect(dialog).toContainText("Closing ELDEN RING, Spotify first");
+  await expect(end).toHaveCount(0);
+
+  await emit(page, "still-saving", ["ELDEN RING"]);
+  await expect(dialog).toContainText("Still saving: ELDEN RING.");
+  await page.clock.runFor(50_000); // the whole minute
+  await expect(end).toBeVisible();
+  // Nobody loses a save by pressing on, or back.
+  for (const code of ["South", "South", "East", "North"]) await press(code);
+  expect(await asked()).toBe(0);
+  await press("DPadRight");
+  await expect(end).toHaveClass(/padfocus/);
+  await press("South");
+  await press("South");
+  expect(await asked()).toBe(1);
+  await expect(end).toHaveCount(0);
+  await expect(dialog).toContainText("One moment");
+  // Nothing ends the session: the message does not stay for good.
+  await page.clock.runFor(21_000);
+  await expect(dialog).toHaveCount(0);
+});
+
+test("Enter presses the button that is marked while a game still saves, not the one Tab went to", async ({ page }) => {
+  await boot(page, { inSession: true, liveApps: LIVE_APPS, sessionEnd: { after: 600_000, error: null } });
+  const asked = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c === "stop_waiting").length);
+  const dialog = page.getByRole("dialog");
+  const keep = dialog.getByRole("button", { name: "Keep waiting" });
+  const end = dialog.getByRole("button", { name: "Don't wait" });
+  // No faster than a thumb: a second Enter at once can count as a double press.
+  const key = async (k: string) => { await page.keyboard.press(k); await page.waitForTimeout(450); };
+  await page.getByRole("button", { name: "Power menu" }).click();
+  await key("Enter");
+  await key("Enter");
+  await emit(page, "still-saving", ["ELDEN RING"]);
+  await expect(keep).toHaveClass(/padfocus/);
+
+  await end.focus();
+  await key("Shift+Tab");
+  await key("Tab");
+  await expect(end).toBeFocused();
+  await expect(end).toHaveClass(/padfocus/);
+  await key("ArrowLeft");
+  await expect(keep).toHaveClass(/padfocus/);
+  await key("Enter");
+  await key("Space");
+  expect(await asked()).toBe(0);
+
+  // The mouse marks a button too, without a click.
+  await end.focus();
+  await expect(end).toHaveClass(/padfocus/);
+  const box = (await keep.boundingBox())!;
+  for (const at of [0.3, 0.5, 0.7]) await page.mouse.move(box.x + box.width * at, box.y + box.height / 2);
+  await expect(keep).toHaveClass(/padfocus/);
+  await key("Space");
+  await key("Enter");
+  expect(await asked()).toBe(0);
+
+  await key("ArrowRight");
+  await key("Enter");
+  expect(await asked()).toBe(1);
+});
+
 test("a pad that disconnects while held, or opens Now Playing, stops the repeat", async ({ page }) => {
   await page.clock.install();
   await boot(page, { nowPlaying: [PLAYING] });

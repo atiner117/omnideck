@@ -98,6 +98,8 @@ export const inGamescopeSession = () => invoke<boolean>("in_gamescope_session");
  *  it, this is what turns VRR off on an idle deck. Resolves whether VRR is now off because of us. */
 export const setPowerSave = (on: boolean) => invoke<boolean>("set_power_save", { on });
 export const quit = () => invoke<void>("quit");
+/** End the session although something is still saving. */
+export const stopWaiting = () => invoke<void>("stop_waiting");
 /** Check GitHub for a newer release. Cached for the process lifetime; `force` bypasses the
  *  cache (manual "Check now"). Gate the automatic boot-time call on `settings.check_updates`. */
 export const checkUpdate = (force = false) => invoke<UpdateInfo>("check_update", { force });
@@ -163,6 +165,8 @@ export const onStartFailed = (cb: EventCallback<string>): Promise<UnlistenFn> =>
 export const onPlayFailed = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("play-failed", cb);
 /** Something about a launch the user should know (an enhanced tile that opened normally). */
 export const onLaunchNote = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("launch-note", cb);
+/** The session is ending, but these are still saving. */
+export const onStillSaving = (cb: EventCallback<string[]>): Promise<UnlistenFn> => listen<string[]>("still-saving", cb);
 export const onGamepad = (cb: EventCallback<GamepadEvent>): Promise<UnlistenFn> =>
   listen<GamepadEvent>("gamepad-event", cb);
 /** Whose button names the hints use; null until a pad has been seen. Read it through $lib/pad.svelte. */

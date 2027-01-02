@@ -469,6 +469,8 @@ All notable changes to OmniDeck are documented here. Format follows
   card reach its own player, also after another one has started.
 - **An app or web page that takes long to come up opens once,** also when its tile is pressed again meanwhile.
   Each press after the first 1.5 seconds started one more copy, or one more browser window of the same page.
+- **Close ends a program that has a session of its own** (VS Code from Flathub, `setsid app` in a wrapper
+  script). Close ended only its starter, and the program ran on unseen.
 - **Apps whose program name has long non-English words** can be paused and closed from the overview.
   Linux cuts the name after 15 bytes, and OmniDeck could not read one that was cut inside a letter.
 - **A hanging helper behind a wrapper script** (a custom `mpv` or `pactl` on PATH) can no longer hold up
@@ -490,6 +492,8 @@ All notable changes to OmniDeck are documented here. Format follows
   ✕ only hid it, and the game stayed open behind Home.
 - **A game that is still closing is not paused.** Closed, and Home opened from another app within the next
   seconds, it was stopped in the middle of saving, and then ended. Now it gets the 5 seconds.
+- **A second Close, or logging out, lets a game finish its save.** Many games put their window away first and
+  save then. Closed once more within a few seconds, or with the session ending, they were ended in the middle.
 - **A game that is still closing does not come back.** Until it has saved and gone (5 seconds at
   most, then it is ended), Back in the overview and a Guide tap stay on Home, and its tile waits
   and then starts it anew instead of showing the old one just before it ended.
@@ -686,7 +690,8 @@ All notable changes to OmniDeck are documented here. Format follows
 - **Log out, restart and shut down close what is open first**, and say so before. A game that waits
   behind Home is asked to close, so it can save. Until now it was cut off with the session, a
   Windows game without any warning. An app that does not answer holds this up for 10 seconds at
-  most. If the system refuses to restart or shut down, nothing is closed.
+  most. A game that is still writing its save gets up to a minute: the message names it and has a
+  "Don't wait" button. If the system refuses to restart or shut down, nothing is closed.
 - **A game is paused while Home is in front of it**, a second after you left it: a Steam game, one from
   Lutris or Heroic, and a `games` tile. All of it stands still, sound too, and goes on when you come back
   or close it. One that is just quitting is left to finish.
@@ -700,7 +705,8 @@ All notable changes to OmniDeck are documented here. Format follows
   loading left it open under that app. The next tap only closed it, unseen, and a hold did nothing.
 - **Closing a game lets it save**: a Windows game, from Steam, Lutris, Heroic or a `games` tile,
   was ended at once by the signal OmniDeck sent, without hearing of it. Its window is now asked
-  to close first, and only what is still there after 5 seconds is ended. That includes the game
+  to close first, and only what is still there after 5 seconds is ended, or, while it is still
+  writing its save, after a minute (a big world on a slow disk was cut off). That includes the game
   of a Lutris or Heroic that is open as an app, when the launcher's own card is closed, and a
   Windows game that Lutris runs in a session of its own, which the signal did not reach. A game
   there whose window cannot be asked is ended with its launcher, and no longer runs on unseen.

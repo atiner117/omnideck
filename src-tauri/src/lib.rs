@@ -137,6 +137,7 @@ pub fn run() {
             commands::media_now_playing,
             commands::media_control,
             commands::quit,
+            commands::stop_waiting,
             commands::close_current_app,
             commands::switch_app,
             commands::in_gamescope_session,
