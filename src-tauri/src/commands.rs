@@ -639,7 +639,12 @@ fn media_play_blocking(
     let player = app.clone();
     launch_command_blocking(app, exec, Some(name), Some(key.clone()))?;
     if let Some(sock) = report_sock {
-        srv.report_playback(id, film, sock, crate::media_server::PROGRESS_EVERY, move |next| drop(tauri::Emitter::emit(&player, "media-next", next)));
+        srv.report_playback(id, film, sock, crate::media_server::PROGRESS_EVERY, move |next| {
+            // A slow server answers when another film has been picked: no question behind that one.
+            if MEDIA_SEQ.load(std::sync::atomic::Ordering::Relaxed) == seq + 1 {
+                let _ = tauri::Emitter::emit(&player, "media-next", next);
+            }
+        });
     }
     Ok(key)
 }
