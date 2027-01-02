@@ -93,6 +93,7 @@ export async function installTauriMock(page: Page, overrides: Partial<Backend> =
       switch_app: () => be.switchResult,
       power_action: endSession,
       quit: endSession,
+      stop_waiting: accept,
 
       // --- persistence ---
       save_settings: accept,

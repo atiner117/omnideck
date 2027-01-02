@@ -4,6 +4,7 @@
 // handler returns immediately, so we poll registry.vdf), and the STEAM_GAME atom that drives
 // gamescope's focus-return path.
 use crate::switcher::Closing;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::Emitter;
 
@@ -121,18 +122,41 @@ const CLOSE_ALL_WITHIN: std::time::Duration = std::time::Duration::from_secs(10)
 /// before it can save.
 ///
 /// On a desktop nothing is closed: what was started from OmniDeck there goes on without it.
-pub(crate) fn close_everything() {
-    if crate::switcher::session_ok() { close_and_wait(steam_games(), CLOSE_ALL_WITHIN); }
+///
+/// `still_saving` gets the names of what is left, once, when a save makes this take longer than
+/// usual. [`stop_waiting`] ends the wait.
+pub(crate) fn close_everything(still_saving: impl Fn(Vec<String>)) {
+    if crate::switcher::session_ok() { close_and_wait(steam_games(), CLOSE_ALL_WITHIN, still_saving); }
+}
+
+/// "Don't wait" was chosen in the page.
+static DONT_WAIT: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn stop_waiting() {
+    DONT_WAIT.store(true, Ordering::Relaxed);
 }
 
 /// `games`: the Steam games to close, also those that were started in Steam itself.
-fn close_and_wait(games: Vec<SteamGame>, limit: std::time::Duration) {
+fn close_and_wait(games: Vec<SteamGame>, limit: std::time::Duration, still_saving: impl Fn(Vec<String>)) {
     let begun = std::time::Instant::now();
+    DONT_WAIT.store(false, Ordering::Relaxed);
     let mut writes = Writes::default();
-    let mut gone = |procs: &[(u32, u64)]| {
+    let mut told = false;
+    let left = |later: &[u32]| {
+        let apps = live_apps().into_iter().filter(|a| !later.contains(&a.group));
+        let games = games.iter().filter(|g| !steam_app_process_tree(&g.appid).is_empty()).map(steam_card);
+        apps.chain(games).map(|a| a.name).collect()
+    };
+    // `later`: groups that have not been asked yet.
+    let mut gone = |procs: &[(u32, u64)], later: &[u32]| {
         while procs.iter().any(|&(pid, st)| proc_start_time(pid) == Some(st)) {
+            if DONT_WAIT.load(Ordering::Relaxed) { return false; }
             let saving = begun.elapsed() + SAVE_PAUSE >= limit && writes.look(procs);
-            if begun.elapsed() >= limit && !(saving && begun.elapsed() < SAVING_WITHIN) { return false; }
+            if begun.elapsed() >= limit {
+                if !saving || begun.elapsed() >= SAVING_WITHIN { return false; }
+                if !told { still_saving(left(later)); }
+                told = true;
+            }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
         true
@@ -157,11 +181,11 @@ fn close_and_wait(games: Vec<SteamGame>, limit: std::time::Duration) {
         if !watched { close_steam_game(&game.appid); }
     }
     close_all(others);
-    let mut closed = gone(&open);
+    let mut closed = gone(&open, &steam);
     for &group in &steam {
         let members = crate::switcher::group_members(group);
         close_app(group);
-        closed &= gone(&members);
+        closed &= gone(&members, &[]);
     }
     if !closed { tracing::warn!("watchdog: not everything has closed; the session ends anyway"); }
 }
@@ -2122,7 +2146,7 @@ mod tests {
             // As `watch_child` does.
             let reaper = std::thread::spawn(move || { let _ = app.wait(); super::forget_group_for_test(group); });
             let start = std::time::Instant::now();
-            super::close_and_wait(Vec::new(), std::time::Duration::from_millis(wait));
+            super::close_and_wait(Vec::new(), std::time::Duration::from_millis(wait), |_| {});
             let left = crate::switcher::group_members(group).len();
             unsafe { libc::kill(-(group as i32), libc::SIGKILL) };
             reaper.join().unwrap();
@@ -2132,6 +2156,32 @@ mod tests {
         assert!((400..2500).contains(&ms) && left == 0, "it could not save: {ms} ms, {left} left");
         let (ms, left) = run("trap '' TERM; sleep 30 & sleep 30; :", 600);
         assert!((600..2000).contains(&ms) && left == 3, "deaf: {ms} ms, {left} left");
+    }
+
+    /// A game that never stops writing, on a real disk: memory is not counted as written.
+    #[test]
+    fn the_end_of_the_session_asks_while_a_game_saves_and_does_not_have_to_wait() {
+        use std::os::unix::process::CommandExt;
+        let _serial = crate::sync::lock_or_recover(&TEST_REGISTRIES, "watchdog.TEST_REGISTRIES");
+        let file = std::env::current_exe().unwrap().with_extension("save");
+        let mut app = std::process::Command::new("sh")
+            .args(["-c", "trap '' TERM; while :; do head -c 1000000 /dev/zero > \"$0\"; sleep .1; done"]).arg(&file)
+            .process_group(0).spawn().expect("spawn sh");
+        super::track_group_for_test(app.id());
+        let told = std::cell::RefCell::new(Vec::new());
+        let start = std::time::Instant::now();
+        super::close_and_wait(Vec::new(), std::time::Duration::from_millis(2500), |names| {
+            told.borrow_mut().push((start.elapsed().as_millis(), names));
+            std::thread::spawn(|| { std::thread::sleep(std::time::Duration::from_millis(700)); super::stop_waiting(); });
+        });
+        let ms = start.elapsed().as_millis();
+        unsafe { libc::kill(-(app.id() as i32), libc::SIGKILL) };
+        let _ = app.wait();
+        super::forget_group_for_test(app.id());
+        let _ = std::fs::remove_file(&file);
+        let told = told.into_inner();
+        assert!(told.len() == 1 && told[0].0 >= 2500 && told[0].1 == ["test"], "{told:?}");
+        assert!((3200..5000).contains(&ms), "{ms} ms");
     }
 
     /// The game of a Lutris that is open as an app: found by the marker, in that group only.

@@ -959,8 +959,11 @@
   let powerOpen = $state(false);
   let powerFocus = $state(0);
   /** A pending confirm: a power action, or `remove` of the app tile `id` (info sheet).
-   *  `busy`: said yes, and what is open is being closed first, which can take some seconds. */
-  let confirmAct = $state<{ key: string; label: string; id?: string; open?: string[]; busy?: boolean } | null>(null);
+   *  `busy`: said yes, and what is open is being closed first, which can take some seconds.
+   *  `saving`: these take longer, because they still save. */
+  let confirmAct = $state<{ key: string; label: string; id?: string; open?: string[]; busy?: boolean; saving?: string[] } | null>(null);
+  let saveFocus = $state(0); // "Keep waiting" | "Don't wait"
+  let confirmTimer: ReturnType<typeof setTimeout> | undefined;
   let formOpen = $state(false); // custom-launcher form ($lib/LauncherForm.svelte owns the fields)
   const powerLabel = (p: (typeof POWER)[number]) => (p.key === "exit" && inSession ? "Log out" : p.label);
   function openPower() { holdStop(); powerOpen = true; powerFocus = 0; }
@@ -993,7 +996,25 @@
       .catch((e) => { reportError(act.key === "exit" ? "Couldn't exit" : "Power action failed", e); close(); });
     // It stays up until the session ends, so that no further press lands on Home. A `systemctl`
     // that hangs must not leave a dialog that cannot be closed, though.
-    setTimeout(close, 20_000);
+    closeConfirmIn(20_000);
+  }
+  function closeConfirmIn(ms: number) {
+    const act = confirmAct;
+    clearTimeout(confirmTimer);
+    confirmTimer = setTimeout(() => { if (confirmAct === act) confirmAct = null; }, ms);
+  }
+  /** The end of the session waits for a save, for a minute at most. */
+  function stillSaving(names: string[]) {
+    if (!confirmAct?.busy) return;
+    confirmAct.saving = names;
+    saveFocus = 0; // the one that loses nothing: who waits presses ✕ again
+    closeConfirmIn(75_000);
+  }
+  function saveActivate() {
+    if (!confirmAct || saveFocus === 0) return;
+    confirmAct.saving = confirmAct.open = undefined;
+    api.stopWaiting().catch(() => {});
+    closeConfirmIn(20_000);
   }
   function cancelConfirm() {
     if (!confirmAct?.busy) confirmAct = null;
@@ -1287,6 +1308,22 @@
       key: (e) => { if (e.key === "Enter") playNext(); else if (e.key === "Escape") nextUp = null; },
       pad: (c) => { if (c === "South") playNext(); else if (c === "East") nextUp = null; },
       allowHelp: true,
+    },
+    {
+      // The session ends, and something is still saving
+      open: () => !!confirmAct?.saving,
+      key: (e) => {
+        if (e.key === "ArrowLeft" || e.key === "ArrowUp") saveFocus = 0;
+        else if (e.key === "ArrowRight" || e.key === "ArrowDown") saveFocus = 1;
+        else if (e.key === "Enter") saveActivate();
+      },
+      pad: (c) => {
+        if (c === "DPadLeft" || c === "DPadUp") saveFocus = 0;
+        else if (c === "DPadRight" || c === "DPadDown") saveFocus = 1;
+        else if (c === "South") saveActivate();
+      },
+      stickX: (d) => (saveFocus = d > 0 ? 1 : 0),
+      stickY: (d) => (saveFocus = d > 0 ? 1 : 0),
     },
     {
       // Power confirm dialog
@@ -1627,6 +1664,7 @@
         else if (target === "unchanged") reportError("Couldn't switch app", "No supported app could be brought to the foreground.");
       }).catch((e) => reportError("Couldn't switch app", e));
     }));
+    off.push(api.onStillSaving((e) => stillSaving(e.payload)));
     off.push(api.onGuideHold(() => { if (overviewCovered()) deckOpen = false; openDeck(); }));
     // The on-screen keyboard over an app: only its pictures come from here (keyboard.rs).
     off.push(api.onKeyboardDraw((e) => {
@@ -2057,7 +2095,14 @@
     <Modal labelledby="dlg-confirm" backdropLabel="Cancel" showClose={false} onclose={cancelConfirm}>
       {#if confirmAct.busy}
       <h2 id="dlg-confirm">{confirmAct.label}</h2>
-      <p class="wlead" role="status">{#if inSession && confirmAct.open?.length}Closing <b>{confirmAct.open.join(", ")}</b> first…{:else}One moment…{/if}</p>
+      <p class="wlead" role="status">{#if confirmAct.saving}Still saving: <b>{confirmAct.saving.join(", ") || "a game"}</b>. OmniDeck waits for up to a minute. If you don't wait, the save may be lost.{:else if inSession && confirmAct.open?.length}Closing <b>{confirmAct.open.join(", ")}</b> first…{:else}One moment…{/if}</p>
+      {#if confirmAct.saving}
+        <div class="confirm-btns">
+          <button class="cbtn" class:padfocus={saveFocus === 0} onmousemove={(e) => { if (pointerMoved(e)) saveFocus = 0; }}>Keep waiting</button>
+          <button class="cbtn danger" class:padfocus={saveFocus === 1} onmousemove={(e) => { if (pointerMoved(e)) saveFocus = 1; }} onclick={() => { saveFocus = 1; saveActivate(); }}>Don't wait</button>
+        </div>
+        <p class="phint">←→ select · Enter/{pad.hints.south} choose</p>
+      {/if}
       {:else}
       <h2 id="dlg-confirm">{confirmAct.label}?</h2>
       <p class="wlead">

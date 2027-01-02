@@ -5,7 +5,7 @@ use crate::{apps, capability, config, icons, library, mpris, steamgriddb, watchd
 
 /// System power actions (logind handles auth for the active local session, no sudo needed).
 #[tauri::command]
-pub async fn power_action(action: String) -> Result<(), String> {
+pub async fn power_action(app: tauri::AppHandle, action: String) -> Result<(), String> {
     let verb = match action.as_str() {
         "suspend" => "suspend",
         "reboot" => "reboot",
@@ -17,7 +17,7 @@ pub async fn power_action(action: String) -> Result<(), String> {
     // toasts it) instead of resolving Ok the instant fork+exec succeeds. Started from a text
     // console it would ask for a password there, behind the picture, and wait for good.
     if verb != "suspend" && logind_allows(verb).await {
-        blocking(watchdog::close_everything).await?;
+        close_everything(app).await?;
     }
     let status = blocking(move || {
         std::process::Command::new("systemctl").args(["--no-ask-password", verb]).status()
@@ -32,6 +32,18 @@ pub async fn power_action(action: String) -> Result<(), String> {
         "`systemctl {verb}` was denied (exit {code}). In a display-manager session this is \
          usually polkit: the session may not be an active local seat."
     ))
+}
+
+/// Close what is open before the session ends. The page hears what still saves when that takes longer.
+async fn close_everything(app: tauri::AppHandle) -> Result<(), String> {
+    blocking(move || watchdog::close_everything(|names| { let _ = tauri::Emitter::emit(&app, "still-saving", names); })).await
+}
+
+/// "Don't wait" on that message: the session ends now, and a save that is not finished is lost.
+#[tauri::command]
+pub fn stop_waiting() {
+    tracing::info!("the session ends without waiting for a save");
+    watchdog::stop_waiting();
 }
 
 /// Would `systemctl reboot` / `systemctl poweroff` go through? If not, or if logind does not
@@ -1148,7 +1160,7 @@ pub async fn media_control(action: String, bus: Option<String>) -> Result<(), St
 /// session and returns to the display manager. What is open is closed first.
 #[tauri::command]
 pub async fn quit(app: tauri::AppHandle) {
-    let _ = blocking(watchdog::close_everything).await;
+    let _ = close_everything(app.clone()).await;
     app.exit(0);
 }
 
