@@ -626,6 +626,9 @@ All notable changes to OmniDeck are documented here. Format follows
   library opened again, a list read while a film was being marked watched no longer brings back
   its old resume point, folders show all their items (they stopped at 500), and a pinned Media
   Library tile shows on Home.
+- **Two controllers that wake up or go to sleep together both work afterwards.** The library that reads them
+  noticed only one of them, and from then on every change one too late: a controller that came back did nothing
+  until another one came or went. The same when Steam added or removed its virtual ones at once.
 - **Exit asks first**: the power menu opens on "Exit OmniDeck" / "Log out", so a double tap on
   Power ended the session. It now has the same confirm step as Restart and Shut down.
 - **Adaptive sync comes back on in games**: with a game in front, gamescope 3.17 rewrites its focus
