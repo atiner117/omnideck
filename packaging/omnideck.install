@@ -15,11 +15,19 @@ MSG
 
 # The files install-session.sh made. They belong to no package.
 _session_files() {
-  local f
+  local f d entry=/usr/local/share/wayland-sessions/omnideck.desktop
   for f in /usr/local/bin/omnideck-session /usr/local/bin/omnideck-session-child \
     /usr/local/share/wayland-sessions/omnideck.desktop /usr/share/wayland-sessions/omnideck.desktop; do
     if [ -e "$f" ] || [ -L "$f" ]; then printf ' %s' "$f"; fi
   done
+  # And the link for an SDDM that is set to look only in folders of its own.
+  sed -n 's/^[[:space:]]*SessionDir[[:space:]]*=//p' /etc/sddm.conf /etc/sddm.conf.d/* \
+    /usr/lib/sddm/sddm.conf.d/* 2>/dev/null | tr , '\n' | sed 's/^[[:space:]]*//; s/[/[:space:]]*$//' | sort -u |
+    while IFS= read -r d; do
+      if [ "$d" != /usr/share/wayland-sessions ] && [ "$(readlink "$d/omnideck.desktop")" = "$entry" ]; then
+        printf ' %s' "$d/omnideck.desktop"
+      fi
+    done
 }
 
 # A login session made before the package (from a build in a checkout) keeps starting that

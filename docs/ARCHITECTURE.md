@@ -65,12 +65,12 @@ settings, app tiles, favorites, recents, the media-server pairing. Three invaria
 
 - **Gamepad** (gamepad.rs): gilrs reads evdev on a dedicated thread (gilrs is `!Send`) and
   forwards coalesced, typed events to the webview. The Guide button is handled *in the
-  thread* (tap = deck switcher, hold = close current app) because evdev keeps working while
-  a launched app owns window focus.
+  thread* (tap = Home or back to the last app, hold = the overview of running apps; neither
+  closes anything) because evdev keeps working while a launched app owns window focus.
 - **Keyboard** in OmniDeck: ordinary DOM events, routed by the page's unified input router
   in `+page.svelte`.
-- **Escape hatches while an app is focused**: hotkey.rs grabs Ctrl+Alt+Home/End on the X
-  root window (grabs resolve before focus delivery), and navpad.rs bridges the pad into a
+- **Escape hatches while an app is focused**: hotkey.rs grabs Ctrl+Alt+Home, Insert and
+  End (switch, overview, close all) on the X root window (grabs resolve before focus delivery), and navpad.rs bridges the pad into a
   virtual uinput keyboard/mouse so the controller drives the *launched* app. keyboard.rs is
   the on-screen keyboard over that app: a gamescope overlay window that never has the focus,
   with pictures the page draws and text typed through XTEST.
@@ -93,7 +93,8 @@ for the deck switcher. Which app a window belongs to is the X server's answer (X
 process ancestry, not the window's own `_NET_WM_PID`: that one is wrong for an app in a
 container and missing for some. An app counts as running while its group has a window, even
 if the process OmniDeck started has ended. A Steam game is found by Steam's launch wrapper
-(`reaper SteamLaunch AppId=N`) and only ever covered, never hidden or paused. Browser tiles go through a `BROWSER`
+(`reaper SteamLaunch AppId=N`) and is covered, never hidden: Home comes in front of it, and a
+second later pause.rs stops it, like any other game. Browser tiles go through a `BROWSER`
 token that resolves to the host browser in PWA mode; only http(s) URLs may follow it
 (flag-injection guard). Helper shell-outs on paths that must not hang (the deck-flow
 freeze policy's `pactl`, the first-play mpv capability probe) go through proc.rs, which
@@ -102,7 +103,8 @@ that can wait forever.
 
 ## Media stack
 
-- mpris.rs: one session-bus watcher pushes Now Playing changes as events — no polling.
+- mpris.rs: one session-bus watcher pushes Now Playing changes as events. Only whether a
+  player that plays has been frozen is looked up, every 2 s.
 - media_server.rs: Jellyfin browse/play (config or an adopted jellyfin-mpv-shim pairing);
   stream URLs are built server-side from item ids, never from frontend input.
 - media_profiles.rs: renders an embedded, display-aware mpv profile set (VapourSynth
@@ -130,8 +132,10 @@ Panics land there too. The CLI (cli.rs) is the headless debug surface; run
 `cargo test` covers the pure logic (config normalization, URL/arg guards, profile
 policy) and doubles as the bindings generator/drift check. On the frontend,
 `bun run check` + `bun run build` gate types and the build, and `bun run test` (vitest)
-unit-tests the pure logic modules (nav.ts, osk.ts, launchId.ts). A few tests marked
-`#[ignore]` need real hardware (an X server, a controller) and are run manually against
-the target box.
+unit-tests the logic modules (every `src/lib/**/*.test.ts`). `bunx playwright test` runs the
+real page in Chromium and WebKit against a mocked IPC layer (`e2e/`, the `e2e` job in CI).
+The scripts `packaging/test-install-session.sh` and `packaging/test-session-thaw.sh` cover the
+session files. `hotkey.rs`'s test marked `#[ignore]` needs an X server and `xdotool` and is run
+by hand.
 
 [ts-rs]: https://github.com/Aleph-Alpha/ts-rs
