@@ -301,7 +301,7 @@ fn end_repeat_card(app: tauri::AppHandle, id: Option<String>) {
     let Some(id) = id else { return };
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(500));
-        let _ = tauri::Emitter::emit(&app, "app-exited", id);
+        watchdog::tell_exited(&app, &id);
     });
 }
 
@@ -326,7 +326,7 @@ fn launch_game_now(app: tauri::AppHandle, appid: String, name: Option<String>, i
     let mut steam = std::process::Command::new("steam");
     steam.arg(format!("steam://rungameid/{appid}"));
     crate::proc::spawn_and_forget(steam).map_err(|e| spawn_error("steam", &e))?;
-    let _ = app.emit("app-launched", label.clone());
+    watchdog::tell_launched(&app, id.as_deref(), &label);
     watchdog::watch_steam_game(app, appid, label, id, guard);
     Ok(())
 }
@@ -686,6 +686,12 @@ pub async fn deck_list() -> Result<Vec<watchdog::LiveApp>, String> {
     blocking(crate::switcher::recent_apps).await
 }
 
+/// What has a card on Home, for a page that is loaded again.
+#[tauri::command]
+pub fn open_cards() -> Vec<watchdog::LiveApp> {
+    watchdog::cards()
+}
+
 /// Choose Home instead of cancelling the overview back to the foreground app.
 #[tauri::command]
 pub fn deck_home() {
@@ -1040,7 +1046,7 @@ fn spawn_new(
     watchdog::watch_child(app, child, exec, name, id, imported, game, None);
     if let Some((app, id, exec)) = followed {
         crate::switcher::follow_web_tile(id.clone(), group, exec, move || {
-            if let Some(id) = id { let _ = tauri::Emitter::emit(&app, "app-exited", id); }
+            if let Some(id) = id { watchdog::tell_exited(&app, &id); }
         });
     }
     Ok(group)

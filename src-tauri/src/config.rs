@@ -204,10 +204,13 @@ impl Settings {
     /// to a safe default (the colors flow straight into CSS on `<main>`; `search_provider` into a
     /// browser launch — also defended at the use-site, this is belt-and-suspenders).
     fn normalize(&mut self) {
-        self.ui_scale_custom = self.ui_scale_custom.clamp(0.8, 3.5);
-        self.bg_blur = self.bg_blur.clamp(0.0, 24.0);
-        self.bg_brightness = self.bg_brightness.clamp(0.3, 1.0);
-        self.sound_volume = self.sound_volume.clamp(0.0, 1.0);
+        let usual = Settings::default();
+        // `nan` is a number in TOML, and `clamp` lets it through.
+        let within = |v: &mut f64, lo, hi, usual| *v = if v.is_nan() { usual } else { v.clamp(lo, hi) };
+        within(&mut self.ui_scale_custom, 0.8, 3.5, usual.ui_scale_custom);
+        within(&mut self.bg_blur, 0.0, 24.0, usual.bg_blur);
+        within(&mut self.bg_brightness, 0.3, 1.0, usual.bg_brightness);
+        within(&mut self.sound_volume, 0.0, 1.0, usual.sound_volume);
         self.grid_columns = self.grid_columns.clamp(1, 12);
         self.dashboard_recents = self.dashboard_recents.min(50);
 
@@ -255,8 +258,8 @@ impl Settings {
         if !matches!(self.live_wallpaper.as_str(), "off" | "waves" | "waves-plain") {
             self.live_wallpaper = "waves".into();
         }
-        self.ambient_volume = self.ambient_volume.clamp(0.0, 1.0);
-        self.overscan_pct = self.overscan_pct.clamp(0.0, 10.0);
+        within(&mut self.ambient_volume, 0.0, 1.0, usual.ambient_volume);
+        within(&mut self.overscan_pct, 0.0, 10.0, usual.overscan_pct);
     }
 }
 
@@ -899,6 +902,27 @@ fn keep_credentials(cfg: &mut Config, current: Config) {
     keep(&mut cfg.settings.pin_hash, current.settings.pin_hash);
 }
 
+/// The credentials in the text of a config.toml that does not parse: OmniDeck writes each on a line of
+/// its own.
+fn credentials_in(text: &str) -> Config {
+    let (mut cfg, mut section) = (Config::default(), "");
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') { section = line.split('#').next().unwrap_or(line).trim_end(); }
+        let Ok(line) = line.parse::<toml::Table>() else { continue };
+        for (key, value) in line.iter().filter_map(|(k, v)| Some((k.as_str(), v.as_str()?))) {
+            let to = match (section, key) {
+                ("[settings]", "steamgriddb_key") => &mut cfg.settings.steamgriddb_key,
+                ("[settings]", "pin_hash") => &mut cfg.settings.pin_hash,
+                ("[media_server]", "token") => &mut cfg.media_server.token,
+                ("[remote]", "token") => &mut cfg.remote.token,
+                _ => continue,
+            };
+            *to = value.to_string();
+        }
+    }
+    cfg
+}
+
 /// Read `src` as UTF-8 **without following a final symlink** (`O_NOFOLLOW`), and only if it
 /// is a regular file. This is the read half of the backup-IPC symlink policy: the pathname
 /// gate in `commands::valid_backup_path` can only judge the spelling of a path, so a visible
@@ -983,12 +1007,10 @@ pub fn restore_from(src: &std::path::Path) -> Result<Config, String> {
     let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
     // Keep current credentials when the backup carries none (sanitized backups blank them).
-    let current = load_or_create();
-    if current.config_error.is_none() {
-        keep_credentials(&mut cfg, current);
-    }
-
     let path = config_path().ok_or("no config path")?;
+    let (current, text) = load_from(&path);
+    keep_credentials(&mut cfg, if current.config_error.is_none() { current } else { credentials_in(&text) });
+
     let out = toml::to_string_pretty(&cfg).map_err(|e| e.to_string())?;
     // Atomic replace: a crash mid-restore must not leave a truncated config.toml that the
     // load path then refuses to overwrite (the exact clobber-protection deadlock). Private,
@@ -1430,6 +1452,28 @@ args = ["--verbose"]
         assert_eq!(back.settings.grid_columns, 8);
         assert_eq!(back.favorites, vec!["steam:123".to_string()]);
         assert_eq!(back.recent_apps, vec!["app:firefox".to_string()]);
+    }
+
+    /// `nan` is a number in TOML, and no limit holds it: the page got a scale that is no length.
+    #[test]
+    fn what_is_no_number_is_the_default() {
+        let cfg = parse_backup("[settings]\nui_scale_custom = nan\nbg_blur = nan\nbg_brightness = -nan\nsound_volume = nan\nambient_volume = nan\noverscan_pct = nan\n").unwrap();
+        let (is, want) = (cfg.settings, Settings::default());
+        let all = |s: &Settings| [s.ui_scale_custom, s.bg_blur, s.bg_brightness, s.sound_volume, s.ambient_volume, s.overscan_pct];
+        assert_eq!(all(&is), all(&want));
+    }
+
+    /// A backup is what repairs a broken file, and that one still has the pairings and the PIN in it.
+    #[test]
+    fn restoring_over_a_broken_file_keeps_its_credentials() {
+        let good = "[settings]\nsteamgriddb_key = \"k1\"\npin_hash = \"$argon2id$v=19$a,b\"\n[media_server]\ntoken = 't2'\n[remote]\nenabled = true\ntoken = \"t3\" # phone\n[launch_overrides.x.env]\ntoken = \"no\"\n";
+        for broken in [format!("{good}[screensaver]\nidle_dim_secs = \"soon\"\n"), format!("{good}[settings]\n"), format!("grid = = 6\n{good}"),
+            format!("grid = = 6\n{}", good.replace("]\n", "] # mine\n"))] {
+            assert!(toml::from_str::<Config>(&broken).is_err(), "{broken}");
+            let mut cfg = Config::default();
+            super::keep_credentials(&mut cfg, super::credentials_in(&broken));
+            assert_eq!([cfg.settings.steamgriddb_key, cfg.settings.pin_hash, cfg.media_server.token, cfg.remote.token], ["k1", "$argon2id$v=19$a,b", "t2", "t3"]);
+        }
     }
 
     #[test]

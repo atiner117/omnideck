@@ -135,26 +135,47 @@ pub(crate) fn read_rows(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<Row
 /// Copy `src` (and its `-wal`/`-journal` sibling, if any) into a fresh private temp file. With
 /// the journal next to it SQLite can roll the copy back to its last committed state.
 /// `create_new` refuses to follow a planted symlink or reuse an existing file in the shared
-/// temp dir; 0600 keeps the copy private. The caller deletes it.
+/// temp dir; 0600 keeps the copy private. The caller deletes it; one that failed (temp dir full) is
+/// deleted here, or every look at the library would leave a piece and fill the rest.
 fn private_copy(src: &Path) -> std::io::Result<PathBuf> {
-    use std::os::unix::fs::OpenOptionsExt as _;
+    copy_into(src, &std::env::temp_dir())
+}
+
+fn copy_into(src: &Path, temp: &Path) -> std::io::Result<PathBuf> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let dst = std::env::temp_dir().join(format!("omnideck-lutris-{}-{stamp}.db", std::process::id()));
-    let copy = |from: &Path, to: &Path| -> std::io::Result<()> {
+    let dst = temp.join(format!("omnideck-lutris-{}-{stamp}.db", std::process::id()));
+    copy_as(src, &dst).map(|()| dst)
+}
+
+fn copy_as(src: &Path, dst: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let mut made = Vec::new(); // only these are ours to delete
+    let mut copy = |from: &Path, to: &Path| -> std::io::Result<()> {
         let mut out = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(to)?;
+        made.push(to.to_path_buf());
         std::io::copy(&mut std::fs::File::open(from)?, &mut out).map(|_| ())
     };
-    copy(src, &dst)?;
-    for ext in ["-wal", "-journal"] {
-        let side = PathBuf::from(format!("{}{ext}", src.display()));
-        if side.is_file() {
-            let _ = copy(&side, Path::new(&format!("{}{ext}", dst.display())));
+    let mut all = || -> std::io::Result<()> {
+        copy(src, dst)?;
+        for ext in ["-wal", "-journal"] {
+            let side = PathBuf::from(format!("{}{ext}", src.display()));
+            if side.is_file() {
+                match copy(&side, Path::new(&format!("{}{ext}", dst.display()))) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                    _ => {} // copied, or Lutris was done with it meanwhile
+                }
+            }
         }
+        Ok(())
+    };
+    let done = all();
+    if done.is_err() {
+        made.iter().for_each(|f| drop(std::fs::remove_file(f)));
     }
-    Ok(dst)
+    done
 }
 
 /// What changes when Lutris writes: size and mtime of the database, its journal and its WAL.
@@ -327,6 +348,55 @@ mod tests {
             .flatten()
             .any(|e| e.file_name().to_string_lossy().starts_with(&format!("omnideck-lutris-{}-", std::process::id())));
         assert!(!leftover, "temp copy of pga.db must be removed");
+    }
+
+    /// The temp dir was full: each look at the library left five pieces of a copy there.
+    #[test]
+    fn a_copy_that_fails_leaves_nothing_behind() {
+        let dir = std::env::temp_dir().join(format!("omnideck-pga-nocopy-{}", std::process::id()));
+        let (db, temp) = (dir.join("pga.db"), dir.join("temp"));
+        std::fs::create_dir_all(&temp).unwrap();
+        let left = || std::fs::read_dir(&temp).unwrap().count();
+        std::fs::create_dir_all(&db).unwrap(); // a folder opens, but reading it fails: after the copy was made
+        assert!(copy_into(&db, &temp).is_err());
+        assert_eq!(left(), 0);
+        // A journal that cannot be copied: without it the copy may hold half a change.
+        std::fs::remove_dir(&db).unwrap();
+        std::fs::write(&db, "data").unwrap();
+        let journal = dir.join("pga.db-journal");
+        std::fs::write(&journal, "data").unwrap();
+        std::fs::set_permissions(&journal, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
+        if std::fs::File::open(&journal).is_err() { // root may read everything
+            assert!(copy_into(&db, &temp).is_err());
+            assert_eq!(left(), 0);
+        }
+        std::fs::remove_file(&journal).unwrap();
+        assert!(copy_into(&db, &temp).is_ok());
+        assert_eq!(left(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two looks at the library in the same instant get the same name. The one that comes second fails,
+    /// and it took the other's copy with it.
+    #[test]
+    fn a_copy_that_fails_leaves_what_others_made() {
+        let dir = std::env::temp_dir().join(format!("omnideck-pga-others-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (db, dst) = (dir.join("pga.db"), dir.join("copy.db"));
+        let side = |p: &Path, ext: &str| PathBuf::from(format!("{}{ext}", p.display()));
+        for ext in ["", "-wal", "-journal"] {
+            std::fs::write(side(&db, ext), "mine").unwrap();
+            std::fs::write(side(&dst, ext), "theirs").unwrap();
+        }
+        let theirs = |ext: &str| std::fs::read_to_string(side(&dst, ext)).is_ok_and(|t| t == "theirs");
+        assert_eq!(copy_as(&db, &dst).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(theirs("") && theirs("-wal") && theirs("-journal"));
+        // Only the journal is somebody else's: what this one made goes, that stays.
+        std::fs::remove_file(&dst).unwrap();
+        std::fs::remove_file(side(&dst, "-wal")).unwrap();
+        assert!(copy_as(&db, &dst).is_err());
+        assert!(!dst.exists() && !side(&dst, "-wal").exists() && theirs("-journal"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Before 0.5.17: a `hidden` column and no `.hidden` category.

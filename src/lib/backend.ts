@@ -51,14 +51,16 @@ export const launchGame = (appid: string, name: string, id?: string) =>
 /** Launch an imported (non-Steam) game by its tile id; the backend resolves the argv itself. */
 export const launchLibraryGame = (gameId: string, name: string, launchId?: string) =>
   invoke<void>("launch_library_game", { id: gameId, name, launchId });
-// After any save still under way: the backend reads the tile's enhancement from the file.
+// After a change of a tile's enhancement: the backend reads that from the file. No other save, or an app
+// waits for the disk: each start saves "last used", and while Steam downloads that can take many seconds.
 export const launchCommand = (exec: string[], name: string, id?: string) =>
-  lastSave.then(() => invoke<void>("launch_command", { exec, name, id }));
+  lastEnhancement.then(() => invoke<void>("launch_command", { exec, name, id }));
 // ---- saving to config.toml ----
 // Each call says what CHANGED, never "here is my copy": the user may have edited the file since
 // we read it. One at a time, because the backend may run two commands in either order, and
 // "star" then "unstar" must not end up starred.
 let lastSave: Promise<unknown> = Promise.resolve();
+let lastEnhancement: Promise<unknown> = Promise.resolve();
 function save<T>(command: string, args: Record<string, unknown>): Promise<T> {
   const saved = lastSave.then(() => invoke<T>(command, args));
   lastSave = saved.catch(() => {});
@@ -72,7 +74,11 @@ export const saveAppearance = (appearance: Appearance) => save<void>("save_appea
 export const addApp = (app: App) => save<App[]>("add_app", { app });
 export const removeApp = (id: string) => save<App[]>("remove_app", { id });
 /** Set a web tile's streaming enhancement; resolves to the tiles now in the file. */
-export const setEnhancement = (id: string, mode: Enhancement) => save<App[]>("set_enhancement", { id, mode });
+export const setEnhancement = (id: string, mode: Enhancement) => {
+  const saved = save<App[]>("set_enhancement", { id, mode });
+  lastEnhancement = saved.catch(() => {});
+  return saved;
+};
 /** Why a tile set to `mode` would open without enhancement on this machine, or null. */
 export const enhancementBlocker = (mode: Enhancement) => invoke<string | null>("enhancement_blocker", { mode });
 export const setFavorite = (id: string, on: boolean) => save<void>("set_favorite", { id, on });
@@ -108,6 +114,8 @@ export const checkUpdate = (force = false) => invoke<UpdateInfo>("check_update",
 export const deckOpen = () => invoke<LiveApp[]>("deck_open");
 /** Re-fetch the live-app cards without changing window state. */
 export const deckList = () => invoke<LiveApp[]>("deck_list");
+/** What has a card on Home: started and not over, also a game that still loads. For a page that is loaded again. */
+export const openCards = () => invoke<LiveApp[]>("open_cards");
 /** What a card stands for: an app, or one window of a browser that several web tiles share. */
 export const cardKey = (a: LiveApp) => `${a.group}:${a.window ?? ""}`;
 /** Bring a card's app to the front. */
@@ -161,6 +169,8 @@ export const onAppExited = (cb: EventCallback<string>): Promise<UnlistenFn> => l
 export const onStartFailed = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("start-failed", cb);
 /** A film the player could not open; the payload is its name. */
 export const onPlayFailed = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("play-failed", cb);
+/** A Steam game that comes up long after its launch was given up: an update came first. */
+export const onAppCameLate = (cb: EventCallback<LiveApp>): Promise<UnlistenFn> => listen<LiveApp>("app-came-late", cb);
 /** Something about a launch the user should know (an enhanced tile that opened normally). */
 export const onLaunchNote = (cb: EventCallback<string>): Promise<UnlistenFn> => listen<string>("launch-note", cb);
 export const onGamepad = (cb: EventCallback<GamepadEvent>): Promise<UnlistenFn> =>

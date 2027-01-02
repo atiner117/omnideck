@@ -58,6 +58,41 @@ pub struct LiveApp {
 /// Steam games use a separate path (gamescope refocuses us when the game exits).
 static LIVE_GROUPS: Mutex<Vec<LiveApp>> = Mutex::new(Vec::new());
 
+/// What the page shows a card for on Home: launch id and name, from the start to the exit that it is
+/// told. More than `LIVE_GROUPS`: also a Steam game that still loads, and one that an open Lutris runs.
+static CARDS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// A launch begins (or came late after all): tell the page.
+pub(crate) fn tell_launched(app: &tauri::AppHandle, id: Option<&str>, name: &str) {
+    if let Some(id) = id { note_card(id, name); }
+    let _ = app.emit("app-launched", name);
+}
+
+fn note_card(id: &str, name: &str) {
+    let mut cards = crate::sync::lock_or_recover(&CARDS, "watchdog.CARDS");
+    cards.retain(|(i, _)| i != id);
+    cards.push((id.to_string(), name.to_string()));
+}
+
+/// Launch `id` is over: its card goes.
+pub(crate) fn tell_exited(app: &tauri::AppHandle, id: &str) {
+    crate::sync::lock_or_recover(&CARDS, "watchdog.CARDS").retain(|(i, _)| i != id);
+    let _ = app.emit("app-exited", id);
+}
+
+/// The cards, newest first, for a page that is loaded again: its process had died, and what is open
+/// goes on meanwhile.
+pub fn cards() -> Vec<LiveApp> {
+    crate::sync::lock_or_recover(&CARDS, "watchdog.CARDS").iter().rev().map(|(id, name)| card(id, name)).collect()
+}
+
+fn card(id: &str, name: &str) -> LiveApp {
+    LiveApp {
+        group: 0, name: name.to_string(), id: Some(id.to_string()), starttime: 0, game: false, exec: Vec::new(),
+        survivors: Vec::new(), closing: false, had_window: false, window: None,
+    }
+}
+
 /// Process-group ids of the launched apps still alive (switcher window-ownership matching).
 pub fn live_groups() -> Vec<u32> {
     crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS")
@@ -624,9 +659,11 @@ pub fn watch_child(
     });
     // The frontend correlates Now Playing entries by this launch id (the tile id), falling back
     // to the name for any legacy caller, so two same-named launchables don't clobber on exit.
+    let card_id = id.clone();
     let exit_key = id.unwrap_or_else(|| name.clone());
     let shown_name = name.clone();
-    let _ = app.emit("app-launched", name);
+    if let Some(imported) = &imported { note_imported(&imported.marker, &exit_key); }
+    tell_launched(&app, card_id.as_deref(), &name);
     std::thread::spawn(move || {
         // Windows only tell us something where OmniDeck manages them.
         let watch_windows = crate::switcher::session_ok();
@@ -640,7 +677,7 @@ pub fn watch_child(
             crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS").retain(|a| a.group != pid);
             crate::switcher::forget_recent(pid);
             if !rescue() {
-                let _ = app.emit("app-exited", exit_key);
+                tell_exited(&app, &exit_key);
             }
             return;
         }
@@ -666,7 +703,7 @@ pub fn watch_child(
         // An open launcher took the game over: then the game counts, not how the messenger ended.
         // It can end with an error although the game comes.
         let handed_over = game.as_ref().is_some_and(|g| g.handed_over);
-        let there = game.is_none_or(|g| if g.handed_over { follow_handoff(&g.marker, &exit_key) } else { !unseen });
+        let there = game.as_ref().is_none_or(|g| if g.handed_over { follow_handoff(&g.marker, &exit_key) } else { !unseen });
         if let Some(status) = status.filter(|&s| !handed_over && !media && unseen && !closed_by_us && !copy_open && failed(s)) {
             tracing::warn!("watchdog: '{shown_name}' ended right after its start ({status})");
             let _ = app.emit("start-failed", format!("{shown_name} stopped right after its start"));
@@ -678,7 +715,15 @@ pub fn watch_child(
         }
         // A web tile that a running browser opened: its window is what ends it.
         if crate::switcher::web_tile_followed(&exit_key) { return; }
-        let _ = app.emit("app-exited", exit_key);
+        tell_exited(&app, &exit_key);
+        // An open launcher can need longer than that: an update first, or a slow disk. Its game then
+        // had no card, was not paused behind Home, and closing everything left it running.
+        let Some(late) = game.filter(|g| g.handed_over && !there && !closed_by_us) else { return };
+        if !handed_game_comes(&late.marker, &exit_key, LATE, std::time::Duration::from_secs(3)) { return; }
+        note_card(&exit_key, &shown_name);
+        let _ = app.emit("app-came-late", card(&exit_key, &shown_name));
+        follow_marked(&late.marker, &exit_key);
+        tell_exited(&app, &exit_key);
     });
 }
 
@@ -767,11 +812,20 @@ pub(crate) fn needs_mouse(pid: u32) -> bool {
 }
 
 fn cmdline_needs_mouse(cmdline: &[u8]) -> bool {
+    let web = |arg: &[u8]| arg.strip_prefix(b"--app=").unwrap_or(arg).starts_with(b"http");
+    is_launcher_cmdline(cmdline) || crate::proc::cmdline_args(cmdline).any(web)
+}
+
+/// Is that Lutris or Heroic itself? Not a film or a page, which have a web address in their command.
+pub(crate) fn is_launcher(pid: u32) -> bool {
+    std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|c| is_launcher_cmdline(&c))
+}
+
+fn is_launcher_cmdline(cmdline: &[u8]) -> bool {
     static LAUNCHERS: std::sync::LazyLock<GameMarker> = std::sync::LazyLock::new(|| {
         GameMarker::new(&["lutris", "heroic", "heroic-games-launcher/app.asar"], Vec::new())
     });
-    let web = |arg: &[u8]| arg.strip_prefix(b"--app=").unwrap_or(arg).starts_with(b"http");
-    LAUNCHERS.is_launcher_cmdline(cmdline) || crate::proc::cmdline_args(cmdline).any(web)
+    LAUNCHERS.is_launcher_cmdline(cmdline)
 }
 
 /// A launcher child that exits sooner than this after spawn may have handed its game off.
@@ -892,14 +946,38 @@ static HANDOFF: Mutex<Vec<(String, GameMarker)>> = Mutex::new(Vec::new());
 /// once the game is gone (true) or never showed up (false); the caller emits `app-exited` either
 /// way.
 fn follow_handoff(marker: &GameMarker, key: &str) -> bool {
-    let deadline = std::time::Instant::now() + HANDOFF_APPEAR;
-    while marker_processes(marker).is_empty() {
-        if std::time::Instant::now() >= deadline {
-            tracing::warn!("watchdog: '{key}' handed off but its game never appeared");
-            return false;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(500));
+    if !handed_game_comes(marker, key, HANDOFF_APPEAR, std::time::Duration::from_millis(500)) {
+        tracing::warn!("watchdog: '{key}' handed off but its game never appeared");
+        return false;
     }
+    follow_marked(marker, key);
+    true
+}
+
+/// The launch id of the last launch of each game that a launcher starts.
+static LAST_IMPORTED: Mutex<Vec<(GameMarker, String)>> = Mutex::new(Vec::new());
+
+fn note_imported(marker: &GameMarker, key: &str) {
+    let mut last = crate::sync::lock_or_recover(&LAST_IMPORTED, "watchdog.LAST_IMPORTED");
+    last.retain(|(m, _)| m != marker);
+    last.push((marker.clone(), key.to_string()));
+}
+
+/// Wait for the game that a running launcher was asked for. False if it does not come in time, or
+/// was started again meanwhile: then that launch follows it.
+fn handed_game_comes(marker: &GameMarker, key: &str, within: std::time::Duration, tick: std::time::Duration) -> bool {
+    let start = std::time::Instant::now();
+    loop {
+        let newer = crate::sync::lock_or_recover(&LAST_IMPORTED, "watchdog.LAST_IMPORTED").iter().any(|(m, last)| m == marker && last != key);
+        if newer { return false; }
+        if !marker_processes(marker).is_empty() { return true; }
+        if start.elapsed() >= within { return false; }
+        std::thread::sleep(tick);
+    }
+}
+
+/// Follow a handed-off game that is there until it has ended.
+fn follow_marked(marker: &GameMarker, key: &str) {
     tracing::info!("watchdog: '{key}' was handed to a running launcher — following it by env marker");
     crate::sync::lock_or_recover(&HANDOFF, "watchdog.HANDOFF").push((key.to_string(), marker.clone()));
     // Same tolerance as the Steam watcher: one empty scan is not an exit, three in a row is.
@@ -911,7 +989,6 @@ fn follow_handoff(marker: &GameMarker, key: &str) -> bool {
     crate::sync::lock_or_recover(&HANDOFF, "watchdog.HANDOFF").retain(|(k, _)| k != key);
     tracing::info!("watchdog: handed-off '{key}' exited");
     crate::switcher::pause_hidden_games();
-    true
 }
 
 /// Close every handed-off game being followed. It is asked first (`end_after_grace`), then every
@@ -1294,6 +1371,22 @@ fn without_wrapper(tree: Vec<(u32, u64)>, wrapper: impl Fn(u32) -> bool, windowl
     if windowless || rest.is_empty() { (tree, None) } else { (rest, kept.last().copied()) }
 }
 
+/// How long a game that did not start in time may still come.
+const LATE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+/// Steam can need far longer than we wait for a game: an update first, or its shaders on a slow
+/// machine. The game then came up with no card, and closing everything left it running. None if it
+/// does not come, or its tile was pressed again: then that launch has it.
+fn came_late(appid: &str, name: &str, id: Option<&str>, within: std::time::Duration, tick: std::time::Duration) -> Option<SteamWatchGuard> {
+    let start = std::time::Instant::now();
+    while start.elapsed() < within {
+        std::thread::sleep(tick);
+        if STEAM_WATCHED.lock().unwrap_or_else(|e| e.into_inner()).contains_key(appid) { return None; }
+        if steam_app_process_running(appid) { return SteamWatchGuard::claim(appid, name, id); }
+    }
+    None
+}
+
 /// Exit watchdog for a Steam launch (M2): the `steam://` URI returns immediately, so we
 /// poll for the game's `reaper SteamLaunch AppId=` process (registry.vdf's "Running" flag
 /// as a fallback for older clients) — wait for it to appear (cold start can be slow), then
@@ -1312,9 +1405,10 @@ fn without_wrapper(tree: Vec<(u32, u64)>, wrapper: impl Fn(u32) -> bool, windowl
 /// `steam://rungameid` only makes Steam pop "already running" and re-raise the game
 /// mid-load, which wedged KH3 on a black frame on the couch box, 2026-09-13).
 pub fn watch_steam_game(app: tauri::AppHandle, appid: String, name: String, id: Option<String>, guard: SteamWatchGuard) {
+    let launch_id = id.clone();
     let exit_key = id.unwrap_or_else(|| name.clone());
     std::thread::spawn(move || {
-        let _guard = guard; // released when this thread returns, on every path below
+        let mut guard = Some(guard); // released when this thread returns, on every path below
         let reg = steam_registry_path();
         // Once the process has been seen, its absence is a confirmed exit — no registry
         // needed. Before that, fall back to the registry (None = unknown).
@@ -1349,9 +1443,16 @@ pub fn watch_steam_game(app: tauri::AppHandle, appid: String, name: String, id: 
             }
         }
         if !started {
-            tracing::warn!("watchdog: '{name}' never reported running; giving up");
-            let _ = app.emit("app-exited", exit_key);
-            return;
+            tracing::warn!("watchdog: '{name}' never reported running; its tile can start it again");
+            tell_exited(&app, &exit_key);
+            drop(guard.take());
+            guard = came_late(&appid, &name, launch_id.as_deref(), LATE, std::time::Duration::from_secs(3));
+            if guard.is_none() { return; }
+            if let Some(id) = &launch_id {
+                note_card(id, &name);
+                let _ = app.emit("app-came-late", card(id, &name));
+            }
+            running();
         }
         tracing::info!("watchdog: '{name}' is running");
         // Phase 2: wait for exit. running()==None means "unknown" (registry momentarily
@@ -1374,7 +1475,7 @@ pub fn watch_steam_game(app: tauri::AppHandle, appid: String, name: String, id: 
             std::thread::sleep(std::time::Duration::from_millis(1000));
         }
         tracing::info!("watchdog: '{name}' exited — refocusing OmniDeck");
-        let _ = app.emit("app-exited", exit_key);
+        tell_exited(&app, &exit_key);
         // Best-effort focus recovery in a gamescope session.
         if crate::session::in_session() {
             stamp_steam_atom_once();
@@ -1555,6 +1656,26 @@ mod tests {
         assert!(SteamWatchGuard::claim(&appid, "Game", None).is_some(), "and then it can start");
     }
 
+    /// An update can take longer than we wait for a game. It is ours when it comes after all, unless
+    /// its tile was pressed again meanwhile.
+    #[test]
+    fn a_game_that_comes_late_is_watched_again() {
+        use std::time::Duration;
+        let appid = format!("5{}", std::process::id());
+        let late = |within| super::came_late(&appid, "Game", Some("steam:5#1"), Duration::from_millis(within), Duration::from_millis(20));
+        assert!(late(100).is_none(), "it never came");
+        let pressed_again = SteamWatchGuard::claim(&appid, "Game", None).expect("not watched yet");
+        assert!(late(5000).is_none(), "the new launch has it");
+        drop(pressed_again);
+        let mut sh = std::process::Command::new("sh")
+            .args(["-c", "sleep 30; :", "SteamLaunch", &format!("AppId={appid}")]).spawn().expect("spawn sh");
+        let guard = late(5000);
+        let again = SteamWatchGuard::claim(&appid, "Game", None).is_none();
+        let _ = sh.kill();
+        let _ = sh.wait();
+        assert!(guard.is_some() && again, "it is watched");
+    }
+
     /// Explicit close-all must reach a Steam game OmniDeck launched (couch box 2026-09-15: the
     /// close chord ended every owned app but the game). The stand-in for `reaper SteamLaunch
     /// AppId=<id> -- game` is `sh` carrying the marker in its argv as unused positional
@@ -1719,6 +1840,12 @@ mod tests {
         assert!(cmdline_needs_mouse(b"/opt/brave/brave --kiosk --app=https://www.xbox.com/play\0"), "as Chromium rewrites it");
         assert!(cmdline_needs_mouse(b"/usr/lib/firefox/firefox\0--kiosk\0https://play.geforcenow.com\0"));
         assert!(!cmdline_needs_mouse(b"Z:\\games\\lutris\\Game.exe\0-windowed\0"));
+        // What lies under a game that an open Lutris brought up waits, except that Lutris.
+        let is_launcher = super::is_launcher_cmdline;
+        assert!(is_launcher(b"/usr/bin/python3\0/usr/bin/lutris\0"));
+        assert!(is_launcher(b"/opt/Heroic/heroic\0--no-gui\0"));
+        assert!(!is_launcher(b"mpv\0--fullscreen\0https://media.example/Videos/1/stream\0"));
+        assert!(!is_launcher(b"/opt/brave/brave\0--app=https://www.xbox.com/play\0"));
         assert!(!cmdline_needs_mouse(b"/usr/bin/retroarch\0--fullscreen\0"));
         assert!(!cmdline_needs_mouse(b""));
         assert!(!super::needs_mouse(std::process::id()));
@@ -1958,6 +2085,36 @@ mod tests {
             unsafe { libc::kill(-(c.id() as i32), libc::SIGKILL) };
             let _ = c.wait();
         }
+    }
+
+    /// A page that is loaded again gets them newest first, as it had them, and a launch that carries on
+    /// under its id (without the enhancement, or late after all) only once.
+    #[test]
+    fn the_cards_are_kept_for_a_new_page() {
+        super::note_card("steam:70#1", "Half-Life");
+        super::note_card("tray#2", "Tray");
+        super::note_card("steam:70#1", "Half-Life");
+        let cards: Vec<_> = super::cards().into_iter().filter_map(|c| Some((c.id?, c.name))).collect();
+        assert_eq!(cards, [("steam:70#1".into(), "Half-Life".into()), ("tray#2".to_string(), "Tray".to_string())]);
+    }
+
+    /// An open launcher may need longer than we wait. Its game is waited for by its last launch only.
+    #[test]
+    fn a_handed_off_game_is_waited_for_by_its_last_launch() {
+        use std::time::Duration;
+        let name = format!("omnideck-test-late-{}", std::process::id());
+        let marker = lutris_marker(&name);
+        let comes = |key, within| super::handed_game_comes(&marker, key, Duration::from_millis(within), Duration::from_millis(20));
+        super::note_imported(&marker, "lutris:5#1");
+        assert!(!comes("lutris:5#1", 100), "it is not there");
+        let mut game = std::process::Command::new("sleep").arg("30").env("LUTRIS_GAME_UUID", "u").env("GAME_NAME", &name).spawn().expect("spawn sleep");
+        let first = comes("lutris:5#1", 5000);
+        super::note_imported(&marker, "lutris:5#2");
+        let (old, new) = (comes("lutris:5#1", 5000), comes("lutris:5#2", 5000));
+        let _ = game.kill();
+        let _ = game.wait();
+        assert!(first && new, "its launch has it");
+        assert!(!old, "the launch before would have added a second card");
     }
 
     /// A handed-off Lutris game is not our child; close-all must still end it, by marker, and

@@ -583,6 +583,32 @@ All notable changes to OmniDeck are documented here. Format follows
   401. It now sends `Authorization: MediaBrowser Token="…"`, which 10.x accepts too.
 - **A Jellyfin API key works**: a key belongs to no user, so `[media_server]` has a new `user_id`
   for it. Without one, the error now says so instead of a bare HTTP 400.
+- **Pictures that could not be fetched come back by themselves.** A poster, cover or site icon that was asked
+  for while the network or the media server was away stayed blank until OmniDeck was started again. A disk that
+  was full for a moment left half an icon behind for good.
+- **The Media Library works at the first press after sleep.** The server had closed the kept connections
+  meanwhile, and the first request on each of them failed: a folder, a film, a watched mark.
+- **The session bus can end without OmniDeck.** When D-Bus crashed or was restarted, OmniDeck ended too, in the
+  console session with the open app and gamescope.
+- **The background music no longer freezes the page** when the sound service (PipeWire) ends or hangs just
+  after an app was opened.
+- Reading Lutris' library with little room in `/tmp` no longer fills the rest of it with pieces of the copy.
+- **A film stands still when PS is pressed on a window of Steam's** (a survey, news, a sign-in) that came up
+  over it. It played on behind Home, and an app was not paused. The same under a game that an open Lutris or Heroic brought up later.
+- **When memory runs out, an app ends and not the whole session.** Everything in it was equally likely to be
+  ended, Xwayland too, and then the menu and all other apps were gone with it.
+- **The cards of open apps are back on Home** after the menu's own page had crashed and was loaded again.
+- **A game that needs long to start has its card all the same.** With an update first, or on a slow machine, a
+  game from Steam, Lutris or Heroic came up after OmniDeck had stopped waiting for it: it had no card, and
+  closing everything left it running. OmniDeck now looks for it for an hour; its tile stays free meanwhile.
+- **PS pressed again because nothing happened still goes Home.** When the page stood still for some seconds, both
+  presses came at once and the second took back the first.
+- **A program that loads for longer than 15 seconds starts once**, however often its tile is pressed. Each press
+  after that started one more copy.
+- **On a slow disk an app no longer waits for the last save before it starts.** Every start saves what was used
+  last, and while a hard disk was busy (Steam downloading) the next app came many seconds later.
+- Restoring a backup over a settings file that does not parse keeps the PIN and the pairings in it, and a
+  `nan` in that file counts as not set.
 - **Home comes back when its page crashes or hangs**: WebKit draws the page in a process of its
   own. When that died, Home kept its last picture and nothing worked any more, Guide neither: who
   was in an app stayed there until the session was restarted. The page is loaded again now, at

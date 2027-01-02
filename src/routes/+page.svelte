@@ -13,6 +13,7 @@
   import { cardActions, launched, nowPlayingCards, overlayCard, type NowCard, type NpAction } from "$lib/npActions";
   import Modal from "$lib/Modal.svelte";
   import NowPlaying from "$lib/NowPlaying.svelte";
+  import { AskAgain } from "$lib/askAgain";
   import Wizard from "$lib/Wizard.svelte";
   import HelpModal from "$lib/HelpModal.svelte";
   import Icon from "$lib/Icon.svelte";
@@ -31,6 +32,8 @@
   import { initSfx, blip, sfxMove, sfxEnter } from "$lib/sfx";
   import OverscanCalibration from "$lib/components/OverscanCalibration.svelte";
   import { ambientApply, ambientStop } from "$lib/ambient";
+  import { noteLaunchIds } from "$lib/launchId";
+  import { stillOpen } from "$lib/npActions";
   import { OSK_ROWS, OSK_FLAT, OSK_COLS } from "$lib/osk";
   import { drawKeyboard } from "$lib/keyboardPicture";
   import { splitArgv } from "$lib/argv";
@@ -172,13 +175,15 @@
 
   let art = $state<Record<string, string>>({});
   let logos = $state<Record<string, string>>({});
-  let gridBox = $state<Record<string, boolean>>({});
+  const covers = new Set<string>(); // tile ids with a cover from SteamGridDB
+  const coverAsks = new AskAgain(60_000);
   let heroes = $state<Record<string, string>>({}); // wide hero art for the background
   let appIcons = $state<Record<string, string>>({}); // fetched site icons for web/app tiles
   let iconBg = $state<Record<string, string>>({}); // contrast-aware tile bg per fetched icon
   let iconColor = $state<Record<string, string>>({}); // dominant "r,g,b" per fetched icon (app bg gradient)
   let searchEngineIcon = $state(""); // favicon of the configured web-search provider
-  const iconTried = new Set<string>();
+  const iconTried = new Set<string>(); // local icons only
+  const iconAsks = new AskAgain(30_000); // site icons, by tile id
   let iconEpoch = $state(0); // bumped when site-icon fetching is enabled → icon effects re-run
   const artFailed = new Set<string>(); // art keys (tile ids) whose local art file 404'd (don't re-request)
   const iconInflight = new Set<string>(); // ids with an in-flight fetch (avoid duplicate IPC calls)
@@ -232,19 +237,18 @@
       img.src = artUrl(local);
       return;
     }
-    const url = iconSource(a); if (!url) return;
+    const url = iconSource(a); if (!url || !iconAsks.take(a.id)) return;
     const epoch = iconEpoch; // which site-icon setting this request was asked under
     let stale = false;
     iconInflight.add(a.id);
     try {
       const d = await api.appIcon(url);
       if (d) { appIcons = { ...appIcons, [a.id]: d }; computeIconBg(a.id, d, a.accent); }
-      // got a definitive answer (icon or "none") — don't refetch. Except a "none" from before
-      // fetching was turned on: iconTried was cleared since, and the re-run effect skipped
-      // this id while it was in flight, so ask again below instead of sticking on "none".
-      if (d || epoch === iconEpoch) iconTried.add(a.id); else stale = true;
+      // A "none" from before fetching was turned on: the re-run effect skipped this id while it
+      // was in flight, so ask again below. Any other "none" is asked again later (AskAgain).
+      else stale = epoch !== iconEpoch;
     } catch {
-      // transient (IPC/network) failure: leave un-tried so a later pass can retry the icon
+      // transient (IPC/network) failure: a later pass asks again
     } finally {
       iconInflight.delete(a.id);
     }
@@ -545,11 +549,10 @@
     }
     // SteamGridDB fills a missing box: by appid for Steam, by exact title for other sources.
     // The key itself never reaches the webview — only whether one is set.
-    if (!g.art_box && !gridBox[k] && cfg?.has_steamgriddb_key) {
-      gridBox = { ...gridBox, [k]: true }; // one attempt per session, hit or miss
+    if (!g.art_box && !covers.has(k) && cfg?.has_steamgriddb_key && coverAsks.take(k)) {
       try {
         const path = g.source === "steam" ? await api.gridArt(g.appid) : await api.gridArtFor(g.id);
-        if (path) art = { ...art, [k]: artUrl(path) };
+        if (path) { covers.add(k); art = { ...art, [k]: artUrl(path) }; }
       } catch { /* SteamGridDB best-effort (no key / network) */ }
     }
     if (g.art_hero && !heroes[k]) heroes = { ...heroes, [k]: artUrl(g.art_hero) }; // hero bg: serve directly
@@ -788,15 +791,21 @@
   }
   // Posters for the rows around the focus (windowed like the game rail's art loading).
   // Stays in the page: $effect needs a component root and artUrl is page-local.
+  const posterAsks = new AskAgain(20_000);
+  const postersOut = new Set<string>(); // asked for, not answered yet
+  let posterMisses = $state(0); // looks again once one did not come: the list may have been opened anew meanwhile
+  $effect(() => { if (!mediaNav.open) posterAsks.clear(); }); // opened again: try them all at once
   $effect(() => {
+    void posterMisses;
     if (!mediaNav.open || !mediaNav.view) return;
     const win = mediaNav.view.rows.slice(Math.max(0, mediaNav.focus - 4), mediaNav.focus + 14);
     for (const r of win) {
-      if (mediaNav.posters[r.id] !== undefined) continue;
-      mediaNav.posters[r.id] = ""; // inflight marker (renders the fallback glyph meanwhile)
+      if (mediaNav.posters[r.id] || postersOut.has(r.id) || !posterAsks.take(r.id)) continue;
+      postersOut.add(r.id);
       api.mediaPoster(r.id)
         .then((p) => { if (p) mediaNav.posters = { ...mediaNav.posters, [r.id]: artUrl(p) }; })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => { postersOut.delete(r.id); if (!mediaNav.posters[r.id]) posterMisses++; });
     }
   });
 
@@ -852,6 +861,13 @@
       settled.then(() => (launchBusy = false));
     }
     later(() => (status = ""), 3500);
+  }
+  /** The page can start while apps are open: it is loaded again when its process has died. */
+  async function showWhatIsOpen() {
+    const live = await api.openCards().catch(() => []);
+    noteLaunchIds(live.flatMap((a) => a.id ?? []));
+    const open = stillOpen(live, (id) => { const a = apps.find((x) => x.id === id); return a && { category: catOf(a) }; });
+    nowList = [...nowList, ...open.filter((c) => !exitedEarly.delete(c.id) && !nowList.some((x) => x.id === c.id))];
   }
   function recordRecentApp(id: string) {
     recentApps = [id, ...recentApps.filter((x) => x !== id)].slice(0, 20);
@@ -936,7 +952,7 @@
     if (patch.accent) accent = patch.accent;
     // Site icons just turned on: once the backend can see the setting, forget the "no icon"
     // answers it gave while fetching was off and let the icon effects ask again.
-    if (patch.fetch_remote_icons) saved.then(() => { iconTried.clear(); iconEpoch++; });
+    if (patch.fetch_remote_icons) saved.then(() => { iconTried.clear(); iconAsks.clear(); iconEpoch++; });
   }
   // Mouse click on a settings row (headers aren't rendered as buttons, so they never get here).
   function settingRowClick(d: SettingDef, i: number) {
@@ -1478,6 +1494,7 @@
       setBootError("config", `Couldn't load settings: ${e}`);
       return; // no cfg — don't load the library into a half-initialized state
     }
+    void showWhatIsOpen();
     await loadLibrary();
   }
   async function loadLibrary() {
@@ -1615,9 +1632,20 @@
         if (i < 0) deckOnClose = false; // the selected app is gone: never on to the next one's Close
       }).catch(() => {});
     }));
+    off.push(api.onAppCameLate((e) => {
+      exitedEarly.delete(e.payload.id ?? ""); // its card had ended
+      noteLaunchIds([e.payload.id ?? ""]); // the page may have been loaded again since
+      stillOpen([e.payload], () => undefined).forEach(addNowCard);
+    }));
     off.push(api.onLaunchNote((e) => { launchNote = e.payload; noteCount++; noteSeen = false; }));
     // A tap dismisses an open overview, otherwise toggles Home / last owned app.
+    let lastTap = -Infinity;
     off.push(api.onGuideTap(() => {
+      // The page stood still for a moment and somebody pressed again: both presses come at once, and the
+      // second would take back what the first did. No thumb is that fast, so together they are one.
+      const atOnce = performance.now() - lastTap < 50;
+      lastTap = performance.now();
+      if (atOnce) return;
       if (overviewCovered()) deckOpen = false;
       if (deckOpen) closeDeck();
       else if (!deckBusy) api.switchApp().then((target) => {

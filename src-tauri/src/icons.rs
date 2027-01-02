@@ -210,9 +210,12 @@ where
     if !ticket.valid() {
         return None; // turned off as the last response arrived: don't keep it
     }
-    let _ = std::fs::create_dir_all(dir);
-    std::fs::write(&path, &bytes).ok()?;
-    to_data_url(&path)
+    // Whole or not at all: with the disk full, half a picture was left here and shown from then on.
+    // One that cannot be kept is still shown.
+    if let Err(e) = crate::config::write_atomic(&path, &bytes) {
+        tracing::debug!("icons: one not kept: {e}"); // not which: the name can have a login in it
+    }
+    data_url(&bytes)
 }
 
 fn ddg_url(domain: &str) -> String {
@@ -289,9 +292,12 @@ fn sniff(b: &[u8]) -> Option<&'static str> {
 }
 
 fn to_data_url(p: &Path) -> Option<String> {
+    data_url(&std::fs::read(p).ok()?)
+}
+
+fn data_url(bytes: &[u8]) -> Option<String> {
     use base64::Engine;
-    let bytes = std::fs::read(p).ok()?;
-    let mime = sniff(&bytes)?;
+    let mime = sniff(bytes)?;
     Some(format!(
         "data:{mime};base64,{}",
         base64::engine::general_purpose::STANDARD.encode(bytes)
@@ -407,6 +413,32 @@ mod tests {
             vec!["https://icons.duckduckgo.com/ip3/open.spotify.com.ico", "https://open.spotify.com/favicon.ico"]
         );
         assert!(dir.join("open.spotify.com.img").exists(), "the answer is cached");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// With the disk full the icon was dropped although it had arrived.
+    #[test]
+    fn an_icon_that_cannot_be_kept_is_still_shown() {
+        let dir = temp_cache("no-room");
+        let blocked = dir.join("a-file");
+        std::fs::write(&blocked, "").unwrap(); // no folder can be made in its place
+        let gate = NetGate::new();
+        // The log is for showing to others: a login in the address is not in it.
+        #[derive(Clone, Default)]
+        struct Log(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Log {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { self.0.lock().unwrap().extend(b); Ok(b.len()) }
+            fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+        }
+        let log = Log::default();
+        let writer = log.clone();
+        let to_log = tracing_subscriber::fmt().with_max_level(tracing::Level::DEBUG).with_writer(move || writer.clone()).finish();
+        let got = tracing::subscriber::with_default(to_log, || {
+            block_on(favicon_in(&blocked.join("icons"), "https://me:secret@www.netflix.com/", Some(gate.ticket()), |_: &str| false, |_u: String| async { Some(png_32()) }))
+        });
+        assert!(got.is_some_and(|d| d.starts_with("data:image/png;base64,")));
+        let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        assert!(log.contains("not kept") && !log.contains("secret"), "{log}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

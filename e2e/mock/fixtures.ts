@@ -44,6 +44,8 @@ export type Backend = {
   mediaBrowse: Record<string, Wire<MediaItem>[]>;
   nowPlaying: Wire<MediaInfo>[];
   liveApps: Wire<LiveApp>[];
+  /** What had a card on Home before the page was loaded (again). */
+  openCards: Wire<LiveApp>[];
   /** `quit` and `power_action`: how long they take (ms), and what they fail with. */
   sessionEnd: { after: number; error: string | null };
   /** What a Guide tap did (`switch_app`). */
@@ -57,6 +59,8 @@ export type Backend = {
   art: Record<string, string>;
   /** `app_icon` responses (data URLs), keyed by site URL. Empty = built-in fallback. */
   appIcons: Record<string, string>;
+  /** How long `media_poster` takes to say that there is none. */
+  posterMs?: number;
   inSession: boolean;
   /** The pictures the page last drew for the on-screen keyboard. */
   keyboard?: string[];
@@ -342,6 +346,7 @@ export function defaultBackend(): Backend {
     mediaBrowse: MEDIA_BROWSE,
     nowPlaying: [],
     liveApps: [],
+    openCards: [],
     sessionEnd: { after: 0, error: null },
     switchResult: "app",
     enhancementBlocker: null,

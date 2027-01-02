@@ -31,6 +31,49 @@ test("a late overview refresh does not put exited apps on a reopened overview (X
   await expect(cards).toHaveCount(1);
 });
 
+test("a page that is loaded again shows the cards of what is still open, and takes no id twice", async ({ page }) => {
+  const live = [{ group: 4907, name: "Spotify", id: "spotify-web#3" }, { group: 4821, name: "ELDEN RING", id: "steam:1245620#2" }];
+  await boot(page, { openCards: live, inSession: true });
+  const cards = page.locator(".nowplaying");
+  await expect(cards).toHaveText([/Running.*Spotify/, /Game running.*ELDEN RING/]);
+  await page.evaluate(() => { const m = window.__omnideckMock as unknown as { ids: string[] }; m.ids = []; const t = (window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a: { id?: string }) => unknown } }).__TAURI_INTERNALS__;
+    const real = t.invoke; t.invoke = (c, a) => { if (c === "launch_command" && a.id) m.ids.push(a.id); return real(c, a); }; });
+  await pad(page, "button_pressed", "DPadRight");
+  await pad(page, "button_released", "DPadRight");
+  await pad(page, "button_pressed", "DPadRight"); // Games, Movies & TV, Music
+  await pad(page, "button_released", "DPadRight");
+  await pad(page, "button_pressed", "South");
+  await expect.poll(() => page.evaluate(() => (window.__omnideckMock as unknown as { ids: string[] }).ids)).toEqual(["spotify-web#4"]);
+  await emit(page, "app-exited", "steam:1245620#2");
+  await expect(cards.filter({ hasText: "ELDEN RING" })).toHaveCount(0);
+});
+
+test("a game that starts long after its launch was given up has its card again", async ({ page }) => {
+  await boot(page, { inSession: true });
+  await emit(page, "app-exited", "steam:1245620#1"); // given up
+  await emit(page, "app-came-late", { group: 4821, name: "ELDEN RING", id: "steam:1245620#1" });
+  await expect(page.locator(".nowplaying")).toHaveText([/Game running.*ELDEN RING/]);
+  await emit(page, "app-exited", "steam:1245620#1");
+  await expect(page.locator(".nowplaying")).toHaveCount(0);
+});
+
+test("a game that comes late to a page that was loaded again keeps its card when its tile is pressed", async ({ page }) => {
+  await boot(page, { inSession: true });
+  await page.evaluate(() => { const m = window.__omnideckMock as unknown as { ids: string[] }; m.ids = []; const t = (window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a: { launchId?: string; id?: string }) => unknown } }).__TAURI_INTERNALS__;
+    const real = t.invoke; t.invoke = (c, a) => { if (c.startsWith("launch_")) m.ids.push(JSON.stringify(a)); return real(c, a); }; });
+  const name = (await page.locator(".xitem.focused .xname").first().innerText()).trim();
+  await page.keyboard.press("Enter"); // the first launch of this page
+  const asked = () => page.evaluate(() => (window.__omnideckMock as unknown as { ids: string[] }).ids.join());
+  await expect.poll(asked).toContain("#1");
+  const base = /"([^"]+)#1"/.exec(await asked())![1];
+  await emit(page, "app-exited", `${base}#1`);
+  await emit(page, "app-came-late", { group: 4821, name, id: `${base}#7` }); // launched before the page was loaded again
+  await expect(page.locator(".nowplaying")).toHaveCount(1);
+  await page.waitForTimeout(1500);
+  await page.keyboard.press("Enter");
+  await expect.poll(asked).toContain("#8");
+});
+
 test("clearing the background image while it is prepared keeps it cleared (XF-20)", async ({ page }) => {
   const be = defaultBackend();
   Object.assign(be.config.settings, { background_default: "image", background_image: "/pics/a.jpg" });

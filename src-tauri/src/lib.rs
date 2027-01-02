@@ -70,6 +70,7 @@ fn warm_steam_if_session() {
     std::thread::spawn(
         || match std::process::Command::new("steam").arg("-silent").spawn() {
             Ok(mut child) => {
+                proc::give_way(child.id());
                 tracing::info!(
                     pid = child.id(),
                     "started Steam silently for session input readiness"
@@ -152,6 +153,7 @@ pub fn run() {
             commands::bg_image,
             commands::deck_open,
             commands::deck_list,
+            commands::open_cards,
             commands::deck_show,
             commands::deck_close,
             commands::deck_cancel,
@@ -174,6 +176,7 @@ pub fn run() {
             keyboard::keyboard_pictures
         ])
         .setup(|app| {
+            signals::outlive_the_session_bus();
             warm_steam_if_session();
             keyboard::init(app.handle().clone());
             let handle = app.handle().clone();
