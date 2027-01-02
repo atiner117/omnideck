@@ -7,8 +7,9 @@ const PCSX2 = { ...defaultBackend().catalog[0], id: "pcsx2", name: "PCSX2", exec
 
 function withPs2(): Backend {
   const be = defaultBackend();
-  be.library.games.unshift(ps2Game("Shadow of the Colossus (USA).iso", "Shadow of the Colossus"));
-  be.catalog.push(PCSX2);
+  // New lists: the fixture's own are shared by all tests of this worker.
+  be.library.games = [ps2Game("Shadow of the Colossus (USA).iso", "Shadow of the Colossus"), ...be.library.games];
+  be.catalog = [...be.catalog, PCSX2];
   be.config.appearance.layout = "list"; // every row is in the page
   return be;
 }
