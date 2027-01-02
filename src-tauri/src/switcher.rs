@@ -1352,7 +1352,7 @@ fn home_from_foreign(gen: u64, under_overview: bool) -> bool {
 fn hide_covered(gen: u64, front: Option<u32>, handed_off: bool) {
     let mut groups = crate::watchdog::live_groups();
     let own = front.and_then(|pid| owning_group(pid, &groups));
-    groups.retain(|&g| Some(g) != own && !(handed_off && crate::watchdog::needs_mouse(g)));
+    groups.retain(|&g| Some(g) != own && !(handed_off && crate::watchdog::is_launcher(g)));
     let hidden = if_current(gen, || with_x11(|conn, root| {
         let visible = visible_owned(conn, root, &groups);
         if visible.is_empty() { return Vec::new(); }

@@ -812,11 +812,20 @@ pub(crate) fn needs_mouse(pid: u32) -> bool {
 }
 
 fn cmdline_needs_mouse(cmdline: &[u8]) -> bool {
+    let web = |arg: &[u8]| arg.strip_prefix(b"--app=").unwrap_or(arg).starts_with(b"http");
+    is_launcher_cmdline(cmdline) || crate::proc::cmdline_args(cmdline).any(web)
+}
+
+/// Is that Lutris or Heroic itself? Not a film or a page, which have a web address in their command.
+pub(crate) fn is_launcher(pid: u32) -> bool {
+    std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|c| is_launcher_cmdline(&c))
+}
+
+fn is_launcher_cmdline(cmdline: &[u8]) -> bool {
     static LAUNCHERS: std::sync::LazyLock<GameMarker> = std::sync::LazyLock::new(|| {
         GameMarker::new(&["lutris", "heroic", "heroic-games-launcher/app.asar"], Vec::new())
     });
-    let web = |arg: &[u8]| arg.strip_prefix(b"--app=").unwrap_or(arg).starts_with(b"http");
-    LAUNCHERS.is_launcher_cmdline(cmdline) || crate::proc::cmdline_args(cmdline).any(web)
+    LAUNCHERS.is_launcher_cmdline(cmdline)
 }
 
 /// A launcher child that exits sooner than this after spawn may have handed its game off.
@@ -1831,6 +1840,12 @@ mod tests {
         assert!(cmdline_needs_mouse(b"/opt/brave/brave --kiosk --app=https://www.xbox.com/play\0"), "as Chromium rewrites it");
         assert!(cmdline_needs_mouse(b"/usr/lib/firefox/firefox\0--kiosk\0https://play.geforcenow.com\0"));
         assert!(!cmdline_needs_mouse(b"Z:\\games\\lutris\\Game.exe\0-windowed\0"));
+        // What lies under a game that an open Lutris brought up waits, except that Lutris.
+        let is_launcher = super::is_launcher_cmdline;
+        assert!(is_launcher(b"/usr/bin/python3\0/usr/bin/lutris\0"));
+        assert!(is_launcher(b"/opt/Heroic/heroic\0--no-gui\0"));
+        assert!(!is_launcher(b"mpv\0--fullscreen\0https://media.example/Videos/1/stream\0"));
+        assert!(!is_launcher(b"/opt/brave/brave\0--app=https://www.xbox.com/play\0"));
         assert!(!cmdline_needs_mouse(b"/usr/bin/retroarch\0--fullscreen\0"));
         assert!(!cmdline_needs_mouse(b""));
         assert!(!super::needs_mouse(std::process::id()));
