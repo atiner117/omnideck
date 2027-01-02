@@ -640,18 +640,21 @@ fn close_app(group: u32) -> bool {
         return signal_group_verified(group, libc::SIGKILL) | signal_all(&rest, libc::SIGKILL);
     }
     if app.game {
-        let id = vec![(group, app.starttime)];
-        if !crate::switcher::ask_to_close(&Closing::Group(group)) { return asked_already(&id) || end_game_group(group); }
+        // By all of its processes: its first one may have ended since.
+        let apart = outside_the_group(group);
+        let mut ids = crate::switcher::group_members(group);
+        ids.extend(&apart);
+        if !crate::switcher::ask_to_close(&Closing::Group(group)) { return asked_already(&ids) || end_game_group(group); }
         tracing::info!("watchdog: asked game group {group} to close");
         // What has a session of its own too: it can be the last to go.
-        told_before(&outside_the_group(group));
+        told_before(&apart);
         if let Some(app) = crate::sync::lock_or_recover(&LIVE_GROUPS, "watchdog.LIVE_GROUPS").iter_mut().find(|a| a.group == group) {
             app.closing = true;
         }
         // Its launcher or helpers can outlive the game's window; they are ended with the rest then.
         let same_launch = move || live_apps().iter().any(|a| a.group == group && a.starttime == app.starttime);
         let procs = move || { let mut all = crate::switcher::group_members(group); all.extend(outside_the_group(group)); all };
-        end_once_saved(id, same_launch, procs, move || end_game_group(group));
+        end_once_saved(ids, same_launch, procs, move || end_game_group(group));
         return true;
     }
     // Lutris or Heroic itself, with a game running that was started in it.
@@ -1792,6 +1795,14 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(300));
         assert_eq!(steam_app_process_tree(&appid).len(), 2, "the Steam game was ended in its save");
         assert_eq!(crate::switcher::group_members(group.0).len(), 2, "the other game was ended in its save");
+
+        drop(asked);
+        // Only its starter has ended: it is known by what goes on.
+        let rest: Vec<_> = crate::switcher::group_members(group.0).into_iter().filter(|m| *m != group).collect();
+        let asked = super::Asked::note(rest);
+        assert!(super::close_app(group.0));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(crate::switcher::group_members(group.0).len(), 2);
 
         drop(asked);
         assert!(close_steam_games() && super::close_app(group.0));
