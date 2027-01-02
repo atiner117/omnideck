@@ -1008,8 +1008,14 @@
   function stillSaving(names: string[]) {
     if (!confirmAct?.busy) return;
     confirmAct.saving = names;
-    saveFocus = 0; // the one that loses nothing: who waits presses ✕ again
+    saveMove(0); // the one that loses nothing: who waits presses ✕ again
     closeConfirmIn(75_000);
+  }
+  /** One mark for the keyboard, the pad and the mouse: a button that Tab went to lets go of the
+   *  focus, or Enter would press that one while the other is marked. */
+  function saveMove(to: number) {
+    saveFocus = to;
+    if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
   }
   function saveActivate() {
     if (!confirmAct || saveFocus === 0) return;
@@ -1314,17 +1320,17 @@
       // The session ends, and something is still saving
       open: () => !!confirmAct?.saving,
       key: (e) => {
-        if (e.key === "ArrowLeft" || e.key === "ArrowUp") saveFocus = 0;
-        else if (e.key === "ArrowRight" || e.key === "ArrowDown") saveFocus = 1;
+        if (e.key === "ArrowLeft" || e.key === "ArrowUp") saveMove(0);
+        else if (e.key === "ArrowRight" || e.key === "ArrowDown") saveMove(1);
         else if (e.key === "Enter") saveActivate();
       },
       pad: (c) => {
-        if (c === "DPadLeft" || c === "DPadUp") saveFocus = 0;
-        else if (c === "DPadRight" || c === "DPadDown") saveFocus = 1;
+        if (c === "DPadLeft" || c === "DPadUp") saveMove(0);
+        else if (c === "DPadRight" || c === "DPadDown") saveMove(1);
         else if (c === "South") saveActivate();
       },
-      stickX: (d) => (saveFocus = d > 0 ? 1 : 0),
-      stickY: (d) => (saveFocus = d > 0 ? 1 : 0),
+      stickX: (d) => saveMove(d > 0 ? 1 : 0),
+      stickY: (d) => saveMove(d > 0 ? 1 : 0),
     },
     {
       // Power confirm dialog
@@ -2099,8 +2105,8 @@
       <p class="wlead" role="status">{#if confirmAct.saving}Still saving: <b>{confirmAct.saving.join(", ") || "a game"}</b>. OmniDeck waits for up to a minute. If you don't wait, the save may be lost.{:else if inSession && confirmAct.open?.length}Closing <b>{confirmAct.open.join(", ")}</b> first…{:else}One moment…{/if}</p>
       {#if confirmAct.saving}
         <div class="confirm-btns">
-          <button class="cbtn" class:padfocus={saveFocus === 0} onmousemove={(e) => { if (pointerMoved(e)) saveFocus = 0; }}>Keep waiting</button>
-          <button class="cbtn danger" class:padfocus={saveFocus === 1} onmousemove={(e) => { if (pointerMoved(e)) saveFocus = 1; }} onclick={() => { saveFocus = 1; saveActivate(); }}>Don't wait</button>
+          <button class="cbtn" class:padfocus={saveFocus === 0} onfocus={() => (saveFocus = 0)} onmousemove={(e) => { if (pointerMoved(e)) saveFocus = 0; }}>Keep waiting</button>
+          <button class="cbtn danger" class:padfocus={saveFocus === 1} onfocus={() => (saveFocus = 1)} onmousemove={(e) => { if (pointerMoved(e)) saveFocus = 1; }} onclick={() => { saveFocus = 1; saveActivate(); }}>Don't wait</button>
         </div>
         <p class="phint">←→ select · Enter/{pad.hints.south} choose</p>
       {/if}

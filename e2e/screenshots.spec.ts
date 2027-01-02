@@ -341,6 +341,35 @@ test("while a game still saves the message stays, and a button ends the wait", a
   await expect(dialog).toHaveCount(0);
 });
 
+test("Enter presses the button that is marked while a game still saves, not the one Tab went to", async ({ page }) => {
+  await boot(page, { inSession: true, liveApps: LIVE_APPS, sessionEnd: { after: 600_000, error: null } });
+  const asked = () => page.evaluate(() => window.__omnideckMock.calls.filter((c) => c === "stop_waiting").length);
+  const dialog = page.getByRole("dialog");
+  const keep = dialog.getByRole("button", { name: "Keep waiting" });
+  const end = dialog.getByRole("button", { name: "Don't wait" });
+  const key = async (k: string) => { await page.keyboard.press(k); await page.waitForTimeout(150); };
+  await page.getByRole("button", { name: "Power menu" }).click();
+  await key("Enter");
+  await key("Enter");
+  await emit(page, "still-saving", ["ELDEN RING"]);
+  await expect(keep).toHaveClass(/padfocus/);
+
+  await end.focus();
+  await key("Shift+Tab");
+  await key("Tab");
+  await expect(end).toBeFocused();
+  await expect(end).toHaveClass(/padfocus/);
+  await key("ArrowLeft");
+  await expect(keep).toHaveClass(/padfocus/);
+  await key("Enter");
+  await key("Space");
+  expect(await asked()).toBe(0);
+
+  await key("ArrowRight");
+  await key("Enter");
+  expect(await asked()).toBe(1);
+});
+
 test("a pad that disconnects while held, or opens Now Playing, stops the repeat", async ({ page }) => {
   await page.clock.install();
   await boot(page, { nowPlaying: [PLAYING] });
