@@ -1,7 +1,7 @@
 // OmniDeck — the game library: one Games rail fed by several launchers.
 //
-// Sources: Steam (this file), Lutris (`lutris.rs`) and Heroic's Epic/GOG/Amazon stores
-// (`heroic.rs`). Every game is identified by
+// Sources: Steam (this file), Lutris (`lutris.rs`), Heroic's Epic/GOG/Amazon stores
+// (`heroic.rs`) and the game folders of emulators (`emulators.rs`). Every game is identified by
 // `(source, source_id)` — the key later per-game features hang off (theme music, achievements:
 // Steam appid, Epic/GOG ids, RetroAchievements) — and its tile id is `<source>:<source_id>`.
 // `steam:<appid>` is byte-for-byte what the UI used before this was generalised, so stored
@@ -27,7 +27,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// Which store/launcher a game was imported from. Serialized lowercase ("steam", "lutris",
-/// "epic", "gog", "amazon") — it is also the tile-id prefix. Heroic games are keyed by their
+/// "epic", "gog", "amazon", "retroarch", …) — it is also the tile-id prefix. Heroic games are keyed by their
 /// STORE (Heroic is just the launcher), since the store id is what achievements, theme music
 /// and the like are looked up by.
 #[derive(Clone, Copy, Serialize, Debug, PartialEq, Eq, Hash)]
@@ -39,6 +39,11 @@ pub enum GameSource {
     Epic,
     Gog,
     Amazon,
+    Retroarch,
+    Pcsx2,
+    Dolphin,
+    Cemu,
+    Azahar,
 }
 
 impl GameSource {
@@ -49,9 +54,25 @@ impl GameSource {
             GameSource::Epic => "epic",
             GameSource::Gog => "gog",
             GameSource::Amazon => "amazon",
+            GameSource::Retroarch => "retroarch",
+            GameSource::Pcsx2 => "pcsx2",
+            GameSource::Dolphin => "dolphin",
+            GameSource::Cemu => "cemu",
+            GameSource::Azahar => "azahar",
+        }
+    }
+
+    /// The program these games come from, as `settings.launcher_only` names it (`LAUNCHERS`).
+    pub fn launcher(self) -> &'static str {
+        match self {
+            GameSource::Epic | GameSource::Gog | GameSource::Amazon => "heroic",
+            other => other.as_str(),
         }
     }
 }
+
+/// What `settings.launcher_only` may hold (LAUNCHERS in settings-defs.ts has the same).
+pub const LAUNCHERS: [&str; 8] = ["steam", "lutris", "heroic", "retroarch", "pcsx2", "dolphin", "cemu", "azahar"];
 
 /// How a game is started. Always argv, never a shell string: imported names and paths are
 /// data from other programs' files and must never reach a shell (NOTES-SECURITY).
@@ -78,7 +99,7 @@ pub struct Game {
     pub id: String,
     pub source: GameSource,
     /// The launcher's own stable id: Steam appid, Lutris game id (`lutris:rungameid/<id>`),
-    /// Epic app name, GOG product id, Amazon product id.
+    /// Epic app name, GOG product id, Amazon product id, an emulator game's file name.
     pub source_id: String,
     pub launch: LaunchSpec,
     /// Steam appid; empty for non-Steam sources.
@@ -182,11 +203,25 @@ fn title_in(folders: BTreeMap<String, LibFolder>, appid: &str) -> Option<String>
 /// Every source, merged into one list sorted by name. A source that isn't installed adds
 /// nothing (Steam reports itself in `errors`; Lutris stays silent unless its DB is unreadable).
 pub fn scan() -> Library {
-    let mut lib = scan_steam();
-    let lutris = crate::lutris::scan();
-    lib.games.extend(lutris.games);
-    lib.errors.extend(lutris.errors);
-    lib.games.extend(crate::heroic::scan());
+    scan_without(&[])
+}
+
+/// `scan` without the games of the launchers in `launcher_only` (`settings.launcher_only`): those
+/// have only their own tile. They are not read at all, so a problem there is none either.
+pub fn scan_without(launcher_only: &[String]) -> Library {
+    let wanted = |launcher: &str| !launcher_only.iter().any(|l| l == launcher);
+    let mut lib = if wanted("steam") { scan_steam() } else { Library { steam_root: steam_root(), ..Default::default() } };
+    if wanted("lutris") {
+        let lutris = crate::lutris::scan();
+        lib.games.extend(lutris.games);
+        lib.errors.extend(lutris.errors);
+    }
+    if wanted("heroic") {
+        lib.games.extend(crate::heroic::scan());
+    }
+    let emulators = crate::emulators::scan(launcher_only);
+    lib.games.extend(emulators.games);
+    lib.errors.extend(emulators.errors);
     one_per_id(&mut lib.games);
     lib.games.sort_by_key(|g| g.name.to_lowercase());
     lib
@@ -299,12 +334,12 @@ fn scan_steam() -> Library {
 }
 
 /// How long a drive with games may take. One that was asleep needs up to ten seconds.
-const DRIVE_TIMEOUT: Duration = Duration::from_secs(12);
+pub(crate) const DRIVE_TIMEOUT: Duration = Duration::from_secs(12);
 
 /// Read a library folder on a thread of its own: a read from a network drive that is gone can
 /// hang for good, and the games of the other drives must not wait for it. None while the last
 /// read of this folder still hangs: no wait, and never a second thread that hangs too.
-fn start_reading<T: Send + 'static>(path: &str, read: impl FnOnce() -> T + Send + 'static) -> Option<Receiver<T>> {
+pub(crate) fn start_reading<T: Send + 'static>(path: &str, read: impl FnOnce() -> T + Send + 'static) -> Option<Receiver<T>> {
     static READING: Mutex<Vec<String>> = Mutex::new(Vec::new());
     /// Takes the folder off the list, also when the read panics.
     struct Done(String);
@@ -615,6 +650,17 @@ mod tests {
         assert_eq!(art("2"), (at("2/library_600x900.jpg"), at("2/header.jpg"), at("2/library_hero.jpg"), None));
         assert_eq!(art("3"), (None, None, None, at("3/logo.png")));
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn every_source_belongs_to_a_launcher_that_the_settings_page_lists() {
+        use GameSource::*;
+        for source in [Steam, Lutris, Epic, Gog, Amazon, Retroarch, Pcsx2, Dolphin, Cemu, Azahar] {
+            assert!(LAUNCHERS.contains(&source.launcher()), "{source:?}");
+        }
+        let page = include_str!("../../src/lib/settings-defs.ts");
+        let listed: Vec<&str> = page.split("  { id: \"").skip(1).filter_map(|l| l.split('"').next()).collect();
+        assert_eq!(listed, LAUNCHERS);
     }
 
     #[test]

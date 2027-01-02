@@ -27,6 +27,13 @@ All notable changes to OmniDeck are documented here. Format follows
   game with no local art gets a 600x900 box from SteamGridDB by title — taken only when a
   search hit's normalised title (letters + digits, lowercase) equals the game's, never the top
   fuzzy hit; a miss is remembered for a week. Needs `steamgriddb_key`, as before.
+- **Emulator games in the Games list** (`emulators.rs`): RetroArch, PCSX2, Dolphin, Cemu and Azahar,
+  native and Flatpak. The folders come from each emulator's own settings, RetroArch's playlists
+  included. A PS2 game shows the cover that PCSX2 has for it. A game you start is among Home's
+  recents, a favorite stays one when the library moves to another drive, and a network drive that
+  does not answer costs only its own games.
+- **Launcher only** (`launcher_only`, Settings → Launchers): for Steam, Lutris, Heroic and each
+  emulator, its games in the list, or only the launcher's own tile. A missing tile is added.
 - **Next episode**: when an episode played from the Media Library ends, OmniDeck offers the one after it.
   Nothing starts by itself. The library also lists the next episode of every show you are in the
   middle of, and episodes show their season and number.

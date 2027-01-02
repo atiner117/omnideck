@@ -135,6 +135,17 @@ const epicGame = (appName: string, name: string, lastPlayed: number): Wire<Game>
   library_path: "",
 });
 
+/** A PS2 disc image, built the way `emulators::game_from` builds one. */
+export const ps2Game = (file: string, name: string): Wire<Game> => ({
+  ...game("", name, "", 0),
+  id: `pcsx2:${file}`,
+  source: "pcsx2",
+  source_id: file,
+  launch: { kind: "command", argv: ["flatpak", "run", "net.pcsx2.PCSX2", "-batch", "-fullscreen", "--", `/srv/roms/ps2/${file}`] },
+  installdir: "/srv/roms/ps2",
+  library_path: "",
+});
+
 const GAMES: Wire<Game>[] = [
   epicGame("Fortnite", "Fortnite", 0),
   lutrisGame(6, "Ys VIII: Lacrimosa of DANA", "/home/deck/Games/ys8", T - 7 * 86_400),
@@ -273,6 +284,7 @@ export function defaultBackend(): Backend {
         grid_columns: 6,
         sort: "alpha",
         show_runtimes: false,
+        launcher_only: [],
         accent: "#4cc2ff",
         theme: "omnidark",
         steamgriddb_key: "",

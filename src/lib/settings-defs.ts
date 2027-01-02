@@ -77,6 +77,9 @@ export type CycleDef = BaseDef & {
   value: (s: Settings) => string;
   /** Patch that advances the setting to its next state. */
   cycle: (s: Settings) => Partial<Settings>;
+  /** The row is about this launcher's games: the id of the tile that opens the launcher itself.
+   *  The page shows the row only where the launcher is installed. */
+  launcher?: string;
 };
 export type NumDef = BaseDef & {
   type: "num";
@@ -109,6 +112,27 @@ export function normalizeNum(d: NumDef, raw: number): number {
   const v = clamp(raw, d.lo, d.hi);
   return d.int ? Math.round(v) : round2(v);
 }
+
+/** Where games come from. `id` is the name in `settings.launcher_only` (LAUNCHERS in library.rs),
+ *  `app` the catalog's tile for the launcher itself. */
+export const LAUNCHERS = [
+  { id: "steam", app: "steam-bpm", label: "Steam" },
+  { id: "lutris", app: "lutris", label: "Lutris" },
+  { id: "heroic", app: "heroic", label: "Heroic" },
+  { id: "retroarch", app: "retroarch", label: "RetroArch" },
+  { id: "pcsx2", app: "pcsx2", label: "PlayStation 2" },
+  { id: "dolphin", app: "dolphin", label: "Dolphin" },
+  { id: "cemu", app: "cemu", label: "Cemu" },
+  { id: "azahar", app: "azahar", label: "Azahar" },
+];
+const launcherRow = ({ id, app, label }: (typeof LAUNCHERS)[number]): CycleDef => ({
+  key: `games-${id}`, label: `${label} games`, type: "cycle", launcher: app,
+  value: (s) => ((s.launcher_only ?? []).includes(id) ? "launcher only" : "in the list"),
+  cycle: (s) => {
+    const only = s.launcher_only ?? [];
+    return { launcher_only: only.includes(id) ? only.filter((l) => l !== id) : [...only, id] };
+  },
+});
 
 // ---- the table ----
 export const SETTING_DEFS: SettingDef[] = [
@@ -302,6 +326,7 @@ export const SETTING_DEFS: SettingDef[] = [
   },
   // No row for `check_updates`: nothing runs the check yet, so the switch did nothing.
   { key: "hdr-launchers", label: "Launchers", type: "header" },
+  ...LAUNCHERS.map(launcherRow),
   { key: "addcustom", label: "Add custom launcher", type: "action" },
   // Pad-only reachability (pad audit D1/D5): before these rows, Help needed ?/F1 and the power
   // menu needed a mouse on the top-bar button, so the couch could neither read the controls

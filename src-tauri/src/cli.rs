@@ -236,6 +236,9 @@ fn doctor(clear_art_cache: bool) {
         count(crate::library::GameSource::Gog),
         count(crate::library::GameSource::Amazon)
     );
+    use crate::library::GameSource::{Azahar, Cemu, Dolphin, Pcsx2, Retroarch};
+    let emulators = [Retroarch, Pcsx2, Dolphin, Cemu, Azahar].map(|s| format!("{} {}", s.as_str(), count(s)));
+    println!("  emulators:    {}", emulators.join(", "));
     for problem in &lib.errors {
         println!("  problem:      {problem}");
     }

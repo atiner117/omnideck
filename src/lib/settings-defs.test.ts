@@ -25,7 +25,7 @@ beforeEach(() => {
 /** A complete, valid config — every field present, mirroring the backend defaults. */
 function settings(over: Partial<Settings> = {}): Settings {
   return {
-    grid_columns: 6, sort: "recent", show_runtimes: false, accent: "#4cc2ff",
+    grid_columns: 6, sort: "recent", show_runtimes: false, launcher_only: [], accent: "#4cc2ff",
     theme: "omnidark", steamgriddb_key: "", onboarded: true, ui_scale: "medium",
     ui_scale_custom: 1.6, bg_blur: 0, bg_brightness: 0.82,
     search_provider: "https://duckduckgo.com/?q=", search_mode: "duckduckgo",
@@ -206,6 +206,16 @@ describe("cycle rows", () => {
       expect(d.cycle(settings({ [field]: true }))).toEqual({ [field]: false });
       expect(d.cycle(settings({ [field]: false }))).toEqual({ [field]: true });
     }
+  });
+
+  it("a launcher row flips only its own launcher", () => {
+    const d = cyc("games-pcsx2");
+    expect(d.launcher).toBe("pcsx2");
+    expect(d.value(settings())).toBe("in the list");
+    expect(d.cycle(settings({ launcher_only: ["lutris"] }))).toEqual({ launcher_only: ["lutris", "pcsx2"] });
+    const both = settings({ launcher_only: ["lutris", "pcsx2"] });
+    expect(d.value(both)).toBe("launcher only");
+    expect(d.cycle(both)).toEqual({ launcher_only: ["lutris"] });
   });
 
   it("live wallpaper cycles waves, waves on a plain background only, off", () => {

@@ -142,7 +142,7 @@ run `bun run check:e2e` locally.
   `power_save.rs` (VRR, idle power save), `sleep_timer.rs`, `pin.rs` (parental PIN),
   `remote.rs` (phone remote), `testhook.rs`.
 - *Launch & library:* `apps.rs`, `commands.rs` (Tauri IPC), `library.rs` (Steam VDF/ACF scan),
-  `lutris.rs`, `heroic.rs`, `capability.rs`, `gpu.rs`.
+  `lutris.rs`, `heroic.rs`, `emulators.rs` (their game folders), `capability.rs`, `gpu.rs`.
 - *Media:* `mpris.rs` (zbus Now Playing), `media_server.rs`, `media_profiles.rs`, `http.rs`,
   `audio.rs` (output switching).
 - *Art & assets:* `asset.rs`, `icons.rs`, `steamgriddb.rs`, `background.rs`, `artwork_cache.rs`.

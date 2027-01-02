@@ -41,7 +41,8 @@ fn roots() -> &'static Vec<PathBuf> {
         // Lutris's own art cache (`coverart/`, `banners/` of each native/Flatpak install) —
         // only those leaf dirs, never the Lutris data dir that also holds pga.db.
         // Heroic's `images-cache/` (extensionless files — see `sniff_mime`).
-        for dir in crate::lutris::art_roots().into_iter().chain(crate::heroic::art_roots()) {
+        // The covers of PCSX2 and the thumbnails of RetroArch.
+        for dir in crate::lutris::art_roots().into_iter().chain(crate::heroic::art_roots()).chain(crate::emulators::art_roots()) {
             if let Ok(p) = dir.canonicalize() {
                 v.push(p);
             }
