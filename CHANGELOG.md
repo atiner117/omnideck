@@ -492,6 +492,8 @@ All notable changes to OmniDeck are documented here. Format follows
   ✕ only hid it, and the game stayed open behind Home.
 - **A game that is still closing is not paused.** Closed, and Home opened from another app within the next
   seconds, it was stopped in the middle of saving, and then ended. Now it gets the 5 seconds.
+- **A second Close, or logging out, lets a game finish its save.** Many games put their window away first and
+  save then. Closed once more within a few seconds, or with the session ending, they were ended in the middle.
 - **A game that is still closing does not come back.** Until it has saved and gone (5 seconds at
   most, then it is ended), Back in the overview and a Guide tap stay on Home, and its tile waits
   and then starts it anew instead of showing the old one just before it ended.
